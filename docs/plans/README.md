@@ -35,4 +35,4 @@ phase's commit when the phase is done, and the status below follows.
 | 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | built (0.26.0), PR against #68's branch | |
 | 30 | [round-30.md](round-30.md): every stop is the server's own and waits for it to exit; a lock a killed git left is named (its repair is issue #76); the pin notice is kept (follow-ups to PR #70) | merged, PR #75 (0.26.1); tests that held only on a quiet machine, follow-up PR (0.28.1) | |
 | 31 | [round-31.md](round-31.md): everything Drillmaster records can be queried by Agent, for the retrospective (issue #74) and working time and tokens per step | built (0.27.0), PR stacked on #75 | |
-| 32 | [round-32.md](round-32.md): the Windows CI jobs take 2 to 3 minutes, not 6 to 8; stress tests run nightly | plan, awaiting Owner's approval | |
+| 32 | [round-32.md](round-32.md): the Windows CI jobs take 2 to 3 minutes, not 6 to 8; long repeat runs are on demand | plan, awaiting Owner's approval | |
