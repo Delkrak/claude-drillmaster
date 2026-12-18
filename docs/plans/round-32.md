@@ -37,7 +37,8 @@ changed since the version Owner last saw; 🟩 built.
   On a fresh runner vitest also starts the largest files by bytes first, not the slowest.
 - 🟧 Runs vary. Main's next run, 50257200413, took 6:34 on both Windows jobs, with 331 and 340 s
   of vitest: the better baseline. In run 50245184038 Node 22 took 8:03, and Node 24's 6:07 is
-  too short, as its pin-reader kill test failed early. The shard estimates use the slow 422 s run.
+  too short, as its pin-reader kill test failed early. On PR #82 the two Windows jobs ran
+  the same commit with 236 and 336 s of vitest, so the machine matters most.
 - 🟧 **Why git is slow here: starting a process is, and Drillmaster starts many.** On Owner's
   machine a `rev-parse` takes about 37 ms, about 18 ms more with a hidden window as the server starts
   it, and 20 to 30 ms more through a Git for Windows wrapper. One traced `pin-hold` test ran 178 git commands,
@@ -47,7 +48,7 @@ changed since the version Owner last saw; 🟩 built.
   test 9 to 14 s: half the CI time, the same shape.
 - 🟧 Not measured on the runner yet, to measure first in this PR's runs (D7): the git wrapper, the
   temp folder on another drive, and 4 workers instead of 3.
-- 🟧 **What cutting the kill tests to 3 each would save: 2 to 11 s a job.** Longest vitest time of
+- 🟧 **What cutting the kill tests to 3 each would save: 2 to 8 s a job.** Longest vitest time of
   any runner, simulated with D2's splits and D3's packing on three main jobs:
 
   | Job | 4 runners, 3 kills | 4 runners, all kills | 3 runners, all kills |
@@ -63,21 +64,25 @@ changed since the version Owner last saw; 🟩 built.
 - 🟧 **D1. The two kill tests keep their full counts, each in a file of its own:** the pin reader
   killed 50 times (60 to 83 s, from `project-server`) and the git starter killed 20 times (31 to
   32 s, from `git-repository`). They only hurt because they sat inside long files. An earlier version
-  cut them to 3 on PRs; that would lose most of what they catch to save 2 to 11 s.
+  cut them to 3 on PRs; that would lose most of what they catch to save 2 to 8 s.
+  Both now use a clone that earlier tests in their file made. Alone, they would still pass, but
+  without testing what they are for: the git starter would run outside a Drillmaster clone, and the
+  first pin readers would be killed while cloning. So each first makes its clone with
+  `ensureClone()` and asserts `hasClone()`, before its kill loop.
 - 🟧 **D2. The longest files are split**, each into files of about 70 s or less on Windows (the pin reader alone is up to 83 s). Tests
   move with their names unchanged:
   - `test/api/local-buffer.test.ts` (8 tests, 209 s) into 3 files. Each test builds its own world.
   - `test/api/pin-hold.test.ts` (10 tests, 136 s) into 2, along its describes. Each test makes its
     own project.
   - `test/api/log-artifacts.test.ts` (4 tests, 93 s) into 2. One world per test.
-  - `test/unit/project-server.test.ts` (37 tests, 126 s after D1) into 2, along its describes. Its
+  - `test/unit/project-server.test.ts` (37 tests, 123 s after D1) into 2, along its describes. Its
     tests share one world from `beforeAll`, and some go by the pin an earlier test left, so this
     split is the one to watch.
   Rules for every split:
   - The shared setup moves to a helper module beside the tests, not named `*.test.ts`. A helper
     registers its `beforeAll`/`afterAll` in each file that imports it; its module state is per
     file because vitest isolates files (the default, kept).
-  - Each new file calls `useRepositoryTimeout()` itself, a per-file setting.
+  - Each new file calls `useRepositoryTimeout()` itself where the old file did, a per-file setting.
   - Each new file passes run on its own (`vitest run <file>`), which flushes out an order
     dependency the old file hid; a test that needs another's leftover sets it up itself.
   `old-history-publish` (one test, 71 s) stays one test: it is a real check of old histories, not
@@ -114,7 +119,7 @@ changed since the version Owner last saw; 🟩 built.
     stacked PRs updated together queue less with older runs cancelled.
   - Viewer and bundle jobs as today.
 - 🟧 **D5** (a stress workflow) is dropped: every test runs on every PR.
-- 🟥 **D6. Windows shards are judged on 2 to 3 runs, not one**, since runs vary by about 25%.
+- 🟧 **D6. Windows shards are judged on 2 to 3 runs, not one**, since runs vary by up to about 40%.
 - 🟧 **D7. Measured first, in this PR's own runs, and kept only if faster:**
   - **The git wrapper**, perhaps the largest cheap gain left. A step logs `where.exe git` and times
     100 `rev-parse` calls each way. If the first git isn't `Git\mingw64\bin`, and that one is
@@ -122,9 +127,9 @@ changed since the version Owner last saw; 🟩 built.
     wrapper, and no PR would test that on Windows any more. Main's Node 22 shards keep the
     default, so it is tested after the merge (Q6).
   - **The temp folder** on the runner's other drive (`TEMP` and `TMP` set to `runner.temp` on the
-    test step, as a job's `env` can't read it), and **`--maxWorkers=4`**. Each is compared side by side
-    with the default in one run, as the variation between runs would hide a small gain: the
-    temp folder by summed test time, the workers by vitest's wall time. Round 30's tests that held
+    test step, as a job's `env` can't read it), and **`--maxWorkers=4`**. Both are compared on one
+    runner, in one job: the same few git-heavy files, default and changed in turn, at least twice
+    each, as two runners can differ by 40%. Round 30's tests that held
     only on a quiet machine argue for care: 4 workers stay only if the shards stay green over D6's runs.
   Fewer git processes in Drillmaster itself is a product change, for its own round.
 - 🟧 **D8. The two flaky Windows tests are fixed in PR #82 (0.28.2), not here:** the session-start
@@ -150,8 +155,9 @@ changed since the version Owner last saw; 🟩 built.
 - 🟩 B0. Merge `origin/claude/round30-load-fixes` (#81), then, once #81 was merged, `origin/main`
   (0.28.1). The PR bases on main; no stack.
 - 🟧 B1. Open the PR as a draft with the measurements of D7 in its workflow; the results go in this plan.
-- 🟧 B2. The splits of D1 and D2. Before and after, `vitest list --json` gives the same set of
-  test names, and each new file passes on its own.
+- 🟧 B2. The splits of D1 and D2. Before and after, on Windows, `vitest list --json
+  --no-staticParse` gives the same set of test names, and each new file passes on its own. Without
+  that flag the list leaves out both kill tests (50 of 52 tests in their two files).
 - 🟥 B3. The sequencer and the durations table (D3). Unit tests: for shards 1 to 4,
   on the real files and the real table and on the same files shuffled, every file is in exactly
   one shard; shard totals are within the longest file of each other; an unknown file counts 1 s.
@@ -164,5 +170,6 @@ changed since the version Owner last saw; 🟩 built.
 - 🟧 V2. The PR's own runs, 2 to 3 of them, all green: every Windows job under 3 minutes, the
   whole run about 2.5 minutes, the Ubuntu jobs as before. The times go in the PR and in this plan,
   against the 6.5 to 8 minutes above.
-- 🟧 V3. The shards' logs add up to the number of test files and tests `vitest list` gives.
+- 🟧 V3. The shards' passed tests add up to the number `vitest list --no-staticParse` gives on
+  Windows, and their files to the number of test files.
 - 🟧 V4. After the merge, main's run is green with Node 22's 4 shards in it.
