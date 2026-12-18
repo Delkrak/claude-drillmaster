@@ -66,9 +66,9 @@ changed since the version Owner last saw; 🟩 built.
     (a detached git) left processes behind in 27 of 40 kills, so 3 kills catch it about 96% of
     the time.
   With no nightly run nothing runs the full counts by itself: run them before merging a change
-  to how the server starts git or reads the pin. A comment beside both tests says so. Left
-  uncovered on PRs: most of the pin-reader race on locks other than main's, which is the only one
-  the every-time test holds.
+  to how the server starts git or reads the pin. A comment beside both tests says so. The
+  every-time test covers only main's lock: a lock left elsewhere in the clone is caught only by
+  the kill test.
   Kept at full count on every PR: the in-memory log's 1000 and 60 seeds (project-log) and the
   three servers' orders with up to 3 switches (daemon-claim). They give the same answer each
   time, so a cut would lose what only they cover. They are about 66 s of test time, about 5 s
@@ -100,7 +100,7 @@ changed since the version Owner last saw; 🟩 built.
     slashes, ties are broken by that path, the input is sorted before packing, and every runner
     sees the same files (same commit, same filters). A file not in the table counts as 1 s.
   - starts the longest files first, sharded or not.
-  `node scripts/test-durations.mjs <report>` rewrites the table from a merged JSON report. The
+  `node scripts/test-durations.mjs <reports>` rewrites the table from the 4 shard reports. The
   first table is an estimate for the split files, refreshed from this PR's run. A stale table only
   makes the shards less even, and never drops a file (D4's check job).
 - 🟧 **D4. The workflow** (`.github/workflows/ci.yml`):
@@ -112,12 +112,14 @@ changed since the version Owner last saw; 🟩 built.
     `viewer-api` takes built or not, and the rest run `src` through tsx. `vitest.config.ts` is
     outside tsconfig, so its import of the sequencer is checked only by running.
   - Each shard writes a JSON report beside the normal log (`--reporter=default
-    --reporter=json`), uploaded as an artifact named by Node version and shard, also when a test
-    failed. A last job per Node version, `windows tests (node N)`, runs on Ubuntu with `needs` on
+    --reporter=json --outputFile=shard-report-<node>-<shard>.json`), uploaded as an artifact of
+    that name with `if: ${{ !cancelled() }}`, so also when a test failed. Node 24 and Node 22 are
+    separate shard jobs, so each has its own result. A last job per Node version, `windows tests (node N)`, runs on Ubuntu with `needs` on
     its shards and `if: always()`. It needs no `npm ci`: `node scripts/check-shards.mjs` reads the
     4 reports and compares their files, as paths from `server/` with forward slashes, with the
     commit's `test/**/*.test.ts`. It fails on a file missing or run twice, on a report missing,
-    and when a shard failed. The reports' names are in `.gitignore`.
+    and unless `needs.<shards>.result` is `success`: a report can say success when the run
+    failed on an unhandled error. The script uses only Node's own modules. The reports' names are in `.gitignore`.
   - `concurrency`: `group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' &&
     github.ref || github.sha }}`, `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
     A newer push to a PR cancels its older run; every push to main keeps its own run, so two quick
@@ -145,9 +147,10 @@ changed since the version Owner last saw; 🟩 built.
   Fewer git processes in Drillmaster itself is a product change, for its own round.
 - 🟧 **D8. Two flaky Windows tests are fixed (if Q5 is yes):**
   - **The session-start answer** (`session-notice.test.ts:137`) holds the read for 4 s of the
-    server's 5 s wait, so a slow runner has 1 s for the rest. It will hold the read past the 5 s
-    instead, the longest wait there is, and assert that the whole answer still comes in one
-    request within the hook's 10 s, without the notice. That a read in time gives the notice is
+    server's 5 s wait, so a slow runner has 1 s for the rest. It will hold the read until the
+    answer has arrived instead, so the server waits its full 5 s whatever the runner's speed
+    (released in a `finally`), and assert that the whole answer still comes within the hook's
+    10 s, without the notice, and that the server got one session-start request. That a read in time gives the notice is
     the test above it. Renamed to fit.
   - **"hardlink different from source"** failed main's Node 24 job in run 50245184038, in
     `pinByHand`'s `git clone` (`helpers.ts:286`). It and the 8 other test clones of a local
