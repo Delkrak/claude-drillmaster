@@ -145,17 +145,10 @@ changed since the version Owner last saw; 🟩 built.
     temp folder by summed test time, the workers by vitest's wall time. Round 30's tests that held
     only on a quiet machine argue for care: 4 workers stay only if the shards stay green over D6's runs.
   Fewer git processes in Drillmaster itself is a product change, for its own round.
-- 🟧 **D8. Two flaky Windows tests are fixed (if Q5 is yes):**
-  - **The session-start answer** (`session-notice.test.ts:137`) holds the read for 4 s of the
-    server's 5 s wait, so a slow runner has 1 s for the rest. It will hold the read until the
-    answer has arrived instead, so the server waits its full 5 s whatever the runner's speed
-    (released in a `finally`), and assert that the whole answer still comes within the hook's
-    10 s, without the notice, and that the server got one session-start request. That a read in time gives the notice is
-    the test above it. Renamed to fit.
-  - **"hardlink different from source"** failed main's Node 24 job in run 50245184038, in
-    `pinByHand`'s `git clone` (`helpers.ts:286`). It and the 8 other test clones of a local
-    repository get `--no-hardlinks`. The server's own clone (`gitRepository.ts:178`) can meet the
-    same with a local remote; that is product code, left for its own round.
+- 🟧 **D8. The two flaky Windows tests are fixed in PR #82 (0.28.2), not here:** the session-start
+  answer in `session-notice.test.ts`, and the "hardlink different from source" in `pinByHand`'s
+  clone. When #82 is merged, main is merged in here. 8 other test clones of a local repository
+  still hard-link and could meet the same error. None is known to have failed, so they stay as they are.
 
 ## Questions for Owner, with recommendations
 
@@ -167,8 +160,7 @@ changed since the version Owner last saw; 🟩 built.
   s of vitest, so about 3 minutes a job; 4 make it about 100 s, about 2.5 minutes a job. Minutes are
   free on a public repository; a run takes 3 more of the 20 jobs that run at once.
 - 🟧 **Q4** (an issue for a failed nightly run) is dropped with the nightly run.
-- 🟧 **Q5. Fix the two flaky Windows tests here (D8)?** The Dispatcher said they may be added.
-  Recommended: yes, both are small and in tests this round touches.
+- 🟧 **Q5** (fix the two flaky Windows tests here) is dropped: PR #82 fixes them.
 
 ## Build order
 
@@ -182,8 +174,7 @@ changed since the version Owner last saw; 🟩 built.
   on the real files and the real table and on the same files shuffled, every file is in exactly
   one shard; shard totals are within the longest file of each other; an unknown file counts 1 s.
 - 🟧 B4. The workflow changes of D4, and `stress.yml` of D5.
-- 🟧 B5. D8, if Q5 is yes.
-- 🟧 B6. D7, measured in the PR's runs; the durations table refreshed from them.
+- 🟧 B5. D7, measured in the PR's runs; the durations table refreshed from them.
 
 ## Verification
 
@@ -197,5 +188,3 @@ changed since the version Owner last saw; 🟩 built.
   PR's whole diff, so every push would run the stress jobs).
   Green, with the full counts in its log (50 and 20 kills). After the merge, once by
   `gh workflow run stress.yml`, to see the button works on main.
-- 🟧 V5. The two tests of D8 pass 20 times each on Windows with other test files running beside
-  them, with the count and the load noted here.
