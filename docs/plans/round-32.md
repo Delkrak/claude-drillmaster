@@ -5,9 +5,9 @@ changed since the version Owner last saw; 🟩 built.
 
 ## Summary: what changes for you
 
-- 🟥 **A PR's CI is green in about 2.5 minutes** instead of 8. The Windows tests run on 4 runners
-  at once, each with about a quarter of the suite by time, and the slowest jobs become the Ubuntu
-  ones (about 2 minutes) and the Windows shards (about 2.5).
+- 🟧 **A PR's CI is green in about 3 minutes** instead of 6.5 to 8. The Windows tests run on 4
+  runners at once, each with about a quarter of the suite by time: about 2.5 minutes each. A
+  short Ubuntu job then checks that they ran every file, about 20 s.
 - 🟧 **Two repeat tests run 3 times per PR instead of 50 and 20.** Their full counts run on
   demand only: from the Actions tab, or locally with `npm run test:stress`. There is no nightly
   run (Owner: "no nightly"). The seeded and exhaustive tests stay at full count on every PR.
@@ -37,12 +37,18 @@ changed since the version Owner last saw; 🟩 built.
 - 🟩 `vitest --shard` splits files by a hash of their path, not by time. On today's times it
   would give 3 runners 184, 674 and 344 s, and 4 runners 109, 181, 570 and 341 s: no use alone.
   On a fresh runner vitest also starts the largest files by bytes first, not the slowest.
-- 🟩 Main's Node 24 Windows job took 6:07 in the same run, Node 22's 8:03: runs vary by about 25%.
+- 🟧 Runs vary. Main's next run, 50257200413, took 6:34 on both Windows jobs, with 331 and 340 s
+  of vitest: the better baseline. In run 50245184038 Node 22 took 8:03, and Node 24's 6:07 is
+  too short, as its pin-reader kill test failed early. The shard estimates use the slow 422 s run.
+- 🟧 **Why git is slow here: starting a process is, and Drillmaster starts many.** On Owner's
+  machine a `rev-parse` takes 36 ms, 54 with a hidden window as the server starts it, and about
+  30 ms more through a Git for Windows wrapper. One traced `pin-hold` test ran 178 git commands,
+  170 of them Drillmaster's own. The CI runner uses a wrapper: checkout's log names
+  `C:\Program Files\Git\bin\git.exe`.
 - 🟩 Locally (32 cores), `local-buffer` and `pin-hold` together are 96 s, each `local-buffer`
   test 9 to 14 s: half the CI time, the same shape.
-- 🟥 Not measured yet, to measure in this PR's own runs (D7): the temp folder on another drive,
-  and 4 workers instead of 3. A probe branch to measure them first was blocked by Claude's
-  permission rules.
+- 🟧 Not measured on the runner yet, to measure in this PR's own runs (D7): the git wrapper, the
+  temp folder on another drive, and 4 workers instead of 3.
 
 ## Decisions
 
@@ -60,12 +66,14 @@ changed since the version Owner last saw; 🟩 built.
     (a detached git) left processes behind in 27 of 40 kills, so 3 kills catch it about 96% of
     the time.
   With no nightly run nothing runs the full counts by itself: run them before merging a change
-  to how the server starts git or reads the pin.
+  to how the server starts git or reads the pin. A comment beside both tests says so. Left
+  uncovered on PRs: most of the pin-reader race on locks other than main's, which is the only one
+  the every-time test holds.
   Kept at full count on every PR: the in-memory log's 1000 and 60 seeds (project-log) and the
   three servers' orders with up to 3 switches (daemon-claim). They give the same answer each
   time, so a cut would lose what only they cover. They are about 66 s of test time, about 5 s
   of a run over 12 workers, in files of 49 and 33 s.
-  The tests named "50 times" and the like are renamed to fit their counts.
+  Both tests' names carry the count `repeats()` gave, so the log shows it.
 - 🟥 **D2. The longest files are split**, each into files of about 70 s or less on Windows. Tests
   move with their names unchanged:
   - `test/api/local-buffer.test.ts` (8 tests, 209 s) into 3 files. Each test builds its own world.
@@ -95,7 +103,7 @@ changed since the version Owner last saw; 🟩 built.
   `node scripts/test-durations.mjs <report>` rewrites the table from a merged JSON report. The
   first table is an estimate for the split files, refreshed from this PR's run. A stale table only
   makes the shards less even, and never drops a file (D4's check job).
-- 🟥 **D4. The workflow** (`.github/workflows/ci.yml`):
+- 🟧 **D4. The workflow** (`.github/workflows/ci.yml`):
   - PRs: Ubuntu on Node 22 and 24 as today; Windows on Node 24 in 4 shards.
   - Pushes to main: the same, plus Windows on Node 22 in 4 shards.
   - The Windows shards skip `npm run typecheck` and `npm run build`. Typecheck doesn't depend on
@@ -103,20 +111,18 @@ changed since the version Owner last saw; 🟩 built.
     `marketplace-install`, `session-notice` and `sandbox-script` run the committed bundle,
     `viewer-api` takes built or not, and the rest run `src` through tsx. `vitest.config.ts` is
     outside tsconfig, so its import of the sequencer is checked only by running.
-  - Each shard writes vitest's blob report (`--reporter=default --reporter=blob`), uploaded as an
-    artifact named by Node version and shard. A last job per Node version, `windows tests (node
-    N)`, runs on windows-latest with `needs` on its shards and `if: always()`, so it reports when a
-    shard fails too. It downloads the blobs and runs
-    `vitest --merge-reports --reporter=default --reporter=json --outputFile=merged.json` (one
-    summary for the whole suite) and `vitest list --filesOnly --json`. A small script,
-    `scripts/check-shards.mjs`, compares the two as paths from `server/` with forward slashes
-    (the blobs hold each runner's absolute paths) and fails on a file missing or run twice;
-    `--merge-reports` keeps duplicates, so a file run twice shows.
+  - Each shard writes a JSON report beside the normal log (`--reporter=default
+    --reporter=json`), uploaded as an artifact named by Node version and shard, also when a test
+    failed. A last job per Node version, `windows tests (node N)`, runs on Ubuntu with `needs` on
+    its shards and `if: always()`. It needs no `npm ci`: `node scripts/check-shards.mjs` reads the
+    4 reports and compares their files, as paths from `server/` with forward slashes, with the
+    commit's `test/**/*.test.ts`. It fails on a file missing or run twice, on a report missing,
+    and when a shard failed. The reports' names are in `.gitignore`.
   - `concurrency`: `group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' &&
     github.ref || github.sha }}`, `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
     A newer push to a PR cancels its older run; every push to main keeps its own run, so two quick
     merges don't drop the first one's.
-    Jobs per run go from 6 to 9 on a PR, 13 on main; the account runs at most 20 at once, and
+    Jobs per run go from 6 to 9 on a PR, 14 on main; the account runs at most 20 at once, and
     stacked PRs updated together queue less with older runs cancelled.
   - Viewer and bundle jobs as today.
 - 🟧 **D5. A stress workflow, on demand only** (`.github/workflows/stress.yml`): by
@@ -126,14 +132,27 @@ changed since the version Owner last saw; 🟩 built.
   `EXPECT_STRESS=0`, so PR runs prove stress mode is off. The button in the Actions tab only
   exists once `stress.yml` is on main.
 - 🟥 **D6. Windows shards are judged on 2 to 3 runs, not one**, since runs vary by about 25%.
-- 🟧 **D7. Measured in this PR's runs, kept only if faster:** the temp folder on the runner's
-  other drive (`TEMP` and `TMP` set at job level to `RUNNER_TEMP`, after the log shows which
-  drive that is); and `--maxWorkers=4` on the shards. Round 30's tests that held only on a quiet
-  machine argue for care with more workers: kept only if the shards stay green over the runs of D6.
-  Also which git the runner finds first on PATH: `Git\cmd\git.exe` is a wrapper that starts the
-  real git, and cost about 30 ms more per command on Owner's machine (36 against 67 ms for a
-  `rev-parse`). If the runner uses it, the shards put `Git\mingw64\bin` first on PATH, kept if
-  faster. Fewer git processes in Drillmaster itself is a product change, for its own round.
+- 🟧 **D7. Measured in this PR's runs, kept only if faster:**
+  - **The git wrapper.** A step logs `where.exe git` and times 100 `rev-parse` calls each way. If the
+    first git isn't `Git\mingw64\bin`, and that one is faster, the Node 24 shards put it first on
+    PATH. Users' git usually goes through a wrapper, which adds a process to the tree the
+    kill and timeout tests work on, so `stress.yml` and main's Node 22 shards keep the default.
+  - **The temp folder** on the runner's other drive (`TEMP` and `TMP` set to `RUNNER_TEMP`, after
+    the log shows which drive that is), and **`--maxWorkers=4`**. Each is compared side by side
+    with the default in one run, as the variation between runs would hide a small gain: the
+    temp folder by summed test time, the workers by vitest's wall time. Round 30's tests that held
+    only on a quiet machine argue for care: 4 workers stay only if the shards stay green over D6's runs.
+  Fewer git processes in Drillmaster itself is a product change, for its own round.
+- 🟧 **D8. Two flaky Windows tests are fixed (if Q5 is yes):**
+  - **The session-start answer** (`session-notice.test.ts:137`) holds the read for 4 s of the
+    server's 5 s wait, so a slow runner has 1 s for the rest. It will hold the read past the 5 s
+    instead, the longest wait there is, and assert that the whole answer still comes in one
+    request within the hook's 10 s, without the notice. That a read in time gives the notice is
+    the test above it. Renamed to fit.
+  - **"hardlink different from source"** failed main's Node 24 job in run 50245184038, in
+    `pinByHand`'s `git clone` (`helpers.ts:286`). It and the 8 other test clones of a local
+    repository get `--no-hardlinks`. The server's own clone (`gitRepository.ts:178`) can meet the
+    same with a local remote; that is product code, left for its own round.
 
 ## Questions for Owner, with recommendations
 
@@ -141,18 +160,12 @@ changed since the version Owner last saw; 🟩 built.
   Recommended: yes.
 - 🟧 **Q2. Windows Node 22 only on pushes to main (D4)?** Recommended: yes. Main's push still
   runs both; a fault only on Windows with Node 22 shows after the merge.
-- 🟥 **Q3. 4 Windows runners, not 3 (D3)?** Recommended: 4. 3 runners make each about 120 to 130
-  s of vitest, so about 3 minutes in all; 4 make it about 100 s, about 2.5 minutes. Minutes are
+- 🟧 **Q3. 4 Windows runners, not 3 (D3)?** Recommended: 4. 3 runners make each about 120 to 130
+  s of vitest, so about 3 minutes a job; 4 make it about 100 s, about 2.5 minutes a job. Minutes are
   free on a public repository; a run takes 3 more of the 20 jobs that run at once.
 - 🟧 **Q4** (an issue for a failed nightly run) is dropped with the nightly run.
-- 🟥 **Q5. Fold in the two Windows flakes round 30's session found on main?** Owner hasn't
-  decided who fixes them; the Dispatcher said they may be added here. Recommended: yes, both
-  small and in the tests this round touches:
-  - `session-notice.test.ts:137`, "gives the whole session-start answer within the hook's request
-    limit": leaves only 1 s for the pin read on a slow runner. Fix the margin at its cause, proven
-    by repeated runs under load.
-  - The pin-reader kill test failed with "fatal: hardlink different from source" in
-    `pinByHand`'s `git clone`: clone with `--no-hardlinks`.
+- 🟧 **Q5. Fix the two flaky Windows tests here (D8)?** The Dispatcher said they may be added.
+  Recommended: yes, both are small and in tests this round touches.
 
 ## Build order
 
@@ -166,17 +179,20 @@ changed since the version Owner last saw; 🟩 built.
   on the real files and the real table and on the same files shuffled, every file is in exactly
   one shard; shard totals are within the longest file of each other; an unknown file counts 1 s.
 - 🟧 B4. The workflow changes of D4, and `stress.yml` of D5.
-- 🟥 B5. D7, measured in the PR's runs; the durations table refreshed from them.
+- 🟧 B5. D8, if Q5 is yes.
+- 🟧 B6. D7, measured in the PR's runs; the durations table refreshed from them.
 
 ## Verification
 
 - 🟥 V1. `npm run typecheck`, `npm test` and `npm run test:stress` green locally on Windows.
-- 🟥 V2. The PR's own runs, 2 to 3 of them: every Windows shard job under 3 minutes, the Ubuntu
-  jobs as before, all green; the times put in the PR and in this plan, against the 6 to 8
-  minutes above.
+- 🟧 V2. The PR's own runs, 2 to 3 of them, all green: every Windows shard job under 3 minutes,
+  the whole run from start to last job about 3 minutes, the Ubuntu jobs as before. The times go
+  in the PR and in this plan, against the 6.5 to 8 minutes above.
 - 🟥 V3. The check job of D4 green: the shards together ran every test file once.
 - 🟧 V4. The stress run once on this PR: a `pull_request` trigger added to `stress.yml` for one
   push only and removed in the next commit (a `paths` filter would not limit it: it matches the
   PR's whole diff, so every push would run the stress jobs).
   Green, with the full counts in its log (50 and 20 kills). After the merge, once by
   `gh workflow run stress.yml`, to see the button works on main.
+- 🟧 V5. The two tests of D8 pass 20 times each on Windows with other test files running beside
+  them, with the count and the load noted here.
