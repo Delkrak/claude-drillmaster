@@ -126,10 +126,14 @@ changed since the version Owner last saw; 🟩 built.
   `EXPECT_STRESS=0`, so PR runs prove stress mode is off. The button in the Actions tab only
   exists once `stress.yml` is on main.
 - 🟥 **D6. Windows shards are judged on 2 to 3 runs, not one**, since runs vary by about 25%.
-- 🟥 **D7. Measured in this PR's runs, kept only if faster:** the temp folder on the runner's
+- 🟧 **D7. Measured in this PR's runs, kept only if faster:** the temp folder on the runner's
   other drive (`TEMP` and `TMP` set at job level to `RUNNER_TEMP`, after the log shows which
   drive that is); and `--maxWorkers=4` on the shards. Round 30's tests that held only on a quiet
   machine argue for care with more workers: kept only if the shards stay green over the runs of D6.
+  Also which git the runner finds first on PATH: `Git\cmd\git.exe` is a wrapper that starts the
+  real git, and cost about 30 ms more per command on Owner's machine (36 against 67 ms for a
+  `rev-parse`). If the runner uses it, the shards put `Git\mingw64\bin` first on PATH, kept if
+  faster. Fewer git processes in Drillmaster itself is a product change, for its own round.
 
 ## Questions for Owner, with recommendations
 
