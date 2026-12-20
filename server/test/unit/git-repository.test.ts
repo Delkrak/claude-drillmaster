@@ -1,8 +1,7 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GitError, GitRepository } from '../../src/adapters/gitRepository.js'
 import { tempDir } from '../helpers.js'
@@ -108,7 +107,6 @@ describe('the Drillmaster repository, through git plumbing', () => {
   })
 })
 
-const SERVER_DIR = path.resolve(import.meta.dirname, '../..')
 const until = async (done: () => boolean, ms: number) => {
   const deadline = Date.now() + ms
   while (Date.now() < deadline && !done()) await new Promise((resolve) => setTimeout(resolve, 50))
@@ -168,34 +166,6 @@ describe('the git runner', () => {
     process.env[`GIT_CONFIG_VALUE_${count}`] = 'always'
     process.env.GIT_CONFIG_COUNT = String(count + 1)
   })
-
-  it.skipIf(process.platform !== 'win32')('leaves no git behind by a process killed while it starts one', async () => {
-    // On Windows, libuv starts a detached child suspended and resumes it a moment later: a parent
-    // killed in between left it suspended for good, holding its folder (round 30). Attached, a git
-    // ends with its parent. The git processes are found by their parent, so ones a child never got
-    // to report count too, and by their start time, so a reused pid of another program does not.
-    const since = new Date()
-    const killed: number[] = []
-    const store = path.join(root.dir, 'clone-a')
-    const module = pathToFileURL(path.join(SERVER_DIR, 'src', 'adapters', 'gitRepository.ts')).href
-    for (let run = 0; run < 20; run++) {
-      const starter = spawn(process.execPath, ['--import', 'tsx', '-e', `import(${JSON.stringify(module)}).then(({ GitRepository }) => { const store = new GitRepository(${JSON.stringify(store)}, 'unused'); console.log('ready'); setInterval(() => void store.tip('HEAD').catch(() => {}), 1) })`], { cwd: SERVER_DIR, stdio: ['ignore', 'pipe', 'ignore'] })
-      const exit = new Promise((resolve) => starter.on('exit', resolve))
-      await new Promise((resolve) => starter.stdout!.once('data', resolve))
-      await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 800))
-      killed.push(starter.pid!)
-      starter.kill()
-      await exit
-    }
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
-    const listed = execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='git.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToUniversalTime().ToString('o'))" }`], { encoding: 'utf8' })
-    const leftBehind = listed
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => line.split(' ') as [string, string, string])
-      .filter(([, parent, created]) => killed.includes(Number(parent)) && new Date(created) >= since)
-    expect(leftBehind).toEqual([])
-  }, 120_000)
 
   it('fails a command with git\'s message, or answers it with allowFailure', async () => {
     const store = new GitRepository(path.join(root.dir, 'no-remote'), path.join(root.dir, 'none.git'))

@@ -3,11 +3,13 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
+import path from 'node:path'
 
-const DIRECT = 'C:\\Program Files\\Git\\mingw64\\bin'
+// The real git, which the wrappers in Git\bin and Git\cmd start: ucrt64\bin in newer versions, mingw64\bin in older ones.
+const DIRECT = path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), '..', '..', 'bin')
 const FILES = ['test/api/drillmaster-repository.test.ts', 'test/api/repository-layout-move.test.ts', 'test/api/repository-load.test.ts', 'test/mcp/shim.test.ts']
 const gits = execFileSync('where.exe', ['git'], { encoding: 'utf8' }).trim().split(/\r?\n/)
-console.log('cores', os.availableParallelism(), '\ntemp', os.tmpdir(), '\nRUNNER_TEMP', process.env.RUNNER_TEMP, '\ngit on PATH:', gits)
+console.log('cores', os.availableParallelism(), '\ntemp', os.tmpdir(), '\nRUNNER_TEMP', process.env.RUNNER_TEMP, '\ngit on PATH:', gits, '\nthe real git:', DIRECT)
 
 const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path')
 const directEnv = { [pathKey]: `${DIRECT};${process.env[pathKey]}` }
