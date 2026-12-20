@@ -1,453 +1,567 @@
 # Round 33: redo, goto and forced workflow upgrade for work items (issue #93)
 
+This plan is written in ASD-STE100 (Simplified Technical English). Code names, event names and
+field names stay as they are in the code.
+
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
-## Summary: what changes for you
+## Principle
 
-- 🟧 **Every open work item follows the newest workflow version**, as soon as it is in force. No
-  step setting, change setting or agent decides it. An upgrade never sends work back: the item
-  stays on its step.
-- 🟧 **Agent is told** when the version changed under it, with its step as it is now, and which
-  steps behind it are new or changed. A hand-in written for the old text is not judged by the new.
-- 🟧 **New tool `work_item_redo`.** Agent queues steps the item must do before it can leave its
-  step. Each is done with its current text and rules, and passes its own gate. The item's own
-  stage and step stay as they are.
-- 🟧 **New tool `work_item_goto`.** It moves the item to another step, back or forward, only on
-  your own words.
-- 🟧 **The viewer and the log show it**: the item's version, what is queued, by whom and why, what
-  is left, and every goto with your words and the gates it passed over.
-- 🟧 **Gone:** the step setting `update` and the change setting `open_items`.
+Owner's principle for this round is simplicity.
 
-## Questions for Owner
+- Each open work item always uses the newest workflow version.
+- An upgrade resets the progress on the active step only.
+- Drillmaster keeps all logs.
+- Flexibility comes from redo. In extreme cases, it comes from goto.
 
-Q1 to Q3 are the three under "Proposed, waiting for Owner's yes" in the issue.
+## Summary: what changes for Owner
 
-- 🟧 **Q1. May a workflow change name steps that open items must redo?** Drillmaster queues them on
-  every open item already past them. Default: none.
-  Recommended: yes. Without it, an open item past a new required step never does it, and nobody
-  notices. You see the named steps when you approve the version. (D16)
-- 🟧 **Q2. Does a redone step with an Owner gate go to you again?**
-  Recommended: yes. The work changed since you approved it. (D10)
-- 🟧 **Q3. Agent may add to the queue, but only you may take steps out?**
-  Recommended: yes. Agent asks with `work_item_skip` on the queued step, and you decide, also when
-  the step lets Agent or Drillmaster decide a normal skip. (D12)
-- 🟧 **Q4. A hand-in or skip is waiting when the new version comes. What happens to it?**
-  Recommended: it stays when its step asks for the same as before. When the step changed, it is
-  withdrawn and Agent hands in again by the new text. This also holds for a gate that waits for
-  you. (D5)
-- 🟧 **Q5. The item's step was removed. Where does it go?** The issue says "the next step in order
-  that still exists". When the new version puts a new step in the same place, that reading jumps
-  past the replacement.
-  Recommended: the item goes to whatever now stands in that place: the new step if there is one,
-  else the next old one. In the same way, an item that is ready to deliver does a step added after
-  its last one. (D4)
-- 🟧 **Q6. After a goto back, are all steps from there done again?**
-  Recommended: yes, with their gates, yours included. To repeat only some steps, use redo. (D14)
-- 🟧 **Q7. How does a redo count?**
-  Recommended: queueing is not a rejection and not friction. Hand-ins, time and cost of the redone
-  step count as usual, on that step. If its gate rejects the work, that is a rejection. (D18)
-- 🟧 **Q8. How exact must your words be for a goto?** Abandon wants the item named in full. For a
-  goto, your words must show the target step: its number (as it was numbered when you said it), its
-  name, or a yes to Agent's question that named it.
-  Recommended: yes, this looser test. A goto is undone by another goto; an abandon is final. (D15)
-- 🟧 **Q9. Two machines, one gate.** Machine A judges a hand-in at a step by the old text, while
-  machine B has already moved the item to a new version in which that step changed. When the two
-  logs meet, the verdict was given on text Agent no longer has.
-  Recommended: the verdict still counts and moves the item on, and the changed step is queued for
-  redo, by "workflow 26.0.0". Nothing is lost, and the new text is still checked. The alternative,
-  that only the machine that holds the item may move it, leaves items on old versions when that
-  machine is off. (D2)
+- 🟧 **Each open work item uses the newest workflow version.** The item moves to the new version
+  immediately. The item stays on its step. A step setting or a change setting does not control
+  this.
+- 🟧 **An upgrade resets the active step.** A waiting hand-in or skip on that step is withdrawn.
+  Agent hands in again with the new text.
+- 🟧 **Agent gets an upgrade notice.** The notice shows the new step and the redo advice of the new
+  version.
+- 🟧 **New tool `work_item_redo`.** Agent puts earlier steps in a queue. The item must do these
+  steps before it leaves its step. The stage and the step of the item do not change.
+- 🟧 **A gate can reject with a redo.** A Drillmaster gate or an Owner gate can ask for a redo of
+  earlier steps.
+- 🟧 **New tool `work_item_goto`.** It moves the item to a different step. It needs Owner's
+  permission.
+- 🟧 **The viewer and the log show all of this.**
+- 🟧 **Removed:** the step setting `update` and the change setting `open_items`.
+
+## Questions and Owner's answers
+
+Owner answered all questions on 2026-12-21.
+
+- 🟧 **Q1. Question:** May a workflow change name the steps that open items must redo?
+  **Answer:** Each new version gets one free-text field with redo advice. The upgrade notice gives
+  this text to Agent. Drillmaster does not put steps in the queue. Drillmaster's review gives no
+  warning about this. (D7)
+- 🟧 **Q2. Question:** A step that Agent redoes has an Owner gate. Does it come to Owner again?
+  **Answer:** Yes. A redo can change the gate type: self is 1, Drillmaster is 2, Owner is 3. Agent
+  or Drillmaster can only keep the gate or make it lower. Only Owner's words can make it higher.
+  (D8, D10)
+- 🟧 **Q3. Question:** Who may remove a step from the redo queue?
+  **Answer:** Agent can remove the steps that Agent put in the queue. Drillmaster can remove all
+  steps. A Drillmaster gate or an Owner gate can reject with a redo of earlier steps only. A redo
+  that Owner asks for in the chat counts as Agent's. (D11, D13)
+- 🟧 **Q4. Question:** A hand-in or a skip waits when a new version comes. What happens to it?
+  **Answer:** An upgrade resets the active step only. The logs stay. The waiting hand-in or skip
+  is withdrawn. Owner's old yes at the active step stays valid. (D3)
+- 🟧 **Q5. Question:** The new version removes the step of the item. Where does the item go?
+  **Answer:** The item goes back to the last completed step that both versions have. The item does
+  that step again. With no such step, the item goes to the first step. (D2)
+- 🟧 **Q6. Question:** After a goto back, does the item do all the steps from the target again?
+  **Answer:** Yes. Owner approves the Owner gates again. (D15)
+- 🟧 **Q7. Question:** How does a redo count in the measures?
+  **Answer:** It counts on the step that called the redo. That step shows a list of parts of the
+  redo part: time, cost, hand-ins and rejections. (D16)
+- 🟧 **Q8. Question:** What must Owner's words show for a goto?
+  **Answer:** The normal approval process applies, the same as for an abandon. (D15)
+- 🟧 **Q9. Question:** Machine A judges a gate with the old text. Machine B moved the item to a new
+  version before. Does the verdict count?
+  **Answer:** The answer to Q4 makes this question unnecessary. The upgrade withdraws the waiting
+  hand-in, so the late verdict has no effect. (D4)
+- 🟧 **Q10. Question:** What happens to `back_to`?
+  **Answer:** Remove it. A gate uses a redo instead. (D11)
+- 🟧 **Q11 and Q13. Question:** The new version removes the own step. The item goes back to an
+  earlier step. Which rule applies?
+  **Answer:** The same rule as a goto back. The item does that step and all steps after it again.
+  Owner approves the Owner gates again. (D2)
+- 🟧 **Q12. Question:** After that step, does the item do steps that it passed before?
+  **Answer:** Yes. The item follows the order of the new version, as after a goto. (D2)
+- 🟧 **Q15. Question:** The new version removes the own step. Does a step that the item completed in
+  a redo count as completed?
+  **Answer:** Yes. The redo queue is cleared. (D2)
+- 🟧 **Q16. Question:** Does a goto also clear the whole redo queue?
+  **Answer:** Yes. A goto and a removed own step clear the whole queue. (D15)
+- 🟧 **Q14. Question:** The code of the old mechanisms is removed. What does Drillmaster do with old
+  events and old workflow documents in existing logs?
+  **Answer:** Keep a small reader for them, in one place, clearly marked as legacy: the folder
+  `server/src/core/legacy/`. It is made to be removed. Backward compatibility will be removed soon,
+  and this is a step in that direction. (D20)
 
 ## Background
 
-Read in the code of 0.28.2, not run:
+These facts come from the code of 0.28.2. We read the code. We did not run it.
 
-- An item changes version only in `moveOn` (`work.ts`), through `updateOnReaching` (`updates.ts`),
-  when it reaches another step, or on `work_item_resume`. `applyStaged` (`app.ts`) moves no item.
-- `updateOnReaching` keeps the passed steps that are unchanged and resumes at the first other one,
-  which can be behind the item. `stepUnchanged` compares the step, its stage's name and purpose, and
-  the whole policies its rules belong to, so a new rule in a policy changes every step using it.
-- A Drillmaster gate is judged outside the project lock. `judgeDrillmasterGate` reads the workflow
-  before the review, and then tests only the pending gate's stage and step number.
-- `nextPosition` counts in numbers, and events carry `next` in numbers, without a GUID. Every event
-  envelope carries `workflow_version`: the item's version when it was written. A number means a step
-  only together with a version. No workflow operation moves a step, so the steps that two versions
-  share always stand in the same order.
-- The state keeps every workflow version (`state.versions`), so a fold can read any of them.
-- An item's events come from the machine that works on it. Another machine's events arrive by
-  import, later, and take their place by time. Two machines can both work on one item.
-- The abandon flow (#44) already reads Owner's words for one call: `itemAbandonQuestion`,
-  `readOwnerWords`, and a window that marks what was said in sessions on the item.
-- PR #82 (0.28.2) is merged, and this branch starts on it. PR #95 (round 32) changes CI only.
+- Today, an item changes version only in `moveOn` (`work.ts`). `moveOn` calls `updateOnReaching`
+  (`updates.ts`) when the item gets to a different step. `work_item_resume` also updates. The apply
+  of staged changes (`applyStaged`, `server/src/app.ts`) moves no item.
+- `judgeDrillmasterGate` judges a gate outside the project lock. After the review, it compares
+  only the stage number and the step number of the waiting gate.
+- Events give positions as numbers (`next`), without a GUID. A number identifies a step only
+  together with a version. Each event envelope has `workflow_version`.
+- The state keeps all workflow versions (`state.versions`).
+- Events from a different machine come in by import, later. The fold puts them in time order
+  (`compareKeyed`). Staging events wait for the event that they were made on (`inStagingOrder`,
+  `state.ts`). The incremental fold (`server/src/projectLog.ts`) does a full fold when such a base
+  arrives.
+- The abandon flow (#44) reads Owner's words for one call: `itemAbandonQuestion`,
+  `readOwnerWords`, and a window in `ownerWords.ts`.
+- PR #82 (0.28.2) is merged. This branch starts on it.
 
 ## Decisions
 
-Sub-bullets are part of the item they sit under, and carry its square.
+A sub-item is part of the item above it. It has the same status square.
 
 ### Forced upgrade
 
-- 🟧 **D1. One function brings items up to date**, `bringUpToDate`, inside the project lock. For
-  each item that is not delivered or abandoned and is on an older version than the latest, it stores
-  one `work_item_updated`. It runs:
-  - right after `workflow_changed`, in the same lock as `applyStaged`;
-  - after a load and after an import that brought events;
-  - before any work item call is handled, and before a session's start brief.
-  - A stopped item moves too. `moveOn` and `resumeWorkItem` no longer update anything themselves.
-  - Every machine may move every item. D2 makes that safe.
-- 🟧 **D2. Two machines can't place one item in two places.** The fold, not the writer, has the last
-  word on where an item stands.
-  - A pure function, `placeItem(item, from version, to version, labels)`, works out the item's new
-    step, `kept`, `done`, what happens to its waiting work (D5), the steps queued for redo (D16),
-    and the steps after it whose `if` is false, which it passes as skipped by condition. A label
-    that is not reported stops that walk: the item waits at that step (D4).
-  - `bringUpToDate` calls it to write `work_item_updated` and to tell Agent. The fold of that event
-    calls it again, on the item as the fold has it: its own version (which can differ from the
-    event's `from_version`), its position, its passed and skipped lists, its labels and its waiting
-    work. The event's fields are a record of what the writer told Agent; the fold's result is what
-    counts. Both are the same unless another machine's events came between.
-  - An update to a version that is not newer than the item's is ignored by the fold.
-  - Every event that carries a step (`gate_verdict.next` and `back_to`, `step_skip_decided.next`,
-    `input_set` going back, `work_item_goto`, `redo_queued`) is read in its envelope's
-    `workflow_version` and followed by GUID into the item's version. From now on such events also
-    carry the step's GUID. A step that is gone is placed by D4. An event without an envelope version
-    is read in the item's version, as today.
-  - **Stale moves.** A move from another machine is used only when the item still stands where the
-    move was made. A verdict or skip decision is used only when the hand-in it judges
-    (`submitted_event`) still waits. A condition skip, an `input_set` that goes back and a goto are
-    used only when their step GUID is the item's step. Otherwise the event is recorded and moves
-    nothing.
-  - **Q9, the one exception.** When the fold withdraws waiting work it records why:
-    `withdrawn: {event, by: 'update' | 'redo' | 'goto' | 'hand_in'}`. A judgement on work withdrawn
-    by an update still counts: it moves the item as it says, and when that leaves the item past the
-    judged step, the step is queued for redo, by the first version after the judgement's in which
-    the step no longer asks the same. A rejection, a
-    `back_to` and a step the new version removed queue nothing. Work withdrawn in any other way (a
-    goto, a redo, a newer hand-in) is never moved by a late judgement, so Owner's goto is never
-    undone.
-  - Q9 applies only while the item's own step is still the judged step and no newer hand-in or
-    skip at that step waits or was judged. Then the newer work, made by the new text, is the one
-    that counts, and the late judgement is recorded and moves nothing. So Q9 never moves an item
-    back. A Q9 move may leave the step while the queue has steps; D11 then holds at the new step.
-  - **Closed items.** In the fold, an update, a redo, a goto or a Q9 queueing on an item that is
-    delivered or abandoned is recorded and changes nothing. A delivery or abandon always counts in
-    the fold, also when another machine's queue or new step came first; the item page shows what
-    was left open.
-  - **A `next` from an older version.** When a verdict or skip is accepted and its envelope version is
-    not the item's, the fold works out `next` itself: the next applying step after the judged step's
-    GUID in the item's version, by the same walk as `placeItem` (conditions included). So a step a
-    new version put right after it is never jumped over. `back_to` keeps the GUID mapping.
-  - Q9 is about the item's own step only. A late verdict on a redo head moves nothing, and the step
-    stays queued.
-  - **Stale queue entries.** The fold drops a queued GUID that is not behind the item's own step, or
-    that a goto makes the item do again anyway; `placeItem` does the same with `redo_steps`. So a
-    `redo_queued` from one machine and a goto back from another never leave the item waiting on a
-    step ahead of it.
-  - No GUID is added twice to the passed, skipped or condition-skipped lists, by any fold.
-  - **Order.** The fold folds events by time, and two machines' clocks differ. As staging events
-    already wait for the event they were made on (`inStagingOrder`, state.ts), an item event waits
-    for the `workflow_changed` of its envelope's version, and a `work_item_updated` also for that of
-    its `to_version`; the first version comes from `project_initialized`, which counts as well.
-    Versions are compared with `toSemver`, as old envelopes may carry the older
-    format. There are no cycles: a version is always made before the events written in it.
-  - The incremental fold (`server/src/projectLog.ts`) keeps the same order: the event ids those
-    waits name join its `bases`, as a staging base does today, and appending any `workflow_changed`
-    forces a full fold, as it is rare and a wait may name a version not yet held. A test with the
-    log's check mode on compares it with `replay`.
-  - A version the log doesn't have (its `workflow_changed` never arrived): the fold ignores an update
-    to it and reads a step event of it in the item's version.
-  - **What is promised:** every machine folds the merged log to the same state. Where a Q9 case is
-    in it, the order of the events by time decides whether the judged step is queued (update first)
-    or kept as passed (verdict first). T5 gives each order its own expected result.
-  - The event's own fields (its condition skips, `kept`, waiting work) are a record of what the
-    writer told Agent. Pages and records read the state for where the item is and what it passed.
-  - After `bringUpToDate`, the version the next events are written under (`known.items` in
-  `server/src/app.ts`) is taken from the folded state, not from the event.
-- 🟧 **D3. The item stays on its step**, found by GUID, with its new number. `kept` holds every
-  passed or skipped step that still exists, changed or not. The upgrade is computed straight from
-  the item's version to the latest, however many versions lie between.
-  - The new `work_item_updated` carries: `forced: true` (it tells new events from old ones),
-    `from_version`, `to_version`, `from_step_guid`, `resumes_at` with the step's GUID, `kept`,
-    `done`, the steps skipped by condition, what happened to the waiting hand-in and skip (`kept`
-    with the new number, or `withdrawn`), and the steps it queues for redo (D16).
-  - Its fold sets what `placeItem` gives (D2). `owner_gates_for_drillmaster` is not added to; the
-    GUIDs already there stay, and a redo or goto of such a step removes its GUID (D10).
-  - An old `work_item_updated` (without `forced`) folds exactly as today.
-- 🟧 **D4. When the step is gone** (Q5): take the nearest step before it, in the old version, that
-  still exists; the item goes to the step right after that one in the new version. With none before
-  it, the item goes to the first step.
-  - An item past its last step: the same, from the last step of the old version that still exists.
-    If nothing stands after it, the item stays ready to deliver.
-  - The built-in step 0.1 (no stages yet): an item at it goes to the first step. An item past it
-    stays ready to deliver.
-  - A new version with no stages puts an item that is not finished at 0.1.
-  - Steps whose `if` is false are skipped from there on, as on any move.
-  - A needed label that is not reported never blocks the upgrade: the item waits for it at its step,
-    as today, and Agent is told which label (`waiting_for_labels`).
-- 🟧 **D5. A waiting hand-in or skip** (Q4). A step "asks the same" when its instruction, gate,
-  report list, skip setting, and the text of its own rules are equal in both versions.
-  - Same: the hand-in stays, under the step's new number.
-  - Not the same, or gone: it is withdrawn. The `work_item_updated` event says so, and so does the
-    answer Agent gets.
-  - The folds of `gate_submitted` and `step_skip_requested` store their event id in `pending_gate`
-    and `pending_skip`, and `gate_verdict` and `step_skip_decided` name the event they judge
-    (`submitted_event`); old events without it fold as today. A judgement is used only when that
-    event still waits: in
-    `judgeDrillmasterGate` and `judgeSkip` after the review, in `decideOwnerQuestion` (questions.ts)
-    and `decideSkip` for Owner's words, and in the folds of `gate_verdict` and `step_skip_decided`.
-    Otherwise the answer is `superseded`, with the step as it is now. The one exception is Q9, in
-    the fold only.
-  - `next` and `back_to` (`readGateAnswer`) are worked out in the item's version at that moment, by
-    GUID.
-  - A yes Owner already said at the step still counts when Agent hands in again, as today. After a
-    redo, a yes said at the own step before the redo no longer counts: the work changed (as Q2).
-- 🟧 **D6. Agent is told, and never judged by text it hasn't seen.** The state keeps the version
-  Agent was last told (`told_version`): set by a start, a resume, and the new event
-  `work_item_update_told`, stored with the first tool answer that carries the notice.
-  - The notice says: from and to version; the item's step in full; changes in that step; steps
-    behind it that are new or changed, and that they are not done unless queued; what was withdrawn;
-    and, for an item the session has finished, that its session is done.
-  - `work_item_status` by token gives the notice and the step in full; it takes the lock when it
-    stores `work_item_update_told`. So does `workflow_stage` apply, for the item its own session
-    holds. The session's start brief shows the version and the queue.
-  - A gate, skip, report, redo, goto or deliver call before Agent was told: its step numbers are read
-    in the version Agent knows, and followed by GUID. When that step is still the one to do and asks
-    the same, the call goes on and its answer carries the notice. Otherwise the call is refused once
-    with the notice, and nothing else is stored.
-  - A hook also says it early: the session's next prompt, or its next finished tool call, gets one
-    line, "the workflow is now 26.0.0, call work_item_status". The line alone doesn't count as told,
-    as a hook can be lost. It comes once per session and version. Calls of subagents don't get it:
-    the payload names them by `agent_id` (checked in V3). Output on PostToolUse is new in
-    `handleHook`; it stays within the 4 s timeout.
-- 🟧 **D7. The settings go.** `update` on a step and `open_items` on a change are refused in new
-  calls, with a text that says why, and leave the tool texts, the skills and the viewer.
-  - Old workflow documents, versions and events still read. A staged change made before this release
-    still applies: both settings are dropped, and the apply answer says they were.
-  - `update` is left out of new versions and never makes a step count as changed.
-  - The Changes page still shows `open_items` for old versions, as history.
-  - `updateOnReaching`, `openItemsAnswer`, `goThroughSteps` and `levelBetween` are removed. Old
-    `work_item_updated` events fold as they did.
-  - Items still on old versions when the plugin is updated move at the first load or call (D1), with
-    the rules above. Nothing is sent back.
+- 🟧 **D1. One function, `bringUpToDate`, moves items to the newest version.** It runs inside the
+  project lock.
+  - It moves each item that is not delivered and not abandoned. A stopped item also moves.
+  - For each item on an older version, it writes one `work_item_updated` event.
+  - It runs after `workflow_changed`, in the same lock as `applyStaged`.
+  - It runs after a load, and after an import that brought events. It runs after the fold of
+    these events, full or incremental.
+  - It runs before each work item call, and before the start brief of a session.
+  - `moveOn` and `resumeWorkItem` do not update items any more.
+  - **Upgrade.** Owner stops all work in the project before the upgrade. After the upgrade, no
+    older plugin writes events. Issue #96 makes this a general feature.
+  - A call that only reads (for example `work_item_find`) now takes the lock. It can write
+    `work_item_updated` events. This is correct.
+- 🟧 **D2. Where the item goes.** One pure function, `placeItem`, calculates this.
+  - The own step is in the new version (same GUID): the item stays on it. The step can have a
+    new number.
+  - The new version removed the own step: Drillmaster finds the steps that the item completed
+    (passed or skipped). It keeps the steps that the new version also has. It takes the last of
+    these, in the old order. The item goes to that step.
+  - A step that the item completed in a redo counts as completed (Q15).
+  - This move is the same as a goto back (D15, Q13). It clears the whole redo queue (Q16). The item
+    does that step and all steps after it, in the order of the new version, again. Their passes and
+    skips are removed. Owner approves the Owner gates again.
+  - No such step: the item goes to the first step of the new version, in the same way.
+  - Example: the old version is 1, 2, (3: here), 4, 5. The new version is 5, 1, 4. The item
+    completed 1 and 2. The new version has 1 only. The item goes to 1.
+  - An item that is ready to deliver stays ready to deliver. Steps that the new version adds are
+    not done. The redo advice (D7) can tell Agent to redo them.
+  - The built-in step 0.1 (no stages): an item at 0.1 goes to the first step. A new version with
+    no stages puts an item that is not finished at 0.1.
+  - From the new place, the item skips steps whose `if` is false, as on each move. The
+    `work_item_updated` event records these skips. The writer does not write separate
+    `step_skip_decided` events for them. A label that is
+    not reported stops the item at that step, as today (`waiting_for_labels`).
+  - When the active step stays, passed and skipped steps that are still in the new version stay
+    passed and skipped. Steps are never sent back, except in the removed-step case above.
+- 🟧 **D3. An upgrade resets the active step** (Q4).
+  - The active step is the step that the item works on: the head of the redo queue (D9), or else
+    the own step of the item.
+  - A waiting hand-in or skip on the active step is always withdrawn. This is also true when the
+    new version removes the head. This is true also when the
+    step did not change.
+  - A withdrawn hand-in is not a rejection.
+  - Owner's old yes at the active step stays valid. When Agent hands in again, the Owner gate uses
+    it, as today.
+  - The `work_item_updated` event and the answer to Agent show the withdrawn work.
+- 🟧 **D4. Two machines.** The fold has the final decision about the place of an item.
+  - The new `work_item_updated` event has: `from_version`, `to_version`,
+    `from_step_guid`, `resumes_at` (with the GUID), `kept`, `done`, and the withdrawn work.
+  - The fold calls `placeItem` again on the item as the fold has it. The event fields are a
+    record of what the writer told Agent. So all machines get the same state from the same log.
+  - The fold ignores an update to a version that is not newer than the version of the item.
+  - The folds of `gate_submitted` and `step_skip_requested` keep their event id in `pending_gate`
+    and `pending_skip`. `gate_verdict` and `step_skip_decided` get the field `submitted_event`.
+  - A verdict or a skip decision has an effect only when its `submitted_event` still waits.
+    Otherwise the fold records it and changes nothing. An upgrade withdraws waiting work (D3), so
+    a late verdict from the old version has no effect (Q9). Old events without `submitted_event`
+    fold as today.
+  - Events that give a step (`gate_verdict`, `step_skip_decided`, `input_set` that goes back,
+    `redo_queued`, `work_item_goto`) also give the GUID of the step from now on. The fold finds the
+    step by GUID. An old event without a GUID goes through `legacyStepGuid` (D20).
+  - A `gate_submitted`, a `step_skip_requested` or a report can have an envelope version that is
+    not the version of the item in the fold. Then the fold records it as withdrawn. Example:
+    machine B does not know version 26 yet, and hands in on 25. The update to 26 from machine A
+    sorts before the hand-in. The fold withdraws the hand-in, so its verdict has no effect.
+  - A `redo_queued` has an effect only when its own-step GUID and its envelope version agree with
+    the item in the fold. A condition skip, an `input_set` that goes back, and a goto (by its from
+    GUID) have an effect only when their step GUID is the active step (D9). A condition skip with
+    `redo: true` has an effect when its step is in the queue. Otherwise the fold records them and
+    changes nothing.
+  - The fold ignores an update, a redo or a goto on an item that is delivered or abandoned. A
+    delivery or an abandon always has an effect.
+  - No fold adds a GUID two times to the lists of passed or skipped steps.
+  - **Order.** An item event waits in the fold until the `workflow_changed` of its envelope version
+    is folded. A `work_item_updated` also waits for the `workflow_changed` of its `to_version`. The
+    first version comes from `project_initialized`. This extends `inStagingOrder`. The versions
+    are compared with `toSemver`.
+  - The incremental fold (`projectLog.ts`) does a full fold when a `workflow_changed` is appended.
+  - An event waits only when the log has the `workflow_changed` that it waits for. So the
+    incremental fold and `replay` use the same order.
+  - The fold ignores an update to a version that the log does not have.
+  - After `bringUpToDate`, `known.items` (`server/src/app.ts`) gets its version from the folded
+    state.
+- 🟧 **D5. Agent gets an upgrade notice.**
+  - The state keeps the last version that Agent knows (`told_version`). A start and a resume set
+    it. The new event `work_item_update_told` also sets it. Drillmaster writes this event with the
+    first tool answer that gives the notice.
+  - The notice shows: the old and the new version; the active step in full; the withdrawn work;
+    the redo advice (D7) of each version between the old and the new version, in order.
+  - `work_item_status` (by token) gives the notice. It takes the lock when it writes the event.
+    `workflow_stage` apply gives the notice for the item of its own session.
+  - Agent can call a gate, skip, report, redo, goto or deliver before Agent knows the new version.
+    Drillmaster refuses this call one time and gives the notice. Drillmaster stores nothing else.
+  - A hook also tells Agent. The next prompt or the next finished tool call of the session gets one
+    line: "The workflow is now 26.0.0. Call work_item_status." Only a session that holds an item
+    with a newer version than its `told_version` gets it. The daemon keeps in memory which session
+    got the line for which version. After a restart, the line can come one time more. The line
+    does not set `told_version`. Calls of subagents do not get the line.
+    The hook payload identifies them by `agent_id` (V3 checks this).
+- 🟧 **D6. The old settings are removed.**
+  - New calls with `update` on a step or `open_items` on a change are refused. The refusal tells
+    why. The tool texts, the skills and the viewer do not show these settings any more.
+  - Old workflow documents, versions and events still fold. A staged change from before this
+    release still applies. Drillmaster drops the two settings, and the apply answer tells this.
+  - `update` does not make a step changed.
+  - The prompt of Drillmaster's stage review (`buildStageReviewPrompt`, `retro.ts`) does not ask
+    about redo, go through, or open items that will wait (Q1). The answer of `applyStaged` does not
+    say that items stay on their old version.
+  - The old code is removed. Old events and documents go through the legacy folder (D20).
+  - Items on old versions move at the first load or call after the plugin update (D1).
+- 🟧 **D7. Redo advice for a version** (Q1).
+  - `workflow_stage` gets the action `advice {text}`, the same as the action `note`. It writes a
+    staging event. It withdraws a waiting hand-in of the staged changes, as each edit does.
+  - `stagedView`, the note of the hand-in, `stage_handed_in` and `workflow_changed.staged` show the
+    advice. So Owner sees it before Owner approves.
+  - `workflow_changed` stores it. The state keeps it for each version.
+  - The upgrade notice gives it to Agent (D5). Agent decides about a redo.
+  - Drillmaster does not put steps in a queue because of it.
 
 ### Redo
 
-- 🟧 **D8. `work_item_redo({token, steps, why})`** queues steps. `steps` names steps or stages
-  ("3.2", "stage 2"). It stores `redo_queued`: the steps by GUID with name and number, by whom
-  (Agent, or a workflow version), why, and the step the item is at.
-  - Only steps behind the item can be queued, also ones never done there, such as a step added by an
-    upgrade. Its own step and later ones are refused: they come anyway.
-  - A stage means all its steps behind the item. Steps whose `if` is false are left out and named.
-  - A step already queued is not queued twice. A step redone before can be queued again; there is no
-    limit, and the log shows how often.
-  - The check of the session's stages (`refuseOutsideSessionStages`) goes by the item's own step,
-    so a session that holds the item can redo a step of an earlier stage, and a queued step in a
-    stage the session doesn't hold never blocks it.
-  - A redo withdraws the waiting hand-in or skip of the working step only when the working step
-    changes, which in practice means when the queue was empty. A head keeps its waiting work.
-- 🟧 **D9. The queue is done at once, in the workflow's order.** The first step of the queue, by
-  the workflow's order, is "the head". A step queued later that stands before the head waits until
-  the head is done.
-  - `item.stage` and `item.step` don't change. A new `redo` list holds the queue, and `redo_head`
-    the GUID of the head, as it stays the head while a step before it is queued. One function,
-    `workingStepOf`, says which step is worked on now: the head, else the item's own step.
-  - Gates, skips, reports, traces, tool captures, time and tokens go by `workingStepOf`. Position,
-    the list of items, `at` in `work_item_find` and the session's target stage go by the own step.
-  - `positions` records the working step, with a `redo` flag. `positionAt` (state.ts, used by
-  `tokenBooking.ts`) books by it; `lastStepOf` (`workingTime.ts`) skips redo positions; the item
-  page's `wasAt` counts them.
-  - The answer shows the redone step in full, then the next one, and last the item's own step again.
-- 🟧 **D10. Each redone step passes its own gate**, with its current instruction and rules.
-  - An Owner gate is Owner's again (Q2), also one that an old update had given to Drillmaster: the
-    redo removes its GUID from `owner_gates_for_drillmaster`. Only words said after the step was
-    queued count.
-  - A rejected redo stays at that step. `back_to` is not offered, and is ignored if given.
-  - The verdict and skip events carry `redo: true`, and their `next` is the item's own step. Their
-    fold leaves the item's stage, step and `gates_done` alone. They carry the judged step's GUID and
-    `submitted_event`; when accepted, the fold takes that GUID off the queue only if it is still
-    queued (otherwise it records and does nothing), picks the next head, adds its GUID to the passed
-    or skipped list only if it isn't there yet, and records the next working step in `positions`,
-    with the `redo` flag. A rejection counts as any.
-  - A redo gate is a publish moment (`isPublishMoment`), as any gate.
-- 🟧 **D11. The item can't leave its step while the queue isn't empty.** Handing in or skipping its
-  own step is refused, and so is delivery, naming what is left. An item that is ready to deliver can
-  also get a redo.
-- 🟧 **D12. Only Owner takes a step out** (Q3). `work_item_skip` on a queued step always waits for
-  Owner, whatever the step's `skippable` says. Owner's words count from when the step was queued, in
-  sessions on the item: a queued step's window starts at its `redo_queued` event, for skip and gate,
-  also when it is not the head. A queued step that a new version removed leaves with the upgrade.
-  - A queued step whose `if` became false, for example after `labels_reported`, leaves by its
-    condition: wherever the working step is worked out inside the lock (as `judgeCurrentStep` does
-    for the own step), a `step_skip_decided` by condition with `redo: true` is stored for it.
-  - When the item's own step stops applying while the queue has steps, the item moves on as today;
-    the queue stays, and D11 holds at the new step.
-- 🟧 **D13. A step's instruction can require a redo**, such as "If Owner asks for a change, redo step
-  3.2". The instruction stays plain text.
-  - When an instruction mentions a redo, the step Agent gets also shows the `work_item_redo` call.
-    The `work` skill and the reference for workflow operations say how to write it.
-  - The Drillmaster gate's prompt lists what was redone since the item last reached this step, and
-    tells the reviewer to reject when the instruction required a redo that was not done. Such a
-    rejection names the missing steps (`missing_redo`) and needs no rule, as no rule may say it.
-  - A self gate is checked by Agent alone, as every self gate. At an Owner gate, Owner sees the list
-    of redone steps in what Owner decides on.
+- 🟧 **D8. `work_item_redo({token, steps, why, gate?})`** puts steps in the queue of the item.
+  - `steps` names steps or stages, for example "3.2" or "stage 2". A stage means all its steps
+    before the item.
+  - Agent can put only steps before the own step of the item in the queue. An item that is ready
+    to deliver has no own step: Agent can put any step in its queue. Agent can also put a
+    step that the item never did, for example a step that an upgrade added.
+  - Steps whose `if` is false are not put in the queue. The answer names them.
+  - A step that is in the queue is not put in it two times. A step can be done again more than one
+    time. The log shows how many times.
+  - `gate` is optional. It sets the gate type of the queued steps: self is 1, Drillmaster is 2,
+    Owner is 3. It must be equal to or lower than the gate of each step (Q2). Only Owner's words can
+    make it higher. Without `gate`, each step uses its own gate.
+  - To make the gate higher, the call asks the question `redo_gate`, as a goto does (D15). Its key
+    has the item, the GUIDs of the steps, the gate type, and the event where the window starts.
+  - The check of the session stages (`refuseOutsideSessionStages`) uses the own step of the item.
+  - A hand-in or skip of the own step can wait when Agent calls a redo. The redo withdraws it, as
+    an upgrade does (D3). Then the item has only one waiting hand-in at a time.
+  - It writes `redo_queued`: the steps (GUID, name and number), the gate, who asked (Agent, or the
+    gate verdict of D11), why, and the own step of the item.
+  - A redo that Owner asks for in the chat is put in the queue by Agent. It counts as Agent's.
+- 🟧 **D9. The queue.** The item does the queue immediately, in the order of the workflow.
+  - The state keeps the head as `redo_head` (a GUID). The head stays the head until it is done.
+    Then the next head is the first queued step in the order of the workflow.
+  - A gate at the head can reject with a redo (D11). Then the first new queued step becomes the
+    head. The old head stays in the queue.
+  - `item.stage` and `item.step` do not change. A new list, `redo`, keeps the queue.
+  - One function, `workingStepOf`, gives the active step: the head, or else the own step.
+  - Gates, skips, reports, traces and tool captures use `workingStepOf`. `item.stage` and
+    `item.step`, the item list, `at` in `work_item_find` and the target stage of the session use the
+    own step.
+  - `positions` records the active step. A redo position has `for_step`: the GUID of the own
+    step. `lastStepOf` (`state.ts`) ignores redo positions.
+  - An item that is ready to deliver has no own step. Then `for_step` is the step from
+    `lastStepOf`.
+  - Time (`workingTime.ts`) and cost (`tokenBooking.ts`, by `positionAt`) book a redo position on
+    `for_step`. The parts of the redo are kept by the redone step (D16). The item page (`wasAt`,
+    `workItemPage.ts`) does not count a redo position as a visit of the redone step.
+  - The answer shows the redone step in full, then the next step, and at the end the own step
+    again.
+- 🟧 **D10. Each redone step has its own gate**, with its current text and rules.
+  - The gate type is the type from D8. An Owner gate comes to Owner again (Q2). Only words that
+    Owner said after the step was queued count. The window of a queued step opens at its queueing
+    event or at the event whose fold made it the head (an accepting verdict or skip, or an
+    upgrade), at the later of the two. It does not open at the first
+    trace (`windowStart`, `ownerWords.ts`). So a yes for one queued step does not count for a
+    different queued step.
+  - A rejected redo stays at that step.
+  - The verdict and skip events get `redo: true`, the GUID of the judged step and
+    `submitted_event`. Their fold does not change the stage, the step or `gates_done` of the item.
+  - When the verdict or skip accepts, the fold adds the GUID to the passed or skipped list, without
+    duplicates (D4). So the step counts as completed (Q15). The fold removes the GUID from the
+    queue, if it is still there. It
+    sets the next head, and records the next active step in `positions`.
+  - A redone gate is a publish moment (`isPublishMoment`), as each gate is.
+- 🟧 **D11. A gate can reject with a redo** (Q3).
+  - A Drillmaster gate or an Owner gate can reject and give steps to redo. The steps must be before
+    the judged step.
+  - The verdict is a rejection (`accepted: false`) with the field `redo`. It is never an accept.
+  - The fold puts the steps in the queue. The queue entry records the gate type (Drillmaster or
+    Owner) as who asked. For these steps, the `gate_verdict` is the queueing event. The D10 window
+    and the `redo_remove` key use it.
+  - The item stays at the judged step. After the queue, Agent hands in the judged step again.
+  - The steps of a gate redo follow the rules of D8 for a false `if` and for steps already in the
+    queue. Each step uses its own gate. The verdict does not change the gate type.
+  - `back_to` is removed (Q10). A gate never moves the item back. `backToThisOrEarlierStep` and
+    the `back_to` field of the gate answer are removed. Old verdicts with an earlier `next` fold as
+    today. The review prompt tells the reviewer to use `redo`.
+  - The review prompt gives `redo` in the gate answer. `readGateAnswer` (`review.ts`) refuses
+    steps that are not before the judged step.
+  - At an Owner gate, Drillmaster reads Owner's words. A rejection that names earlier steps is a
+    gate redo, and it counts as Owner's. The JSON of the owner-words answer gets `redo` for
+    `owner_gate` questions only. `readOwnerWordsAnswer` checks it.
+  - Q3 ("a redo that Owner asks for in the chat counts as Agent's") applies only when no Owner
+    gate waits.
+  - A rejection that names `missing_redo` (D14) needs no rule. `readGateAnswer` allows it.
+- 🟧 **D12. The item cannot leave its own step while the queue has steps.** A hand-in or a skip of
+  the own step is refused. A delivery is refused. The refusal names the steps in the queue. An item
+  that is ready to deliver can also get a redo.
+  - When the `if` of the own step becomes false, the item moves on as today. The queue stays.
+- 🟧 **D13. How a step leaves the queue** (Q3).
+  - Agent calls `work_item_skip` on a queued step. Agent names the step, so it can also remove a
+    queued step that is not the head.
+  - A step that Agent put in the queue: it leaves immediately. The log records it with the reason.
+  - A step that a gate put in the queue: Drillmaster judges the skip. This is also true for steps
+    from an Owner gate.
+  - Owner's words can also remove a step. The skip asks the question `redo_remove`. Its key has
+    the item, the GUID of the step, and the `redo_queued` event. The window starts at that event.
+  - A queued step whose `if` becomes false leaves by its condition. Inside the lock, where the
+    active step is found (as `judgeCurrentStep` does), Drillmaster writes a `step_skip_decided` by
+    condition with `redo: true`. This is true for each queued step, also one that is not the head.
+    It leaves at once.
+  - A step that a new version removes leaves the queue with the upgrade. This is also true for the
+    head. Then the next queued step is the head. Only a removed own step moves the item (D2).
+  - A goto, and a new version that removes the own step, clear the whole queue (Q16).
+- 🟧 **D14. A step text can require a redo**, for example "If Owner asks for a change, redo step
+  3.2". The text stays plain text.
+  - When a step text mentions a redo, the step that Agent gets also shows the `work_item_redo`
+    call. The `work` skill and the reference for workflow operations tell how to write it.
+  - The prompt of the Drillmaster gate lists the steps that were redone since the item last got to
+    this step. It tells the reviewer to reject when the text required a redo that was not done.
+    That rejection names the missing steps (`missing_redo`). It needs no rule.
+  - At an Owner gate, Owner sees the list of redone steps.
 
 ### Goto
 
-- 🟧 **D14. `work_item_goto({token, step, why})`** moves the item to a step, on Owner's own words.
-  - Back (Q6): the target and every step after it are to be done again. Their passes and skips are
-    cleared, and an Owner gate among them is Owner's again (its GUID leaves
-    `owner_gates_for_drillmaster`).
-  - Forward: the steps in between count as passed over, not as passed or skipped. They can be queued
-    for redo later.
-  - The own step, and a step whose `if` is false, are refused. The waiting hand-in or skip of the
-    working step is withdrawn.
-  - **The queue:** steps that the goto makes the item do again anyway leave the queue. The others stay
-    and are done first.
-  - A target past the session's target stage is allowed: the session then stops there, as today.
-- 🟧 **D15. Owner's permission** works as for an abandon. The call itself asks the question
-  `item_goto`; nothing waits in the state. Its key is `item_goto <item> <target GUID> <event the
-  window starts at>`, so words for one goto are never read for another.
-  - Words count since the item reached its step (redo positions don't count), or since its last
-    goto, in every session. They must
-    show the target step (Q8): its number in the version in force when they were said, its name, or a
-    yes to Agent's question that named it. The reader gets both the numbers and the name. Said in a
-    session not on the item, they must also show the item (`showsItem`).
-  - Words that moved the item once are spent. A renumbering by an upgrade does not restart the window.
-  - The words are read outside the lock. Inside it, the call checks that the item is still on the same
-    step and version and that the target still exists; otherwise it answers "the item changed, call
-    again".
-  - Without them the call is refused and says what to ask. With no reviewer on, it says so, as abandon
-    does.
-  - It stores `work_item_goto`: from, to (with GUIDs), steps passed over or to do again, what left
-    the queue, why, Owner's words and their event.
-  - `redo_queued` and `work_item_goto` join `ITEM_MOVES` (closing.ts) and the decisions of
-    `work_item_find`. `work_item_update_told` joins neither.
+- 🟧 **D15. `work_item_goto({token, step, why})`** moves the item to a step, back or forward.
+  - It needs Owner's permission by the normal approval process (Q8), the same as an abandon. The
+    call asks the question `item_goto`. Its key has the item, the GUID of the target, and the event
+    where the window starts.
+  - Drillmaster reads Owner's words outside the lock. Inside the lock, Drillmaster checks that the
+    item has the same step, head and version, and that the target step exists. If not, the answer is
+    "The item changed. Call again."
+  - Back (Q6): the item does the target step and all steps after it again. Their passes and skips
+    are removed. Owner approves the Owner gates again. The window for Owner's words does this: it
+    opens after Owner's last decision at the step (`ownerWords.ts`).
+  - Forward: the steps between are "passed over". A passed-over step is a step that the item did
+    not do because of a goto forward. It is not passed and not skipped. Agent can
+    redo them later.
+  - The own step is refused. A step whose `if` is false is refused.
+  - The waiting hand-in or skip of the active step is withdrawn.
+  - The goto clears the whole redo queue (Q16).
+  - A target after the target stage of the session is allowed. The session stops there, as today.
+  - It writes `work_item_goto`: from, to (with GUIDs), the steps passed over or to do again, the
+    cleared queue, why, and Owner's words with their event.
+  - `redo_queued` and `work_item_goto` go into `ITEM_MOVES` (`closing.ts`) and into the decisions of
+    `work_item_find`. `work_item_update_told` does not.
 
-### A workflow change that names steps to redo
+### Measures, log and viewer
 
-- 🟧 **D16. `redo_steps` on a staged change** (Q1), optional: steps as they are numbered after that
-  change. They are turned into GUIDs when the change is staged, so a later change or a rebase of the
-  staged list does not move them; `checkEdit` refuses an edit that removes one.
-  - A step that doesn't exist is refused.
-  - What Owner approves shows them per change (`stagedPreview`, the review prompt, the Changes page,
-    `records.ts`). Drillmaster's review names the open items that are past a new or changed step that
-    no change names.
-  - `workflow_changed` stores the GUIDs, and the state keeps them per version (`redoSteps`, as
-    `goThrough` today), so `placeItem` in the fold can add them up. An item that moves over several
-    versions gets the steps of all of them, once each: those behind it whose `if` isn't false. The
-    queue entry says "workflow 26.0.0" as by whom, and the change as why. The `work_item_updated`
-    event carries them.
-
-### Log, viewer and measures
-
-- 🟧 **D17. What can be seen.**
-  - Events: `redo_queued`, `work_item_goto` and `work_item_update_told` sit with the item's events.
-    `redo_queued` and `work_item_goto` are publish moments. `query_logs` gets the kinds
-    `redo_queued` and `goto` (group `item`), and `redo` on verdicts and skips.
-  - `work_item_status` and `work_item_find` show the version, the queue and the step being redone.
-  - The item page shows the version next to the state. A band shows the queue: what, by whom, why,
-    and what is left.
-  - A step never done behind the item says why: "passed over by goto", or "added in 26.0.0". Today
-    it would read as skipped by its condition.
-  - The timeline shows the upgrade, the redo and the goto, the last with Owner's words.
-- 🟧 **D18. Measures** (Q7). Nothing new is counted.
-  - A redone gate's hand-ins and rejections count as any. Time and tokens go to the redone step.
-  - The prompt that judges the measures says that a queued redo is planned work and a goto is Owner's
-    permission, and that neither is an occurrence by itself.
-  - The delivery's summary is the last accepted hand-in that is not a redo.
-  - An item counts on the version it is delivered on, as today. With the forced upgrade that is
-    always the newest, also when most of the work was done on an older one.
-- 🟧 **D19. Steps are compared by GUID wherever an item's history can cross versions.** Today these
-  compare numbers:
-  - the pending test in `judgeDrillmasterGate`, and the label check through `labelsNeededEvent`;
-  - the question key `questionKeyOf` for gates and skips, which gets the GUID. The keys of
-    `ownerWordsJudged`, `ownerWordsUndecided` and `ownerComments` change with it: old
-    `owner_words_judged` and `owner_commented` events are mapped to the new keys in the fold, through
-    the item's version as the fold has it at that event (not the envelope, which carries the
-    project's), so Owner's words are not read twice. `ITEM_QUESTION_KEY` in records.ts, which reads
-    the step out of the key, reads the GUID and knows `item_goto`;
-  - the traces `handInGate` captures, taken since the item last reached the step;
-  - the stage purpose `buildGatePrompt` reads from `stages[stage-1]`;
-  - the windows `questions.ts` builds for Owner's words, which get the step's GUID;
-  - the assumptions an Owner rejection drops, `summaryOf`, the reports and traces of a step in
+- 🟧 **D16. Measures** (Q7).
+  - All redo work counts on the own step that called the redo: time, cost, hand-ins and
+    rejections.
+  - That step shows a list of parts of the redo part, for each redone step. The item page and the
+    measures show this list of parts.
+  - A gate that rejects with a redo counts as a rejection.
+  - A redo that Agent queues is not a rejection and not friction.
+  - The summary of the delivery is the last accepted hand-in that is not a redo.
+  - An item counts on the version that it is delivered on, as today.
+  - The prompt that judges the measures tells: a redo is planned work, a goto is Owner's
+    permission. Neither is an occurrence alone.
+- 🟧 **D17. Log and viewer.**
+  - `redo_queued`, `work_item_goto` and `work_item_update_told` are item events. `redo_queued`
+    and `work_item_goto` are publish moments. `query_logs` gets the kinds `redo_queued` and `goto`
+    (group `item`), and `redo` on verdicts and skips.
+  - `work_item_status` and `work_item_find` show the version, the queue and the active step.
+  - The start brief of a session shows the version and the queue.
+  - The item page shows the version. A band shows the queue: which steps, who asked, why, and
+    which steps are left.
+  - A step before the item that was never done shows why: "passed over by goto", "added in
+    26.0.0", or "moved before the item in 26.0.0".
+  - The timeline shows each upgrade, redo and goto. A goto shows Owner's words.
+- 🟧 **D18. Compare steps by GUID** where the history of an item can cross versions:
+  - the test of the waiting gate in `judgeDrillmasterGate`. After the review, it compares the event
+    id in `pending_gate` with the id of the judged hand-in (`submitted_event`). A hand-in of the
+    same step after an upgrade is a different hand-in. `judgeSkip` does the same. After the lock,
+    the answer and `moveOn` use the workflow as it is in the lock;
+  - `labelsNeededEvent`;
+  - `questionKeyOf` for gates and skips. The keys of `ownerWordsJudged`, `ownerWordsUndecided`
+    and `ownerComments` change with it. The fold maps old `owner_words_judged` and
+    `owner_commented` events to the new keys through the version of the item at that event.
+    `ITEM_QUESTION_KEY` (`records.ts`) reads the GUID and knows `item_goto`;
+  - the windows for Owner's words that `questions.ts` makes;
+  - the traces that `handInGate` captures, since the item last got to the step;
+  - the stage purpose that `buildGatePrompt` reads;
+  - the assumptions that an Owner rejection drops, `summaryOf`, the reports and traces of a step in
     `work_item_status`, and the gate calls on the item page (`workItemPage.ts`).
-  - The gate prompt says when the item changed version, and that only the rules it lists count.
-- 🟧 **D20. Texts.** The `work`, `stage-workflow-change`, `commit-workflow-changes` and `concept`
-  skills, the README and the tool descriptions say all this. "When the workflow changes under you"
-  in the `work` skill is written anew.
+- 🟧 **D19. Texts.** The `work`, `stage-workflow-change`, `commit-workflow-changes` and `concept`
+  skills, the README and the tool descriptions tell all this. The part "When the workflow changes
+  under you" in the `work` skill is written again.
+
+### Clean-up
+
+- 🟧 **D20. Remove the old code. Keep only the legacy folder** (Q14).
+  - Remove the step setting `update`: the schema, the checks, the texts and the viewer parts.
+  - Remove the change setting `open_items`: the schema, the checks, the stage review prompt and the
+    Changes page.
+  - Remove `updateOnReaching`, `openItemsAnswer`, `goThroughSteps` and `levelBetween`.
+  - Remove the state fields `goThrough` and `goThroughVersions`.
+  - Remove `back_to`: `backToThisOrEarlierStep` and the field in the gate answer (Q10).
+  - Remove `owner_gates_for_drillmaster`, `owner_approved_step_guids` and `last_update`. A
+    Drillmaster gate never takes the place of an Owner gate any more. Remove the code that uses
+    them: `last_update` in `work_item_status` (`server/src/app.ts`); the rewrite of Owner gates in
+    `workflowOfWorkItem` and the text `OWNER_APPROVED_ONCE` (`work.ts`); `ownerApprovedOnceLines`
+    in the gate prompt (`review.ts`); `went_through` in `describeUpdate` (`work.ts`).
+  - Effect on open items: an old update made some Owner gates into Drillmaster gates. These steps
+    ask Owner again. This agrees with Q13. A waiting hand-in that waits for a Drillmaster gate on
+    such a step is withdrawn by the fold. This is a fold rule for events before 0.29.0. It also
+    applies to an item that is already on the newest version.
+  - Remove the tests of the removed code.
+  - **Old and new events.** An event is new when its `drillmaster_version` is 0.29.0 or later. An
+    event without `drillmaster_version` is old. The new rules of D4 (withdrawal by envelope
+    version, the wait order) apply only to new events. Old events fold in the old order.
+  - **The stored events do not change.** The store and the Drillmaster repository keep each event
+    as it was written. So a publish after a load rewrites no existing repository file
+    (`filesOfWriter`, `repositoryLayout.ts`), and the workflow files keep their blobs. One
+    exception exists today and stays: `migrateEvent` changes `metric_recorded` into `input_set`
+    and changes the form of text post mortems.
+  - **Old fields stay in old events.** The new code does not read `update`, `open_items`,
+    `go_through`, `went_through` or `last_update`. Their types move into the legacy folder, as
+    optional fields. The readers (the fold, `records.ts`, `logQuery.ts`, `measures.ts`,
+    `find.ts`, `repositoryLayout.ts`, `questions.ts`, `workflowPage.ts`, `render.ts`, and the viewer
+    `timeline.ts` and `types.ts`) stop reading them.
+  - **All legacy code goes into the folder `server/src/core/legacy/`:**
+    - `legacyStepGuid`: finds a missing step GUID in the version of the item in the fold, as
+      `stepGuidOfItem` does today. D4 uses it for old events. New events always have GUIDs.
+    - `legacyQuestionKey`: maps an old question key with step numbers through the version of the
+      item in the fold (D18).
+    - `legacyUpdated`: folds an old `work_item_updated` as today.
+    - `legacyVerdictNext`: folds an old verdict with an earlier `next` as today.
+    - `legacyWithdrawsHandIn`: the `gate_submitted` fold calls it. An old hand-in waits for a
+      Drillmaster gate, but the step has an Owner gate in the version of the item. Then the fold
+      withdraws it. This also applies to an item that is already on the newest version. The next
+      status answer to Agent tells that the hand-in was withdrawn. A state marker shows this. Only
+      a hand-in with no verdict after it sets it. A new verdict (with
+      `submitted_event`) on it has no effect (D4). An old verdict folds as today: a hand-in that was
+      judged before 0.29.0 keeps its result. So only a hand-in that still waits is withdrawn in
+      effect.
+    - The existing legacy code: `migrateEvent` (`feedback.ts`), `oldConditions.ts`, and the
+      conversion of old conditions in `labels.ts` (`convert`, `isOldCondition`, the old part of
+      `labelConditionOf` and `inputsReadBy`), with its uses in `retro.ts` and `workflow.ts`.
+  - Each call of `migrateEvent` in `projectLog.ts` (`entering`, `sync` and `compareWithStore`)
+    imports `legacyMigrateEvent` from the folder.
+  - Each name that other code imports from the folder starts with `legacy`. Names that do not,
+    for example `comparisonsOf` and the `parseCondition` of `oldConditions.ts`, get the prefix.
+    Only names that code outside the folder imports get the prefix. The current `parseCondition`
+    (`conditions.ts`) is not legacy and stays.
+  - The folder has a `README.md`. It tells what the folder contains, and that it is made to be
+    removed. To remove backward compatibility, delete the folder and the imports that start with
+    `legacy`.
+  - The Changes page does not show `open_items` of old versions.
 
 ## Not in this round
 
-References that survive renumbering and anything else of #94; moving several items with one call; a
-goto to "ready to deliver"; reopening closed items (#49).
+- References that stay correct after a renumbering, and the other parts of #94.
+- One call that moves many items.
+- A goto to "ready to deliver".
+- Reopening closed items (#49).
 
 ## Tests
 
-Written before the code they check.
+We write each test before the code that it checks.
 
-- 🟧 **T1. The real case.** An item at 2.3 on version 22, the workflow at 26, a rejected hand-in. The
-  item is on 26 at once, at the same step, and the gate judges by 26.
-- 🟧 **T2. Placement** (unit, `placeItem`): the step moved number, changed, was removed, was
-  replaced, was the first or the last; a finished item with a step added at the end; 0.1; several
-  versions at once; a false `if` and an unreported label at the new place. Nothing is ever sent back.
-- 🟧 **T3. Waiting work**: a Drillmaster gate, an Owner gate and a skip, each with its step the same,
-  changed, removed and renumbered, with the new version landing before and during the review; a gate
-  and a skip decided by Owner's words in chat on a queued step and after an upgrade.
-- 🟧 **T4. Telling Agent**: an old step number goes to the right step; a changed step is refused once
-  and then accepted; the notice comes once; a restart in between changes nothing; the hook line on a
-  prompt and on a finished tool call, and none for a subagent.
-- 🟧 **T5. Two machines**: both machines upgrade one item, and each passes a step before the import,
-  in both orders: each machine folds the merged log to the same state and nothing is undone; a goto
-  on one machine against a verdict on the other, in both orders: the goto is never undone; a redo
-  against a verdict; a redo against a goto back, in both orders; a redo verdict after the queue
-  changed elsewhere; a late Q9 verdict after the item moved on, and while a newer hand-in waits;
-  deliver on one machine against a redo or an upgrade on the other, in both orders; a kept hand-in
-  judged on the old version with a step inserted after it; the incremental fold equals `replay`; a
-  verdict written in the old version lands after the upgrade and moves the item, with the changed
-  step queued for redo (Q9); a machine whose clock is behind writes an update that sorts before the
-  version it moves to, with Owner's words around it still read in the right window; an import that
-  changes the placement also changes the condition skips and the queue.
-- 🟧 **T6. Old data**: the recorded full log folds to the same state as before, apart from the removed
-  fields, also where an event's envelope version differs from the item's or is missing; workflows
-  with `update`, and a staged change with `open_items`, still apply.
-- 🟧 **T7. Redo**: each refusal in D8; the head and the order; own step and stage unchanged; a
-  rejected redo with a `back_to`; an Owner gate asked again, with the old yes not counting, also one
-  in `owner_gates_for_drillmaster`; an old yes at the own step after a redo; skipping a queued step
-  that is not the head; own gate, skip and delivery refused; taking out by Owner and not
-  by Agent; an upgrade while the queue has steps; a finished item; time and tokens on the redone step;
-  a queued step whose `if` turns false; the own step's `if` turning false with a queue; a queued step
-  in a stage the session doesn't hold.
-- 🟧 **T8. A required redo**: the gate prompt lists what was redone, and a rejection with
-  `missing_redo` and no rule reads.
-- 🟧 **T9. Goto**: back, forward, with a queue, with a waiting hand-in; no words, words for another
-  step, words in another session, words used twice, words with an old number after an upgrade, the
-  item moved while the words were read, no reviewer.
-- 🟧 **T10. `redo_steps`**: resolved by GUID at staging across later changes and a rebase; an edit
-  that removes one refused; queued only on items past them; over several versions; shown to Owner.
-- 🟧 **T11. Records, measures and pages**: time, tokens, summary, rejections, `query_logs`, the item
-  page, the timeline, and the viewer's screens.
+- 🟧 **T1. The real case.** An item is at 2.3 on version 22. The workflow is at 26. A hand-in was
+  rejected. The item moves to 26 immediately, at the same step. The gate judges with the text of
+  26.
+- 🟧 **T2. Placement** (unit test of `placeItem`): a step with a new number; a changed step; a
+  removed step, with and without an earlier completed step that both versions have, and Owner
+  approves again after it; old 1, 2, 3 and new 2, 1 (the item does 2 and then 1 again); old 1,
+  2, (3: here), 4 and new 1, 4, 2, 3 (step 4 shows "moved before the item"); a step first done in
+  a redo counts as completed; a new version removes
+  the head of the queue; a new version removes the own step while the queue has steps; Owner's
+  example (old 1, 2, 3, 4, 5; new 5, 1, 4); an item that is ready to deliver with a step added at
+  the end; 0.1; more than one version at a time; a false `if` and a label that is not reported at
+  the new place.
+- 🟧 **T3. Reset of the active step**: a waiting Drillmaster gate, Owner gate and skip are
+  withdrawn, also when the step did not change; the new version comes before and during the
+  review; Owner's old yes stays valid; a withdrawn hand-in is not a rejection; Agent hands in the
+  same step again during the review, and the old verdict has no effect.
+- 🟧 **T4. Upgrade notice**: a call before the notice is refused one time; the notice comes one
+  time; the advice of each version is in it, in order; a restart between changes nothing; the hook
+  line on a prompt and on a finished tool call, one time for each session and version, none for a
+  subagent, and none for a session without an item.
+- 🟧 **T5. Two machines**: both machines upgrade the same item, and each passes a step before the
+  import, in both orders: each machine gets the same state from the merged log; a late verdict
+  from the old version has no effect; a goto on one machine and a verdict on the other, in both
+  orders; a redo and a goto back, in both orders (a late redo has no effect); a delivery on one
+  machine and a redo or an upgrade on the other, in both orders; a machine with a clock that is late
+  writes an update that sorts before its version; an update sorts before a hand-in with an old
+  envelope version, and the hand-in is withdrawn; the incremental fold gives the same state as
+  `replay`.
+- 🟧 **T6. Old data**: the recorded full log (events before
+  0.29.0) gives the same state as before, except the removed fields. This includes events whose
+  envelope version is different from the item version, or missing. Workflows with `update`, and a
+  staged change with `open_items`, still apply. Each reader of D20 gets old events in the new form.
+  Steps that an old update gave to Drillmaster ask Owner again, and a waiting Drillmaster hand-in on
+  such a step is withdrawn, also on an item that is already on the newest version. Old events loaded
+  from the store and old events imported before their `workflow_changed` give the same state in the
+  incremental fold and in `replay`. A publish after a load of an old log changes no existing
+  repository file, except the known change of `migrateEvent`. A Drillmaster hand-in on such a step
+  that was accepted before 0.29.0 stays passed, and the item stays where it was. Only the legacy
+  folder reads the old forms: a check finds no other use of the removed names, `OWNER_APPROVED_ONCE`
+  included.
+- 🟧 **T7. Redo**: each refusal of D8; the head and the order; the own stage and step do not
+  change; a rejected redo; an Owner gate is asked again, and the old yes does not count; a gate
+  override that is lower, equal, and higher (refused without Owner's words); the hand-in, skip
+  and delivery of the own step are refused; a queued step whose `if` becomes false; the `if` of
+  the own step becomes false with a queue; a queued step in a stage that the session does not
+  hold; a redo while a hand-in of the own step waits; a redo on an item that is ready to deliver;
+  a yes for one queued step does not count for a different queued step; a queued step that is not
+  the head leaves at once when its `if` becomes false; Owner's words make the gate
+  higher (`redo_gate`); the time and the cost go to the own step; Owner's words between
+  `redo_queued` and the first trace count.
+- 🟧 **T8. A gate rejects with a redo**: from a Drillmaster gate and from an Owner gate; a step
+  that is not before the judged step is refused; it counts as a rejection; Owner's words at an
+  Owner gate name steps; a `missing_redo` rejection without a rule; a redo-reject at the head
+  makes the new step the head.
+- 🟧 **T9. Leaving the queue**: Agent removes its own step, also one that is not the head;
+  Drillmaster judges a step from a gate; Owner's words remove a step (`redo_remove`); a goto clears
+  the queue.
+- 🟧 **T10. A step text requires a redo**: the gate prompt lists the redone steps; a rejection with
+  `missing_redo` and no rule.
+- 🟧 **T11. Goto**: back and forward; with a queue, which is cleared; with a waiting hand-in; Owner
+  approves again after a goto back; no words; words for a different step; words in a different
+  session; words used two times; the item changed while Drillmaster read the words; no reviewer.
+- 🟧 **T12. Upgrade advice**: set with `advice`, shown to Owner before the approval, stored, and
+  given in the notice; no steps are queued; the stage review prompt does not ask about open items.
+- 🟧 **T13. Measures and pages**: the redo work counts on the calling step, with the list of parts;
+  time, cost, summary, rejections, `query_logs`, the item page, the timeline and the viewer screens.
 
 ## Build order
 
-Each phase ends with the checks of `CLAUDE.md` green.
+Each phase ends with the checks of `CLAUDE.md`. All checks must pass.
 
-1. 🟩 PR #82 is merged; the branch is fast-forwarded to `origin/main` (0.28.2).
-2. 🟧 Forced upgrade: D1 to D5, D7, D19, with T1 to T3, T5 and T6.
-3. 🟧 Telling Agent: D6, with T4.
-4. 🟧 Redo: D8 to D13, with T7 and T8.
-5. 🟧 Goto: D14 and D15, with T9.
-6. 🟧 `redo_steps`: D16, with T10.
-7. 🟧 Log, viewer, measures and texts: D17, D18, D20, with T11.
-8. 🟧 Version 0.29.0, the bundle, this plan turned green, and the PR that closes #93.
+1. 🟩 PR #82 is merged. The branch is at `origin/main` (0.28.2).
+2. 🟧 Forced upgrade: D1 to D4, D6, D18 and D20, with T1 to T3, T5 and T6.
+3. 🟧 Upgrade notice and advice: D5 and D7, with T4 and T12.
+4. 🟧 Redo: D8 to D14, with T7 to T10.
+5. 🟧 Goto: D15, with T11.
+6. 🟧 Measures, log, viewer and texts: D16, D17 and D19, with T13.
+7. 🟧 Version 0.29.0, the bundle, this plan in green, and the PR that closes #93.
 
 ## Verification
 
-- 🟧 **V1.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`, and green CI.
-- 🟧 **V2.** In a sandbox with the real reviewer: an open item that gets a new version while its gate
-  waits; a redo required by an instruction, once skipped by Agent to see the gate reject it; a goto
-  without and with Owner's words.
-- 🟧 **V3.** In the same sandbox with real Claude Code: the hook's line reaches Agent after a finished
-  tool call (Claude Code shows PostToolUse `additionalContext` to Agent), and a subagent's call
-  carries `agent_id`. If Claude Code doesn't pass the line on there,
-  it comes with the next prompt only.
+- 🟧 **V1.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle` pass. CI is
+  green.
+- 🟧 **V2.** In a sandbox with the real reviewer: an open item gets a new version while its gate
+  waits; a gate rejects with a redo; a step text requires a redo, and Agent does not do it, so the
+  gate rejects; a goto without and with Owner's words.
+- 🟧 **V3.** In the same sandbox with real Claude Code: the hook line gets to Agent after a finished
+  tool call. Claude Code shows the PostToolUse `additionalContext` to Agent. A subagent call has
+  `agent_id`. If Claude Code does not give the line there, the line comes only with the next
+  prompt.
 - 🟧 **V4.** A sandbox and a short test guide for Owner: upgrade an open item, do a redo, do a goto.
