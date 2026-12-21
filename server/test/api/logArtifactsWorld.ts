@@ -16,7 +16,13 @@ let root: Awaited<ReturnType<typeof tempDir>>
 beforeAll(async () => {
   root = await tempDir('log-artifacts')
 })
-afterAll(() => root.remove())
+// Every server the worlds make: the folder goes only once their background work is done, so a publish
+// still running never reads a buffer whose folder was deleted under it.
+const servers: Drillmaster[] = []
+afterAll(async () => {
+  await Promise.all(servers.map((one) => one.idle()))
+  await root.remove()
+})
 
 export const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim()
 export const textOf = (result: ToolResult) => result.content[0]!.text ?? ''
@@ -48,6 +54,7 @@ export async function world(name: string) {
     },
     { repositories: { writer: 'w_a', projectsRoot: projects }, checkLog: true },
   )
+  servers.push(app)
   const setup = await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: remote, folder: 'shop' })
   expect(setup.isError).toBeUndefined()
   await stageAndApply(app, { enqueue: () => undefined }, work, steps)

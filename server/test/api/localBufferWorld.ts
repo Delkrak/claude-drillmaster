@@ -35,7 +35,13 @@ const buildAndShip = [
 beforeAll(async () => {
   root = await tempDir('local-buffer')
 })
-afterAll(() => root.remove())
+// Every server the worlds make: the folder goes only once their background work is done, so a publish
+// still running never reads a buffer whose folder was deleted under it.
+const servers: Drillmaster[] = []
+afterAll(async () => {
+  await Promise.all(servers.map((one) => one.idle()))
+  await root.remove()
+})
 
 /** Every event id on every branch of the remote. */
 export function remoteIds(remote: string) {
@@ -73,7 +79,9 @@ export async function world(name: string) {
       clock: clocks.get(writer)!,
       ids: { next: (prefix: string) => `${writer}_${ids.next(prefix)}`, secret: () => ids.secret() },
     }
-    return new Drillmaster(ports, { repositories: { writer, projectsRoot: projects }, checkLog: true, ...options })
+    const made = new Drillmaster(ports, { repositories: { writer, projectsRoot: projects }, checkLog: true, ...options })
+    servers.push(made)
+    return made
   }
   const app = server()
   const setup = await app.callTool(work, 'workflow_setup', { objective: OBJECTIVE.text, measures: OBJECTIVE.measures, drillmaster_repository: remote, folder: 'shop' })
