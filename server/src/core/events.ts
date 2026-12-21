@@ -522,6 +522,43 @@ export interface RedoQueued extends EventEnvelope {
   quote?: string
 }
 
+/** A step a goto names (round 33, D15): its numbers and its GUID when the goto was made. */
+export interface GotoStep {
+  stage: number
+  step: number
+  step_guid: string
+}
+
+/**
+ * Owner's words moved the work item to another step, back or forward (round 33, D15): work_item_goto.
+ * Back: the target and each later step is done again, its pass or skip removed. Forward: the steps
+ * between are passed over (not passed, not skipped). It withdraws the waiting hand-in or skip of the
+ * active step, and clears the whole redo queue (Q16). It has an effect only when `active_step_guid` is
+ * the active step of the item in the fold, on its envelope version (D4).
+ */
+export interface WorkItemGoto extends EventEnvelope {
+  type: 'work_item_goto'
+  work_item_id: string
+  /** The own step of the item; stage and step null when it was ready to deliver. */
+  from: { stage: number | null; step: number | null; step_guid: string | null }
+  /** The step the item worked on: the head of the redo queue, else the own step (D9). */
+  active_step_guid: string | null
+  to: GotoStep
+  direction: 'back' | 'forward'
+  /** Back: the steps from the target on that the item had passed or skipped, now to do again. */
+  again: RedoStep[]
+  /** Forward: the steps between the own step and the target, which the item passes over. */
+  passed_over: RedoStep[]
+  /** The steps the goto took out of the redo queue. */
+  cleared_queue: RedoStep[]
+  /** The waiting hand-in or skip of the active step that the goto withdrew. */
+  withdrawn?: { kind: 'gate' | 'skip'; event: string; stage: number; step: number }
+  why: string
+  /** Owner's words that allowed it (`item_goto`), short, and their event. */
+  quote: string
+  owner_words: string
+}
+
 export interface StepSkipRequested extends EventEnvelope {
   type: 'step_skip_requested'
   work_item_id: string
@@ -875,6 +912,7 @@ export type DrillmasterEvent =
   | WorkItemUpdated
   | WorkItemUpdateTold
   | RedoQueued
+  | WorkItemGoto
   | StepSkipRequested
   | StepSkipDecided
   | SessionBound

@@ -3,7 +3,7 @@ import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { handInName, handInVersion } from './stage.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedRedo, type PostMortemArgs } from './work.js'
+import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedGoto, type PlannedRedo, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
@@ -40,6 +40,12 @@ export type OwnerQuestion = {
    * mortem, which are stored when Owner's words accept it.
    */
   | { kind: 'item_abandon'; work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }
+  /**
+   * Whether Owner allows the work item to go to another step (round 33, D15): read only when Agent calls
+   * work_item_goto, since the item reached its own step or its last goto (`since`). It carries the
+   * planned goto, stored when Owner's words accept it.
+   */
+  | { kind: 'item_goto'; work_item_id: string; target_guid: string; since: string; goto: PlannedGoto['event'] }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
   | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_guid: string | null; step_name: string }
 )
@@ -292,6 +298,43 @@ export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: s
   }
 }
 
+/**
+ * Whether Owner allows the work item to go to another step (round 33, D15), by the normal approval
+ * process, as an abandon: read only when Agent calls work_item_goto, since the item reached its own
+ * step or its last goto. Agent's reason is shown to say which goto it is.
+ */
+export function itemGotoQuestion(state: ProjectState, args: { work_item_id: string; since: string; goto: PlannedGoto['event'] }): OwnerQuestion | undefined {
+  const item = state.workItems[args.work_item_id]
+  if (!item || item.status !== 'active') return undefined
+  const workflow = workflowOfWorkItem(state, item)
+  const { goto } = args
+  const target = `${goto.to.stage}.${goto.to.step} "${stepAt(workflow, goto.to.stage, goto.to.step)?.name ?? ''}"`
+  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : undefined].filter(Boolean).join(', ')
+  const list = (steps: readonly { stage: number; step: number; name: string }[]) => steps.map((step) => `${step.stage}.${step.step} "${step.name}"`)
+  return {
+    kind: 'item_goto',
+    work_item_id: item.work_item_id,
+    target_guid: goto.to.step_guid,
+    since: args.since,
+    goto,
+    question: [
+      `Did Owner say that work item ${item.issue} (${item.work_item_id}) goes ${goto.direction} to step ${target}?`,
+      `Accepted only when Owner asked for, or agreed to, the work item going to that step (step ${goto.to.stage}.${goto.to.step}); a different step, a no, or a redo of some steps is not this question.`,
+      `A line said in a session on this work item may mean it without naming it ("go back to ${goto.to.stage}.${goto.to.step}"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item.`,
+    ].join(' '),
+    header: 'Goto',
+    decides_on: [
+      `Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ''}, ${whereItemIs(item)}: go ${goto.direction} to step ${target}.`,
+      ...(goto.again.length ? ['', 'Steps it does again, with their gates:', ...bulletsOr(list(goto.again), 'none')] : []),
+      ...(goto.passed_over.length ? ['', 'Steps it passes over, not done:', ...bulletsOr(list(goto.passed_over), 'none')] : []),
+      ...(goto.cleared_queue.length ? ['', 'Steps it takes out of the redo queue:', ...bulletsOr(list(goto.cleared_queue), 'none')] : []),
+      '',
+      "Agent's reason:",
+      goto.why,
+    ].join('\n'),
+  }
+}
+
 /** What Owner approves in a hand-in: each change, Owner's note, and Drillmaster's review. */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
   return [
@@ -452,6 +495,15 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`],
       }
     }
+    case 'item_goto': {
+      if (!accepted) return { events: [], lines: [] }
+      const item = state.workItems[question.work_item_id]!
+      const to = `${question.goto.to.stage}.${question.goto.to.step}`
+      return {
+        events: [{ ...question.goto, quote: chat.quote, owner_words: chat.owner_words }],
+        lines: [`Owner had work item ${item.issue} go ${question.goto.direction} to step ${to}${inChat(chat)}.`],
+      }
+    }
     case 'staged_drop':
       return accepted
         ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
@@ -538,6 +590,8 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
   // A higher redo gate counts since the item's last move; a step out of the queue since it was queued (D8, D13).
   if (question.kind === 'redo_gate') return { since: 'event', event: question.since, item: question.work_item_id }
   if (question.kind === 'redo_remove') return { since: 'event', event: question.queued_by, item: question.work_item_id }
+  // A goto counts since the item reached its own step or its last goto (D15).
+  if (question.kind === 'item_goto') return { since: 'event', event: question.since, item: question.work_item_id }
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }

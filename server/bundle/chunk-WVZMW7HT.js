@@ -98,7 +98,11 @@ var ITEM_MOVES = /* @__PURE__ */ new Set([
   "step_skip_requested",
   "labels_reported",
   "work_item_edited",
-  "input_set"
+  "input_set",
+  // Round 33: a redo Agent queues (D8), and a goto (D15). A goto is written when Owner's words allow it,
+  // but Agent's call asks for it, and it moves the item: Owner's earlier words were about the old place.
+  "redo_queued",
+  "work_item_goto"
 ]);
 function lastMoveOf(events, workItemId) {
   return events.findLast((event) => ITEM_MOVES.has(event.type) && "work_item_id" in event && event.work_item_id === workItemId)?.id;
@@ -21038,9 +21042,12 @@ var questionKeyOf = (question) => (
     // A higher gate for a redo (round 33, D8): the item, its steps, the gate type and where the window starts.
     question.kind === "redo_gate" ? `redo_gate ${question.work_item_id} ${(question.step_guids ?? []).join(",")} ${question.gate} ${question.since}` : (
       // A step out of the redo queue by Owner's words (D13): the item, the step and the event that queued it.
-      question.kind === "redo_remove" ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
-        // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
-        `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+      question.kind === "redo_remove" ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}` : (
+        // A goto by Owner's words (D15): the item, the target step and the event where the window starts.
+        question.kind === "item_goto" ? `item_goto ${question.work_item_id} ${question.target_guid} ${question.since}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
+          // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
+          `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+        )
       )
     )
   )
@@ -21124,6 +21131,17 @@ function emptyState() {
 }
 function applyEvent(state, event) {
   state.eventCount++;
+  const tracked = itemOfEvent(state, event);
+  const ownBefore = tracked ? ownStepKeyOf(state, tracked) : void 0;
+  foldEvent(state, event);
+  const item = itemOfEvent(state, event);
+  if (item && (item !== tracked || ownStepKeyOf(state, item) !== ownBefore)) item.reached_event = event.id;
+}
+var itemOfEvent = (state, event) => event.type !== "work_trace" && "work_item_id" in event && typeof event.work_item_id === "string" ? state.workItems[event.work_item_id] : void 0;
+function ownStepKeyOf(state, item) {
+  return item.stage === null || item.step === null ? "ready" : stepGuidOfItem(state, item, item.stage, item.step) ?? `${item.stage}.${item.step}`;
+}
+function foldEvent(state, event) {
   switch (event.type) {
     case "change_staged":
     case "stage_rebased":
@@ -21264,6 +21282,7 @@ function applyEvent(state, event) {
         redo: [],
         redo_head: null,
         redone: [],
+        reached_event: null,
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
         resumed: 0,
@@ -21434,6 +21453,17 @@ function applyEvent(state, event) {
         item.pending_skip = null;
       }
       setHead(state, item, event.id, event.at);
+      break;
+    }
+    case "work_item_goto": {
+      const item = state.workItems[event.work_item_id];
+      if (!item) break;
+      const why = whyGotoHasNoEffect(state, item, event);
+      if (why) {
+        ignore(state, event, item, why);
+        break;
+      }
+      foldGoto(state, item, event);
       break;
     }
     case "step_skip_requested": {
@@ -21665,7 +21695,10 @@ var leaveQueue = (item, guid3) => {
 };
 function setHead(state, item, eventId, at, first = []) {
   const order = stepOrderOf(state, item);
-  item.redo = item.redo.filter((entry) => order.includes(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid));
+  const own2 = item.stage === null || item.step === null ? void 0 : stepGuidOfItem(state, item, item.stage, item.step);
+  const ownIndex = own2 === void 0 ? order.length : order.indexOf(own2);
+  const before = (guid3) => order.includes(guid3) && (ownIndex < 0 || order.indexOf(guid3) < ownIndex);
+  item.redo = item.redo.filter((entry) => before(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid));
   const firstNew = item.redo.find((entry) => first.includes(entry.step_guid));
   const head = firstNew ?? item.redo.find((entry) => entry.step_guid === item.redo_head) ?? item.redo[0];
   if (head && head.step_guid !== item.redo_head && head.event !== eventId) head.opened = eventId;
@@ -21679,6 +21712,37 @@ function whyRedoHasNoEffect(state, item, event) {
   if (old) return old;
   const own2 = item.stage === null || item.step === null ? null : stepGuidOfItem(state, item, item.stage, item.step) ?? null;
   return own2 === event.own_step_guid ? void 0 : `made at step ${event.own_step_guid ?? "ready to deliver"}, but the work item is at ${own2 ?? "ready to deliver"}`;
+}
+function activeStepGuidOf(state, item) {
+  if (item.redo_head) return item.redo_head;
+  return item.stage === null || item.step === null ? null : stepGuidOfItem(state, item, item.stage, item.step) ?? null;
+}
+function whyGotoHasNoEffect(state, item, event) {
+  if (item.status !== "active") return `the work item is ${item.status}`;
+  const old = madeOnOlderVersion(item, event);
+  if (old) return old;
+  const active = activeStepGuidOf(state, item);
+  if (active !== event.active_step_guid) return `made at step ${event.active_step_guid ?? "ready to deliver"}, but the work item works on ${active ?? "ready to deliver"}`;
+  return positionOfGuid(state, item, event.to.step_guid) ? void 0 : `workflow ${item.workflow_version} has no step ${event.to.step_guid}`;
+}
+function foldGoto(state, item, event) {
+  const order = stepOrderOf(state, item);
+  const target = positionOfGuid(state, item, event.to.step_guid);
+  const own2 = item.stage === null || item.step === null ? void 0 : stepGuidOfItem(state, item, item.stage, item.step);
+  const ownIndex = own2 === void 0 ? order.length : order.indexOf(own2);
+  const targetIndex = order.indexOf(event.to.step_guid);
+  if (targetIndex < ownIndex) {
+    const again = new Set(order.slice(targetIndex));
+    item.passed_step_guids = item.passed_step_guids.filter((guid3) => !again.has(guid3));
+    item.skipped_step_guids = item.skipped_step_guids.filter((guid3) => !again.has(guid3));
+    item.condition_skipped_step_guids = item.condition_skipped_step_guids.filter((guid3) => !again.has(guid3));
+  }
+  const gate = item.pending_gate;
+  const skip = item.pending_skip;
+  if (gate) item.withdrawn = { kind: "gate", event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: "goto" };
+  else if (skip) item.withdrawn = { kind: "skip", event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: "goto" };
+  Object.assign(item, { stage: target.stage, step: target.step, gates_done: false, pending_gate: null, pending_skip: null, redo: [], redo_head: null });
+  moveTo(state, item, event.at, { stage: target.stage, step: target.step, step_guid: event.to.step_guid });
 }
 function positionAt(item, at) {
   const positions = item.positions ?? [];
@@ -22574,6 +22638,61 @@ function redoneSince(item, stepGuid) {
   const arrived = item.positions.findLast((position) => !position.for_step && position.step_guid === stepGuid)?.at ?? "";
   return [...new Set((item.redone ?? []).filter((redone) => redone.at >= arrived).map((redone) => redone.step_guid))];
 }
+function gotoSnapshotOf(state, item) {
+  const workflow = workflowOfWorkItem(state, item);
+  const own2 = item.stage === null || item.step === null ? "ready" : stepGuidAt(workflow, item.stage, item.step) ?? `${item.stage}.${item.step}`;
+  return `${own2} ${item.redo_head ?? "-"} ${item.workflow_version}`;
+}
+var redoStepOf = (workflow, guid3) => {
+  const ref = refOfGuid(workflow, guid3);
+  const position = ref?.kind === "step" ? stepPosition(ref.name) : void 0;
+  return position ? { ...position, step_guid: guid3, name: stepAt(workflow, position.stage, position.step).name } : void 0;
+};
+function planGoto(state, item, args) {
+  refuseIfClosed(item);
+  if (!args.why.trim()) throw new Refused("A goto needs `why`: why the work item goes to that step, as Owner gave it.");
+  const workflow = workflowOfWorkItem(state, item);
+  if (!workflow.stages.some((stage) => stage.guid)) throw new Refused("The workflow has no work stages yet, so there is no step to go to.");
+  const resolved = resolveRef(workflow, args.step.trim(), { impliedKind: "step" });
+  if (resolved.kind !== "step") throw new Refused(`A goto names one step, e.g. "1.2"; "${args.step}" names a ${resolved.kind}.`);
+  const target = stepPosition(resolved.name);
+  const targetGuid = stepGuidAt(workflow, target.stage, target.step);
+  const order = workflow.stages.flatMap((stage) => stage.steps.map((step) => step.guid));
+  const own2 = item.stage === null || item.step === null ? null : stepGuidAt(workflow, item.stage, item.step) ?? null;
+  if (own2 === targetGuid) throw new Refused(`Step ${resolved.name} is the work item's own step: a goto goes to another step. To do the step again, hand it in again (work_item_gate).`);
+  const labels = labelValuesOf(workflow, item.labels);
+  const applicability = applicabilityOf(workflow, target.stage, target.step, labels);
+  if (applicability.applies === false) throw new Refused(`The work item can't go to step ${resolved.name}: ${applicability.why} Nothing is stored.`);
+  if (applicability.applies === "unknown") throw new Refused(`Whether step ${resolved.name} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Report them first (send them with work_item_gate or work_item_skip). Nothing is stored.`);
+  const ownIndex = own2 === null ? order.length : order.indexOf(own2);
+  const targetIndex = order.indexOf(targetGuid);
+  const back = targetIndex < ownIndex;
+  const done = /* @__PURE__ */ new Set([...item.passed_step_guids, ...item.skipped_step_guids]);
+  const stepsOf2 = (guids) => guids.flatMap((guid3) => redoStepOf(workflow, guid3) ?? []);
+  const again = back ? stepsOf2(order.slice(targetIndex).filter((guid3) => done.has(guid3))) : [];
+  const passedOver = back ? [] : stepsOf2(order.slice(ownIndex, targetIndex).filter((guid3) => !done.has(guid3))).filter((step) => applicabilityOf(workflow, step.stage, step.step, labels).applies !== false);
+  const head = redoHeadOf(workflow, item);
+  const waiting = item.pending_gate ?? item.pending_skip;
+  return {
+    event: {
+      type: "work_item_goto",
+      work_item_id: item.work_item_id,
+      from: { stage: item.stage, step: item.step, step_guid: own2 },
+      active_step_guid: head?.guid ?? own2,
+      to: { ...target, step_guid: targetGuid },
+      direction: back ? "back" : "forward",
+      again,
+      passed_over: passedOver,
+      cleared_queue: queueOf(workflow, item).flatMap((queued) => redoStepOf(workflow, queued.guid) ?? []),
+      ...waiting ? { withdrawn: { kind: item.pending_gate ? "gate" : "skip", event: waiting.event, stage: waiting.stage, step: waiting.step } } : {},
+      why: args.why,
+      quote: "",
+      owner_words: ""
+    },
+    snapshot: gotoSnapshotOf(state, item),
+    sessionDone: outsideSessionStages(workflow, item, target)
+  };
+}
 
 // src/core/review.ts
 var GATE_REVIEW_KIND = "gate";
@@ -22750,7 +22869,9 @@ function buildOwnerWordsPrompt(questions) {
     "  Agent's reason says: it is Owner's call, and you don't weigh it. A line marked as said in another session counts",
     "  only when it shows which work item it means: it names it, or it answers Agent's question just before it that named it.",
     "  A redo gate (redo_gate) is accepted when Owner asked for, or agreed to, the stricter gate for that redo. A step out of",
-    "  the redo queue (redo_remove) is accepted when Owner said the step need not be done again.",
+    "  the redo queue (redo_remove) is accepted when Owner said the step need not be done again. A goto (item_goto) is",
+    "  accepted when Owner asked for, or agreed to, the work item going to that very step; a line said in another session",
+    "  counts only when it shows which work item it means, as for an abandon.",
     `- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don't skip it", "change`,
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. A',
     "  drop Owner did not ask for is rejected, and so is an abandon Owner did not ask for or said no to.",
@@ -22769,7 +22890,7 @@ function buildOwnerWordsPrompt(questions) {
         (line) => line.by === "owner" ? [
           `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
           ...line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : "before any step"}, before the work item reached this step)`] : [],
-          ...question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove" ? [line.on_item ? "  (said in a session on this work item)" : "  (said in another session: it counts only when it shows which work item it means)"] : [],
+          ...question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove" || question.kind === "item_goto" ? [line.on_item ? "  (said in a session on this work item)" : "  (said in another session: it counts only when it shows which work item it means)"] : [],
           ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
         ] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
       ),
@@ -23307,6 +23428,7 @@ function isPublishMoment(event) {
     case "stage_advised":
     case "work_item_updated":
     case "redo_queued":
+    case "work_item_goto":
     case "work_item_edited":
     case "change_staged":
     case "stage_rebased":
@@ -25217,6 +25339,8 @@ export {
   queueConditionSkipsOf,
   queuedByGateOf,
   redoneSince,
+  gotoSnapshotOf,
+  planGoto,
   GATE_REVIEW_KIND,
   buildGatePrompt,
   SKIP_REVIEW_KIND,

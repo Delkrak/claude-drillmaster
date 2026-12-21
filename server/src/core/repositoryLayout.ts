@@ -190,6 +190,7 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'stage_advised':
     case 'work_item_updated':
     case 'redo_queued':
+    case 'work_item_goto':
     case 'work_item_edited':
     case 'change_staged':
     case 'stage_rebased':

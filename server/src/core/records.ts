@@ -452,9 +452,10 @@ function project(event: DrillmasterEvent): BaseRecord[] {
 
 /**
  * The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <step GUID>`
- * (round 33, D18), `<kind> <work item id> <stage>.<step>` (0.1, and keys before 0.29.0), or `<last move>`.
+ * (round 33, D18), `<kind> <work item id> <stage>.<step>` (0.1, and keys before 0.29.0), or `<last move>`. A
+ * goto's key names its target step's GUID, then the event where its window starts (D15).
  */
-const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/
+const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon|item_goto) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/
 
 /** What an Owner's question's keys name (D25): its items, and its step when there is exactly one of each. */
 function askedOf(keys: readonly string[]): Partial<BaseRecord> {

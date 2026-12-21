@@ -68,7 +68,7 @@ const STALE_OWNER_NOTE =
 const DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|query_logs|viewer_open|drillmaster_upgrade)$/
 
 /** The decisions on a work item, which count as activity with its moves. Drillmaster's background records don't. */
-const DECISIONS: ReadonlySet<DrillmasterEvent['type']> = new Set(['gate_verdict', 'step_skip_decided', 'work_item_updated', 'work_item_delivered', 'work_item_abandoned'])
+const DECISIONS: ReadonlySet<DrillmasterEvent['type']> = new Set(['gate_verdict', 'step_skip_decided', 'work_item_updated', 'work_item_delivered', 'work_item_abandoned', 'redo_queued', 'work_item_goto'])
 
 /** One pass over the events: each work item's last activity, and when it was delivered. */
 function activityOf(events: readonly DrillmasterEvent[]) {

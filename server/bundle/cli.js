@@ -88,6 +88,7 @@ import {
   foldState,
   gateOfQueued,
   gitBlobId,
+  gotoSnapshotOf,
   guidFromSeed,
   handInGate,
   heldBecause,
@@ -157,6 +158,7 @@ import {
   pinNotice,
   pinStanding,
   pinnedVersion,
+  planGoto,
   planRedo,
   portsFromEnv,
   preprocess,
@@ -229,7 +231,7 @@ import {
   workingStepOf,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-NROYSM7D.js";
+} from "./chunk-WVZMW7HT.js";
 import {
   VERSION,
   __commonJS,
@@ -8982,6 +8984,37 @@ function itemAbandonQuestion(state, args) {
     decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}${item.title ? ` "${item.title}"` : ""}, ${whereItemIs(item)}.`, "", "Agent's reason:", args.why].join("\n")
   };
 }
+function itemGotoQuestion(state, args) {
+  const item = state.workItems[args.work_item_id];
+  if (!item || item.status !== "active") return void 0;
+  const workflow = workflowOfWorkItem(state, item);
+  const { goto } = args;
+  const target = `${goto.to.stage}.${goto.to.step} "${stepAt(workflow, goto.to.stage, goto.to.step)?.name ?? ""}"`;
+  const names = [item.key, item.work_item_id, item.title ? `"${item.title}"` : void 0].filter(Boolean).join(", ");
+  const list = (steps) => steps.map((step) => `${step.stage}.${step.step} "${step.name}"`);
+  return {
+    kind: "item_goto",
+    work_item_id: item.work_item_id,
+    target_guid: goto.to.step_guid,
+    since: args.since,
+    goto,
+    question: [
+      `Did Owner say that work item ${item.issue} (${item.work_item_id}) goes ${goto.direction} to step ${target}?`,
+      `Accepted only when Owner asked for, or agreed to, the work item going to that step (step ${goto.to.stage}.${goto.to.step}); a different step, a no, or a redo of some steps is not this question.`,
+      `A line said in a session on this work item may mean it without naming it ("go back to ${goto.to.stage}.${goto.to.step}"). A line said in any other session counts only when it shows it means this item: it names it (${names}), or it answers Agent's question just before it that named the item.`
+    ].join(" "),
+    header: "Goto",
+    decides_on: [
+      `Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}, ${whereItemIs(item)}: go ${goto.direction} to step ${target}.`,
+      ...goto.again.length ? ["", "Steps it does again, with their gates:", ...bulletsOr(list(goto.again), "none")] : [],
+      ...goto.passed_over.length ? ["", "Steps it passes over, not done:", ...bulletsOr(list(goto.passed_over), "none")] : [],
+      ...goto.cleared_queue.length ? ["", "Steps it takes out of the redo queue:", ...bulletsOr(list(goto.cleared_queue), "none")] : [],
+      "",
+      "Agent's reason:",
+      goto.why
+    ].join("\n")
+  };
+}
 function stagedPreview(staged, handIn, version) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ""}`,
@@ -9103,6 +9136,15 @@ function decideOwnerQuestion(state, question, chat) {
         lines: [`Owner had work item ${item.issue} abandoned${inChat(chat)}. It is closed, with your post mortem.`]
       };
     }
+    case "item_goto": {
+      if (!accepted) return { events: [], lines: [] };
+      const item = state.workItems[question.work_item_id];
+      const to = `${question.goto.to.stage}.${question.goto.to.step}`;
+      return {
+        events: [{ ...question.goto, quote: chat.quote, owner_words: chat.owner_words }],
+        lines: [`Owner had work item ${item.issue} go ${question.goto.direction} to step ${to}${inChat(chat)}.`]
+      };
+    }
     case "staged_drop":
       return accepted ? { events: [{ type: "stage_dropped", base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] } : { events: [], lines: [] };
     case "staged_edit": {
@@ -9158,6 +9200,7 @@ function wordsWindowOf(state, question) {
   if (question.kind === "item_abandon") return { since: "event", event: question.last_move, item: question.work_item_id };
   if (question.kind === "redo_gate") return { since: "event", event: question.since, item: question.work_item_id };
   if (question.kind === "redo_remove") return { since: "event", event: question.queued_by, item: question.work_item_id };
+  if (question.kind === "item_goto") return { since: "event", event: question.since, item: question.work_item_id };
   if (question.kind === "staged_change") return { since: "event", event: state.staged.hand_in.event };
   if (question.kind === "staged_drop") return { since: "event", event: question.edit };
   if (question.kind === "staged_edit") return { since: "event", event: state.stagingWordsSince, used: state.stagingWordsUsed };
@@ -9676,7 +9719,7 @@ var DEFAULT_LIMIT = 30;
 var MAX_LIMIT = 200;
 var STALE_OWNER_NOTE = 'waiting "owner" is as Drillmaster last knew it: Owner may have answered in chat since; work_item_status reads it.';
 var DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|query_logs|viewer_open|drillmaster_upgrade)$/;
-var DECISIONS = /* @__PURE__ */ new Set(["gate_verdict", "step_skip_decided", "work_item_updated", "work_item_delivered", "work_item_abandoned"]);
+var DECISIONS = /* @__PURE__ */ new Set(["gate_verdict", "step_skip_decided", "work_item_updated", "work_item_delivered", "work_item_abandoned", "redo_queued", "work_item_goto"]);
 function activityOf2(events) {
   const last = /* @__PURE__ */ new Map();
   const deliveredAt = /* @__PURE__ */ new Map();
@@ -10331,7 +10374,7 @@ function project(event) {
       return [];
   }
 }
-var ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/;
+var ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon|item_goto) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/;
 function askedOf(keys) {
   const named = keys.flatMap((key) => {
     const match = ITEM_QUESTION_KEY.exec(key);
@@ -12813,6 +12856,7 @@ var WorkItemStartArgs = external_exports.object({ key: external_exports.string()
 var WorkItemResumeArgs = external_exports.object({ key: external_exports.string().optional(), work_item_id: external_exports.string().min(1).optional(), target_stage: StageRefArg.optional() }).strict();
 var WorkItemUpdateArgs = external_exports.object({ token: tokenField, patch: external_exports.object({ key: external_exports.string().optional(), title: external_exports.string().optional(), description: textField.optional() }).strict(), why: external_exports.string().optional() }).strict();
 var WorkItemSkipArgs = external_exports.object({ token: tokenField, step: StepRefArg, why: textField, labels: LabelsArg.optional() }).strict();
+var WorkItemGotoArgs = external_exports.object({ token: tokenField, step: StepRefArg, why: textField }).strict();
 var WorkItemRedoArgs = external_exports.object({ token: tokenField, steps: external_exports.array(external_exports.string().min(1)).min(1), why: textField, gate: external_exports.union([external_exports.literal(1), external_exports.literal(2), external_exports.literal(3)]).optional() }).strict();
 var WorkItemReportArgs = external_exports.object({ token: tokenField, kind: external_exports.enum(REPORT_KINDS), text: textField, step: StepRefArg.optional(), why: external_exports.string().optional(), artifacts: ArtifactsArg.optional() }).strict();
 var WorkItemGateArgs = external_exports.object({
@@ -12878,6 +12922,7 @@ var WORK_CALLS = {
   work_item_update: "work_item_update({token, patch: {key?, title?, description?}, why?})",
   work_item_skip: "work_item_skip({token, step, why, labels?})",
   work_item_redo: "work_item_redo({token, steps, why, gate?})",
+  work_item_goto: "work_item_goto({token, step, why})",
   work_item_report: "work_item_report({token, kind, text, step?, why?, artifacts?})",
   work_item_gate: "work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})",
   work_item_deliver: "work_item_deliver({token, post_mortem: {keep, change}})",
@@ -13204,6 +13249,26 @@ var TOOLS = [
         gate: { type: "integer", enum: [1, 2, 3], description: "The gate of the queued steps: 1 self, 2 Drillmaster, 3 Owner. Left out, each step's own gate." }
       },
       required: ["token", "steps", "why"]
+    }
+  },
+  {
+    name: "work_item_goto",
+    description: [
+      "Moves your work item to another step, back or forward, when Owner said so: an extreme case. Most changes are a redo (work_item_redo), which keeps the work item's step.",
+      "Owner decides it in Owner's own words, which Drillmaster reads, as for an abandon: ask Owner first, naming the step. Owner's words count since the work item reached its step or its last goto; when said in a session not on the work item, only when they show which work item they mean. Words Drillmaster already read without finding it don't count twice.",
+      'step: the step to go to, e.g. "1.2"; not your own step, and not a step whose `if` is false. A step after the stages of your session is allowed: the session stops there.',
+      "Back: the work item does that step and each step after it again; their passes and skips are removed, and Owner approves the Owner gates again. Forward: the steps between are passed over, neither passed nor skipped; you can redo them later.",
+      "A waiting hand-in or skip is withdrawn (not rejected), and the whole redo queue is cleared. When the work item changed while Drillmaster read Owner's words, nothing is stored: call again. Returns the step to do now, in full.",
+      MARKDOWN_FIELDS
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...tokenProperty,
+        step: { type: "string", description: 'The step to go to, e.g. "1.2".' },
+        why: { type: "string", description: `Why the work item goes there, as Owner gave it. ${MARKDOWN}` }
+      },
+      required: ["token", "step", "why"]
     }
   },
   {
@@ -14196,6 +14261,8 @@ var Drillmaster = class {
           return await this.skipStep(projectDir, parseToolArgs(WorkItemSkipArgs, toolArgs));
         case "work_item_redo":
           return await this.redo(projectDir, parseToolArgs(WorkItemRedoArgs, toolArgs));
+        case "work_item_goto":
+          return await this.goto(projectDir, parseToolArgs(WorkItemGotoArgs, toolArgs));
         case "work_item_report":
           return await this.reportWork(projectDir, parseToolArgs(WorkItemReportArgs, toolArgs));
         case "work_item_gate":
@@ -14540,6 +14607,78 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     ].join("\n");
     return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false);
   }
+  /**
+   * work_item_goto (round 33, D15): the work item goes to another step when Owner's words allow it
+   * (`item_goto`), read outside the lock, as an abandon's are. Inside the lock, Owner's yes stores the goto
+   * only while the item has the same own step, head and version, and the target exists.
+   */
+  async goto(projectDir, args) {
+    const gotoArgs = { step: args.step, why: args.why };
+    const first = await this.withProjectLock(projectDir, async (projectId, project2) => {
+      const state = foldState(await this.logOf(projectId).events());
+      if (!state.workflow) throw new UserError(NO_WORKFLOW_YET);
+      const item = findWorkItemByTokenHash(state, hashToken(args.token));
+      if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+      await this.refuseUntilTold(project2, state, item, "work_item_goto");
+      return { workItemId: item.work_item_id, planned: planGoto(state, item, gotoArgs) };
+    });
+    const { workItemId, planned } = first;
+    const questionNow = (current) => {
+      const item = current.workItems[workItemId];
+      if (!item?.reached_event || gotoSnapshotOf(current, item) !== planned.snapshot) return void 0;
+      try {
+        return itemGotoQuestion(current, { work_item_id: workItemId, since: item.reached_event, goto: planGoto(current, item, gotoArgs).event });
+      } catch {
+        return void 0;
+      }
+    };
+    const before = (await this.events(projectDir)).length;
+    const read = await this.readOwnerWords(
+      projectDir,
+      (question) => question.kind === "item_goto" && question.work_item_id === workItemId,
+      (current) => [questionNow(current)].filter((question) => question !== void 0)
+    );
+    const afterEvents = await this.events(projectDir);
+    const stored = afterEvents.slice(before).findLast((event) => event.type === "work_item_goto" && event.work_item_id === workItemId);
+    const after = foldState(afterEvents);
+    const now = after.workItems[workItemId];
+    if (stored?.type !== "work_item_goto") {
+      if (now.status !== "active" || gotoSnapshotOf(after, now) !== planned.snapshot) {
+        throw new UserError(`The item changed. Call again. Work item ${now.issue} ${now.status === "active" ? `is ${whereItemIs(now)} now` : `is ${now.status}`}, so Drillmaster stored no goto while it read Owner's words.`, 409);
+      }
+      const question = questionNow(after);
+      const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : void 0;
+      const reason = this.ports.reviewer instanceof UnavailableReviewer ? "Drillmaster's reviewer is off, so it reads none of Owner's words: turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : read.error ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? "" : "."}` : read.rejected.length ? "Owner's words say no to it." : undecidedWhy ?? `Drillmaster did not find Owner saying the work item goes to step ${planned.event.to.stage}.${planned.event.to.step} since it reached its step. Words Drillmaster already read without finding it don't count twice: Owner says it again, naming the step.`;
+      throw new UserError(`Nothing is stored: the work item stays ${whereItemIs(now)}. ${reason} Owner decides a goto in Owner's own words.`, 403);
+    }
+    const workflow = workflowOfWorkItem(after, now);
+    const names = (steps) => steps.map((step) => `${step.stage}.${step.step}`);
+    const sessionDone = outsideSessionStages(workflow, now, { stage: stored.to.stage, step: stored.to.step });
+    const answer = {
+      goto: stored.direction,
+      from: stored.from.stage === null ? null : `${stored.from.stage}.${stored.from.step}`,
+      to: `${stored.to.stage}.${stored.to.step}`,
+      ...stored.again.length ? { again: names(stored.again) } : {},
+      ...stored.passed_over.length ? { passed_over: names(stored.passed_over) } : {},
+      ...stored.cleared_queue.length ? { cleared_queue: names(stored.cleared_queue) } : {},
+      ...stored.withdrawn ? { withdrawn: { kind: stored.withdrawn.kind, step: `${stored.withdrawn.stage}.${stored.withdrawn.step}` } } : {},
+      stage: now.stage,
+      step: now.step,
+      session_done: sessionDone,
+      decided_in_chat: read.lines
+    };
+    const markdown = [
+      `**Goto:** the work item went ${stored.direction} to step ${answer.to}${answer.from ? `, from step ${answer.from}` : ", from ready to deliver"}.`,
+      ...stored.again.length ? ["", `It does step ${answer.again.join(", ")} again, with their gates: Owner approves each Owner gate again.`] : [],
+      ...stored.passed_over.length ? ["", `It passed over step ${answer.passed_over.join(", ")}: not done. Redo them later (work_item_redo) if they need doing.`] : [],
+      ...stored.cleared_queue.length ? ["", `The redo queue is cleared: step ${answer.cleared_queue.join(", ")} left it.`] : [],
+      ...stored.withdrawn ? ["", `Your waiting ${stored.withdrawn.kind === "gate" ? "hand-in" : "skip"} of step ${stored.withdrawn.stage}.${stored.withdrawn.step} is withdrawn (not rejected).`] : [],
+      ...sessionDone ? ["", `Step ${answer.to} is after the stages of this session: stop, and tell Owner. ${resumeLine(now)}`] : [],
+      "",
+      renderActive(workflow, now)
+    ].join("\n");
+    return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false);
+  }
   /** Judged outside the project lock, like a Drillmaster gate. */
   async judgeSkip(projectDir, workItemId) {
     const events = await this.events(projectDir);
@@ -14817,7 +14956,10 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         const currentEvents = await this.logOf(projectId).events();
         const current = foldState(currentEvents);
         const question = questionsOf(current, currentEvents).find((candidate) => wordsKeyOf(candidate) === decision.key);
-        if (!question) continue;
+        if (!question) {
+          if (toRead.find((read) => read.key === decision.key)?.question.kind === "item_goto") unread.add(decision.key);
+          continue;
+        }
         const inAdvance = whyInAdvanceDoesNotCount(toRead.find((read) => read.key === decision.key), decision);
         if (inAdvance) {
           undecided[decision.key] = inAdvance;
@@ -14829,7 +14971,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
           undecided[decision.key] = version ? `Owner's yes ("${decision.quote}") did not name workflow ${version} (or hand-in ${question.hand_in}); it counts only when it does ("approve workflow ${version}").` : `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`;
           continue;
         }
-        if ((question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove") && decision.decision === "accepted") {
+        if ((question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove" || question.kind === "item_goto") && decision.decision === "accepted") {
           const item = current.workItems[question.work_item_id];
           if (!showsItem(toRead, decision, item)) {
             undecided[decision.key] = `Owner's words ("${decision.quote}") were said in a session not on work item ${item.issue}, and don't show they mean it: Owner names it (${[item.key, item.work_item_id].filter(Boolean).join(" or ")}), or answers your question that names it.`;

@@ -311,7 +311,7 @@ A sub-item is part of the item above it. It has the same status square.
   the own step is refused. A delivery is refused. The refusal names the steps in the queue. An item
   that is ready to deliver can also get a redo.
   - When the `if` of the own step becomes false, the item moves on as today. The queue stays.
-- 🟧 **D13. How a step leaves the queue** (Q3).
+- 🟩 **D13. How a step leaves the queue** (Q3).
   - Agent calls `work_item_skip` on a queued step. Agent names the step, so it can also remove a
     queued step that is not the head.
   - A step that Agent put in the queue: it leaves immediately. The log records it with the reason.
@@ -337,7 +337,7 @@ A sub-item is part of the item above it. It has the same status square.
 
 ### Goto
 
-- 🟧 **D15. `work_item_goto({token, step, why})`** moves the item to a step, back or forward.
+- 🟩 **D15. `work_item_goto({token, step, why})`** moves the item to a step, back or forward.
   - It needs Owner's permission by the normal approval process (Q8), the same as an abandon. The
     call asks the question `item_goto`. Its key has the item, the GUID of the target, and the event
     where the window starts.
@@ -494,7 +494,7 @@ We write each test before the code that it checks.
   time; the advice of each version is in it, in order; a restart between changes nothing; the hook
   line on a prompt and on a finished tool call, one time for each session and version, none for a
   subagent, and none for a session without an item.
-- 🟧 **T5. Two machines**: both machines upgrade the same item, and each passes a step before the
+- 🟩 **T5. Two machines**: both machines upgrade the same item, and each passes a step before the
   import, in both orders: each machine gets the same state from the merged log; a late verdict
   from the old version has no effect; a goto on one machine and a verdict on the other, in both
   orders; a redo and a goto back, in both orders (a late redo has no effect); a delivery on one
@@ -528,12 +528,12 @@ We write each test before the code that it checks.
   that is not before the judged step is refused; it counts as a rejection; Owner's words at an
   Owner gate name steps; a `missing_redo` rejection without a rule; a redo-reject at the head
   makes the new step the head.
-- 🟧 **T9. Leaving the queue**: Agent removes its own step, also one that is not the head;
+- 🟩 **T9. Leaving the queue**: Agent removes its own step, also one that is not the head;
   Drillmaster judges a step from a gate; Owner's words remove a step (`redo_remove`); a goto clears
   the queue.
 - 🟩 **T10. A step text requires a redo**: the gate prompt lists the redone steps; a rejection with
   `missing_redo` and no rule.
-- 🟧 **T11. Goto**: back and forward; with a queue, which is cleared; with a waiting hand-in; Owner
+- 🟩 **T11. Goto**: back and forward; with a queue, which is cleared; with a waiting hand-in; Owner
   approves again after a goto back; no words; words for a different step; words in a different
   session; words used two times; the item changed while Drillmaster read the words; no reviewer.
 - 🟩 **T12. Upgrade advice**: set with `advice`, shown to Owner before the approval, stored, and
@@ -546,10 +546,10 @@ We write each test before the code that it checks.
 Each phase ends with the checks of `CLAUDE.md`. All checks must pass.
 
 1. 🟩 PR #82 is merged. The branch is at `origin/main` (0.28.2).
-2. 🟧 Forced upgrade: D1 to D4, D6, D18 and D20, with T1 to T3, T5 and T6.
+2. 🟩 Forced upgrade: D1 to D4, D6, D18 and D20, with T1 to T3, T5 and T6.
 3. 🟩 Upgrade notice and advice: D5 and D7, with T4 and T12.
 4. 🟧 Redo: D8 to D14, with T7 to T10.
-5. 🟧 Goto: D15, with T11.
+5. 🟩 Goto: D15, with T11.
 6. 🟧 Measures, log, viewer and texts: D16, D17 and D19, with T13.
 7. 🟧 Version 0.29.0, the bundle, this plan in green, and the PR that closes #93.
 

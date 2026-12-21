@@ -219,7 +219,9 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     "  Agent's reason says: it is Owner's call, and you don't weigh it. A line marked as said in another session counts",
     '  only when it shows which work item it means: it names it, or it answers Agent\'s question just before it that named it.',
     '  A redo gate (redo_gate) is accepted when Owner asked for, or agreed to, the stricter gate for that redo. A step out of',
-    '  the redo queue (redo_remove) is accepted when Owner said the step need not be done again.',
+    '  the redo queue (redo_remove) is accepted when Owner said the step need not be done again. A goto (item_goto) is',
+    '  accepted when Owner asked for, or agreed to, the work item going to that very step; a line said in another session',
+    '  counts only when it shows which work item it means, as for an abandon.',
     '- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don\'t skip it", "change',
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. A',
     '  drop Owner did not ask for is rejected, and so is an abandon Owner did not ask for or said no to.',
@@ -239,7 +241,7 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
           ? [
               `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
               ...(line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : 'before any step'}, before the work item reached this step)`] : []),
-              ...(question.kind === 'item_abandon' || question.kind === 'redo_gate' || question.kind === 'redo_remove' ? [line.on_item ? '  (said in a session on this work item)' : '  (said in another session: it counts only when it shows which work item it means)'] : []),
+              ...(question.kind === 'item_abandon' || question.kind === 'redo_gate' || question.kind === 'redo_remove' || question.kind === 'item_goto' ? [line.on_item ? '  (said in a session on this work item)' : '  (said in another session: it counts only when it shows which work item it means)'] : []),
               ...(line.used
                 ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
                 : []),

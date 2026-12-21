@@ -10,11 +10,8 @@ import { compareVersions } from './workflow.js'
  * `workflow_stage` apply for the item of its own session; each writes `work_item_update_told`.
  */
 
-/**
- * The calls that are refused once, with the notice, before Agent knows the new version. Goto (D15)
- * adds its tool here when it is built.
- */
-export const REFUSED_BEFORE_TOLD = ['work_item_gate', 'work_item_skip', 'work_item_report', 'work_item_deliver', 'work_item_redo'] as const
+/** The calls that are refused once, with the notice, before Agent knows the new version. */
+export const REFUSED_BEFORE_TOLD = ['work_item_gate', 'work_item_skip', 'work_item_report', 'work_item_deliver', 'work_item_redo', 'work_item_goto'] as const
 export type RefusedBeforeTold = (typeof REFUSED_BEFORE_TOLD)[number]
 
 export interface UpgradeNotice {

@@ -1,4 +1,4 @@
-import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, GateType, NotedProposal, PlanChange, PlanExperiment, Proposal, RedoStep, StagedChange, StagingEventOf, WorkItemUpdated, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, GateType, NotedProposal, PlanChange, PlanExperiment, Proposal, RedoStep, StagedChange, StagingEventOf, WorkItemGoto, WorkItemUpdated, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import type { ReadMark } from './transcripts.js'
 import { refOfGuid, stepGuidAt, stepPosition } from './refs.js'
@@ -9,7 +9,7 @@ import { placeItem } from './placement.js'
 import { compareVersions, findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string; target_guid: string }>) =>
   // An abandon's words are read again once the work item moved (issue #44).
   question.kind === 'item_abandon'
     ? `item_abandon ${question.work_item_id} ${question.last_move}`
@@ -19,6 +19,9 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
       : // A step out of the redo queue by Owner's words (D13): the item, the step and the event that queued it.
         question.kind === 'redo_remove'
         ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}`
+    : // A goto by Owner's words (D15): the item, the target step and the event where the window starts.
+      question.kind === 'item_goto'
+      ? `item_goto ${question.work_item_id} ${question.target_guid} ${question.since}`
     : question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
@@ -94,7 +97,7 @@ export interface WorkItemState {
    * newer version, made on an older version than the item's, or, before 0.29.0, waiting for a
    * Drillmaster gate where Owner judges now. The next hand-in or skip clears it.
    */
-  withdrawn: { kind: 'gate' | 'skip'; event: string; at: string; stage: number; step: number; step_guid: string | null; why: 'update' | 'old_version' | 'owner_gate' | 'redo' } | null
+  withdrawn: { kind: 'gate' | 'skip'; event: string; at: string; stage: number; step: number; step_guid: string | null; why: 'update' | 'old_version' | 'owner_gate' | 'redo' | 'goto' } | null
   /**
    * The redo queue (round 33, D9): earlier steps the item does again before it leaves its own step, by
    * GUID, in the order they were queued. `redo_head` is the step the item works on now: it stays the
@@ -104,6 +107,11 @@ export interface WorkItemState {
   redo_head: string | null
   /** The steps the item redid (D14): each accepted gate of a redone step, when and by which verdict. */
   redone: { step_guid: string; at: string; event: string }[]
+  /**
+   * The event where the item reached its own step (round 33, D15): its start, a move to another step,
+   * or a goto. Owner's words for a goto count since it.
+   */
+  reached_event: string | null
   /** The last stage the current session works on, by GUID; null for every stage, or a session before 0.15. */
   target_stage_guid: string | null
   /** Before 0.15: the stages the current session works on, by GUID; null for every stage. */
@@ -365,6 +373,24 @@ function emptyState(): ProjectState {
  */
 export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
   state.eventCount++
+  // The own step before the event: an event that moves the item to another step is where it reached it (D15).
+  const tracked = itemOfEvent(state, event)
+  const ownBefore = tracked ? ownStepKeyOf(state, tracked) : undefined
+  foldEvent(state, event)
+  const item = itemOfEvent(state, event)
+  if (item && (item !== tracked || ownStepKeyOf(state, item) !== ownBefore)) item.reached_event = event.id
+}
+
+/** The work item an item event names; none for a trace, which moves no item. */
+const itemOfEvent = (state: ProjectState, event: DrillmasterEvent): WorkItemState | undefined =>
+  event.type !== 'work_trace' && 'work_item_id' in event && typeof event.work_item_id === 'string' ? state.workItems[event.work_item_id] : undefined
+
+/** The own step of an item, by its GUID, or its numbers for a step without one; "ready" past its last step. */
+function ownStepKeyOf(state: ProjectState, item: WorkItemState) {
+  return item.stage === null || item.step === null ? 'ready' : (stepGuidOfItem(state, item, item.stage, item.step) ?? `${item.stage}.${item.step}`)
+}
+
+function foldEvent(state: ProjectState, event: DrillmasterEvent) {
   switch (event.type) {
     case 'change_staged':
     case 'stage_rebased':
@@ -506,6 +532,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         redo: [],
         redo_head: null,
         redone: [],
+        reached_event: null,
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
         resumed: 0,
@@ -688,6 +715,17 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         item.pending_skip = null
       }
       setHead(state, item, event.id, event.at)
+      break
+    }
+    case 'work_item_goto': {
+      const item = state.workItems[event.work_item_id]
+      if (!item) break
+      const why = whyGotoHasNoEffect(state, item, event)
+      if (why) {
+        ignore(state, event, item, why)
+        break
+      }
+      foldGoto(state, item, event)
       break
     }
     case 'step_skip_requested': {
@@ -971,7 +1009,11 @@ const leaveQueue = (item: WorkItemState, guid: string) => {
  */
 function setHead(state: ProjectState, item: WorkItemState, eventId: string, at: string, first: readonly string[] = []) {
   const order = stepOrderOf(state, item)
-  item.redo = item.redo.filter((entry) => order.includes(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid))
+  // Only steps before the own step stay queued (D8): a new version can move a queued step after it.
+  const own = item.stage === null || item.step === null ? undefined : stepGuidOfItem(state, item, item.stage, item.step)
+  const ownIndex = own === undefined ? order.length : order.indexOf(own)
+  const before = (guid: string) => order.includes(guid) && (ownIndex < 0 || order.indexOf(guid) < ownIndex)
+  item.redo = item.redo.filter((entry) => before(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid))
   const firstNew = item.redo.find((entry) => first.includes(entry.step_guid))
   const head = firstNew ?? item.redo.find((entry) => entry.step_guid === item.redo_head) ?? item.redo[0]
   if (head && head.step_guid !== item.redo_head && head.event !== eventId) head.opened = eventId
@@ -992,6 +1034,51 @@ function whyRedoHasNoEffect(state: ProjectState, item: WorkItemState, event: Ext
   if (old) return old
   const own = item.stage === null || item.step === null ? null : (stepGuidOfItem(state, item, item.stage, item.step) ?? null)
   return own === event.own_step_guid ? undefined : `made at step ${event.own_step_guid ?? 'ready to deliver'}, but the work item is at ${own ?? 'ready to deliver'}`
+}
+
+/** The step the item works on (D9): the head of the redo queue, else its own step by GUID; null when it is ready to deliver. */
+function activeStepGuidOf(state: ProjectState, item: WorkItemState): string | null {
+  if (item.redo_head) return item.redo_head
+  return item.stage === null || item.step === null ? null : (stepGuidOfItem(state, item, item.stage, item.step) ?? null)
+}
+
+/**
+ * Why a work_item_goto has no effect (D4, D15): the item is closed, it was made on another version, the
+ * item works on another step than the one the goto was made at, or the target is not in its version.
+ */
+function whyGotoHasNoEffect(state: ProjectState, item: WorkItemState, event: WorkItemGoto): string | undefined {
+  if (item.status !== 'active') return `the work item is ${item.status}`
+  const old = madeOnOlderVersion(item, event)
+  if (old) return old
+  const active = activeStepGuidOf(state, item)
+  if (active !== event.active_step_guid) return `made at step ${event.active_step_guid ?? 'ready to deliver'}, but the work item works on ${active ?? 'ready to deliver'}`
+  return positionOfGuid(state, item, event.to.step_guid) ? undefined : `workflow ${item.workflow_version} has no step ${event.to.step_guid}`
+}
+
+/**
+ * A goto (D15): the item goes to the target. Back: the target and each later step lose their pass or
+ * skip, so the item does them again. Forward: the steps between are passed over, neither passed nor
+ * skipped. The waiting hand-in or skip is withdrawn, not rejected, and the whole redo queue is cleared
+ * (Q16).
+ */
+function foldGoto(state: ProjectState, item: WorkItemState, event: WorkItemGoto) {
+  const order = stepOrderOf(state, item)
+  const target = positionOfGuid(state, item, event.to.step_guid)!
+  const own = item.stage === null || item.step === null ? undefined : stepGuidOfItem(state, item, item.stage, item.step)
+  const ownIndex = own === undefined ? order.length : order.indexOf(own)
+  const targetIndex = order.indexOf(event.to.step_guid)
+  if (targetIndex < ownIndex) {
+    const again = new Set(order.slice(targetIndex))
+    item.passed_step_guids = item.passed_step_guids.filter((guid) => !again.has(guid))
+    item.skipped_step_guids = item.skipped_step_guids.filter((guid) => !again.has(guid))
+    item.condition_skipped_step_guids = item.condition_skipped_step_guids.filter((guid) => !again.has(guid))
+  }
+  const gate = item.pending_gate
+  const skip = item.pending_skip
+  if (gate) item.withdrawn = { kind: 'gate', event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: 'goto' }
+  else if (skip) item.withdrawn = { kind: 'skip', event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: 'goto' }
+  Object.assign(item, { stage: target.stage, step: target.step, gates_done: false, pending_gate: null, pending_skip: null, redo: [], redo_head: null })
+  moveTo(state, item, event.at, { stage: target.stage, step: target.step, step_guid: event.to.step_guid })
 }
 
 /** Where the item was at `at`, by its positions (round 31); its first before its start. Undefined for an item with none. */

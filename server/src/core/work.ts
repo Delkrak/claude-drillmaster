@@ -1092,3 +1092,82 @@ export function redoneSince(item: WorkItemState, stepGuid: string | null) {
   const arrived = item.positions.findLast((position) => !position.for_step && position.step_guid === stepGuid)?.at ?? ''
   return [...new Set((item.redone ?? []).filter((redone) => redone.at >= arrived).map((redone) => redone.step_guid))]
 }
+
+export type GotoArgs = { step: string; why: string }
+
+/** A goto, planned (round 33, D15): the event Owner's words store, and the item as it was, which the call checks again in the lock. */
+export interface PlannedGoto {
+  event: Extract<NewEvent, { type: 'work_item_goto' }>
+  /** The item's own step, head and version when it was planned: the goto is stored only while they are the same. */
+  snapshot: string
+  /** The target is after the last stage the session works on: the session stops there. */
+  sessionDone: boolean
+}
+
+/** The own step, the head of the redo queue and the version of an item, as one string: a goto is stored only while it stays the same (D15). */
+export function gotoSnapshotOf(state: ProjectState, item: WorkItemState) {
+  const workflow = workflowOfWorkItem(state, item)
+  const own = item.stage === null || item.step === null ? 'ready' : (stepGuidAt(workflow, item.stage, item.step) ?? `${item.stage}.${item.step}`)
+  return `${own} ${item.redo_head ?? '-'} ${item.workflow_version}`
+}
+
+const redoStepOf = (workflow: WorkflowDocument, guid: string): RedoStep | undefined => {
+  const ref = refOfGuid(workflow, guid)
+  const position = ref?.kind === 'step' ? stepPosition(ref.name) : undefined
+  return position ? { ...position, step_guid: guid, name: stepAt(workflow, position.stage, position.step)!.name } : undefined
+}
+
+/**
+ * Plans work_item_goto (round 33, D15): the item goes to another step, back or forward. Back: the target
+ * and each later step it passed or skipped is done again. Forward: the steps from the own step to the
+ * target that apply are passed over. The own step is refused, and so is a step whose `if` is false or
+ * can't be told. The waiting hand-in or skip is withdrawn, and the whole redo queue is cleared (Q16).
+ */
+export function planGoto(state: ProjectState, item: WorkItemState, args: GotoArgs): PlannedGoto {
+  refuseIfClosed(item)
+  if (!args.why.trim()) throw new Refused('A goto needs `why`: why the work item goes to that step, as Owner gave it.')
+  const workflow = workflowOfWorkItem(state, item)
+  if (!workflow.stages.some((stage) => stage.guid)) throw new Refused('The workflow has no work stages yet, so there is no step to go to.')
+  const resolved = resolveRef(workflow, args.step.trim(), { impliedKind: 'step' })
+  if (resolved.kind !== 'step') throw new Refused(`A goto names one step, e.g. "1.2"; "${args.step}" names a ${resolved.kind}.`)
+  const target = stepPosition(resolved.name)!
+  const targetGuid = stepGuidAt(workflow, target.stage, target.step)!
+  const order = workflow.stages.flatMap((stage) => stage.steps.map((step) => step.guid))
+  const own = item.stage === null || item.step === null ? null : (stepGuidAt(workflow, item.stage, item.step) ?? null)
+  if (own === targetGuid) throw new Refused(`Step ${resolved.name} is the work item's own step: a goto goes to another step. To do the step again, hand it in again (work_item_gate).`)
+  const labels = labelValuesOf(workflow, item.labels)
+  const applicability = applicabilityOf(workflow, target.stage, target.step, labels)
+  if (applicability.applies === false) throw new Refused(`The work item can't go to step ${resolved.name}: ${applicability.why} Nothing is stored.`)
+  if (applicability.applies === 'unknown') throw new Refused(`Whether step ${resolved.name} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Report them first (send them with work_item_gate or work_item_skip). Nothing is stored.`)
+  const ownIndex = own === null ? order.length : order.indexOf(own)
+  const targetIndex = order.indexOf(targetGuid)
+  const back = targetIndex < ownIndex
+  const done = new Set([...item.passed_step_guids, ...item.skipped_step_guids])
+  const stepsOf = (guids: readonly string[]) => guids.flatMap((guid) => redoStepOf(workflow, guid) ?? [])
+  const again = back ? stepsOf(order.slice(targetIndex).filter((guid) => done.has(guid))) : []
+  // Forward: the own step and the steps after it, up to the target, that the item would do; a false `if` would skip them anyway.
+  const passedOver = back
+    ? []
+    : stepsOf(order.slice(ownIndex, targetIndex).filter((guid) => !done.has(guid))).filter((step) => applicabilityOf(workflow, step.stage, step.step, labels).applies !== false)
+  const head = redoHeadOf(workflow, item)
+  const waiting = item.pending_gate ?? item.pending_skip
+  return {
+    event: {
+      type: 'work_item_goto',
+      work_item_id: item.work_item_id,
+      from: { stage: item.stage, step: item.step, step_guid: own },
+      active_step_guid: head?.guid ?? own,
+      to: { ...target, step_guid: targetGuid },
+      direction: back ? 'back' : 'forward',
+      again,
+      passed_over: passedOver,
+      cleared_queue: queueOf(workflow, item).flatMap((queued) => redoStepOf(workflow, queued.guid) ?? []),
+      ...(waiting ? { withdrawn: { kind: item.pending_gate ? ('gate' as const) : ('skip' as const), event: waiting.event, stage: waiting.stage, step: waiting.step } } : {}),
+      why: args.why,
+      quote: '',
+      owner_words: '',
+    },
+    snapshot: gotoSnapshotOf(state, item),
+    sessionDone: outsideSessionStages(workflow, item, target),
+  }
+}

@@ -60,6 +60,9 @@ function withoutNewFields(state: ProjectState) {
     delete item.redo
     delete item.redo_head
     delete item.redone
+    // Where the item reached its own step (D15): an event of its own, new in the state.
+    expect(item.reached_event).toEqual(expect.any(String))
+    delete item.reached_event
     for (const assumption of item.assumptions) delete assumption.step_guid
   }
   return now

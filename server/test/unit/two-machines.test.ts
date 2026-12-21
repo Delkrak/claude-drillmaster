@@ -15,6 +15,7 @@ const P = 'p1'
 const V1 = WORKFLOW_DM
 const V2 = { ...applyWorkflowOps(V1, [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }]), version: '1.1.0' }
 const [G11, G12] = V1.stages[0]!.steps.map((step) => step.guid)
+const G21 = V1.stages[1]!.steps[0]!.guid
 
 const at = (second: number) => `2026-12-01T10:00:${String(second).padStart(2, '0')}.000Z`
 /** An event this Drillmaster writes: it follows the rules of round 33. */
@@ -143,6 +144,65 @@ describe('two machines (round 33, T5)', () => {
     expect(after).toMatchObject({ stage: 1, step: 2, redo: [], redo_head: null, pending_gate: null })
     expect(after.redone).toEqual([])
     expect(replay(byTime([...common, handIn, ...leave, redoVerdict])).ignoredItemEvents.map((ignored) => ignored.event)).toContain('rver')
+  })
+
+  // Machine A has Owner's words for a goto back from 1.2 to 1.1 (D15).
+  const goto11 = (second: number) =>
+    ev('goto', second, '1.0.0', {
+      type: 'work_item_goto',
+      ...item,
+      from: { stage: 1, step: 2, step_guid: G12 },
+      active_step_guid: G12,
+      to: { stage: 1, step: 1, step_guid: G11 },
+      direction: 'back',
+      again: [{ stage: 1, step: 1, step_guid: G11, name: 'run the tests' }],
+      passed_over: [],
+      cleared_queue: [],
+      why: 'Owner wants the tests again',
+      quote: 'go back to 1.1',
+      owner_words: 'words',
+    })
+
+  it('a goto on one machine and a verdict on the other, in both orders: a goto that has effect is never undone, and one made at a step the item left is recorded only', async () => {
+    const common = [init, start, ...pass11('p', 2, '1.0.0'), submit12(4)]
+    const gotoFirst = await merged(common, [goto11(5)], [verdict12(6, true)])
+    expect(gotoFirst).toMatchObject({ stage: 1, step: 1, pending_gate: null, passed_step_guids: [], withdrawn: { kind: 'gate', event: 'sub12', why: 'goto' } })
+    expect(replay(byTime([...common, goto11(5), verdict12(6, true)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['ver12'])
+    const verdictFirst = await merged(common, [goto11(7)], [verdict12(6, true)])
+    expect(verdictFirst).toMatchObject({ stage: 2, step: 1, passed_step_guids: [G11, G12] })
+    expect(replay(byTime([...common, verdict12(6, true), goto11(7)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['goto'])
+  })
+
+  it('a redo and a goto back, in both orders: a late redo has no effect, and a goto made before the redo changed the active step is recorded only', async () => {
+    const common = [init, start, ...pass11('p', 2, '1.0.0')]
+    const gotoFirst = await merged(common, [goto11(5)], [redo11(6)])
+    expect(gotoFirst).toMatchObject({ stage: 1, step: 1, redo: [], redo_head: null, passed_step_guids: [] })
+    expect(replay(byTime([...common, goto11(5), redo11(6)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['redo'])
+    const redoFirst = await merged(common, [goto11(6)], [redo11(5)])
+    expect(redoFirst).toMatchObject({ stage: 1, step: 2, redo_head: G11 })
+    expect(replay(byTime([...common, redo11(5), goto11(6)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['goto'])
+  })
+
+  it('a delivery on one machine and a redo on the other, in both orders: the delivery always has effect', async () => {
+    const sub21 = ev('sub21', 6, '1.0.0', { type: 'gate_submitted', ...item, stage: 2, step: 1, step_guid: G21, gate: 'owner', self_check: [], text: 'ready' })
+    const ver21 = ev('ver21', 7, '1.0.0', { type: 'gate_verdict', ...item, stage: 2, step: 1, step_guid: G21, accepted: true, by: 'owner', why: 'yes', rule: null, next: { stage: null, step: null }, done: true, submitted_event: 'sub21' })
+    const common = [init, start, ...pass11('p', 2, '1.0.0'), submit12(4), verdict12(5, true), sub21, ver21]
+    const redoReady = (second: number) =>
+      ev('redo', second, '1.0.0', { type: 'redo_queued', ...item, steps: [{ stage: 1, step: 1, step_guid: G11, name: 'run the tests' }], gate: null, by: 'agent', why: 'the tests changed', own_step_guid: null })
+    const redoFirst = await merged(common, [redoReady(8)], [delivered(9, '1.0.0')])
+    expect(redoFirst).toMatchObject({ status: 'delivered' })
+    const deliveryFirst = await merged(common, [redoReady(9)], [delivered(8, '1.0.0')])
+    expect(deliveryFirst).toMatchObject({ status: 'delivered', redo: [], redo_head: null })
+    expect(replay(byTime([...common, delivered(8, '1.0.0'), redoReady(9)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['redo'])
+  })
+
+  it('a new version that moves a queued step after the own step takes it out of the queue (D8)', () => {
+    // 1.0.0 is 1.1, 1.2; the new version has them the other way round, so the queued step comes after the own step.
+    const swapped: typeof V1 = { ...V1, version: '1.1.0', stages: V1.stages.map((stage) => (stage.n === 1 ? { ...stage, steps: [{ ...stage.steps[1]!, n: 1 }, { ...stage.steps[0]!, n: 2 }] } : stage)) }
+    const change = ev('v2', 6, '1.0.0', { type: 'workflow_changed', workflow: swapped, reason: 'swap', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'swap', purpose: 'p' }] } })
+    const moved = ev('upd', 7, '1.0.0', { type: 'work_item_updated', ...item, from_version: '1.0.0', to_version: '1.1.0', from_step_guid: G12, resumes_at: { stage: 1, step: 1, step_guid: G12 }, kept: [G11], done: false })
+    const state = replay(byTime([init, start, ...pass11('p', 2, '1.0.0'), redo11(4), change, moved]))
+    expect(state.workItems.wi_1).toMatchObject({ workflow_version: '1.1.0', stage: 1, step: 1, redo: [], redo_head: null })
   })
 
   it('places the item on the step with the GUID its hand-in names, whatever the number', () => {
