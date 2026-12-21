@@ -35,6 +35,11 @@ export interface WorkItemState {
   issue: string
   description: string
   workflow_version: string
+  /**
+   * The last workflow version Agent knows for the item (round 33, D5): a start, a resume, and
+   * `work_item_update_told` set it. When the item is on a newer version, Agent gets the upgrade notice.
+   */
+  told_version: string
   token_hash: string
   stage: number | null
   step: number | null
@@ -173,6 +178,8 @@ export interface StagedState {
   hand_in: HandIn | null
   /** What Owner expects from the version, or what to watch (issue #66). */
   note?: string
+  /** The redo advice of the version: which steps an open work item can redo after the upgrade (round 33, D7). */
+  advice?: string
 }
 
 export interface ProjectState {
@@ -181,6 +188,8 @@ export interface ProjectState {
   latestRetroId: string | null
   workflow?: WorkflowDocument
   versions: WorkflowDocument[]
+  /** The redo advice of each workflow version that has one, by version (round 33, D7). */
+  redoAdvice: Record<string, string>
   sessions: Record<string, SessionState>
   workItems: Record<string, WorkItemState>
   /** Drillmaster's own AskUserQuestion calls, by tool use id: from events before 0.7, which no longer asks. */
@@ -291,6 +300,7 @@ function emptyState(): ProjectState {
     retros: {},
     latestRetroId: null,
     versions: [],
+    redoAdvice: {},
     sessions: {},
     workItems: {},
     ownerAsked: {},
@@ -326,6 +336,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     case 'stage_decided':
     case 'stage_dropped':
     case 'stage_noted':
+    case 'stage_advised':
       foldStaging(state, event)
       break
     case 'project_initialized': {
@@ -342,6 +353,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       state.stagingWordsUsed = {}
       state.stageAsk = null
       state.versions.push(workflow)
+      if (event.staged?.advice) state.redoAdvice[workflow.version] = event.staged.advice
       if (event.staged) {
         state.staged = null
         state.latestStagingEvent = event.id
@@ -429,6 +441,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         issue: nameOf(named),
         description: event.description ?? '',
         workflow_version: toSemver(event.workflow_version),
+        told_version: toSemver(event.workflow_version),
         token_hash: event.token_hash,
         stage: event.stage,
         step: event.step,
@@ -564,7 +577,8 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     case 'work_item_resumed': {
       const item = state.workItems[event.work_item_id]
       if (item) {
-        Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null })
+        // A resume tells Agent the version the item is on (round 33, D5).
+        Object.assign(item, { token_hash: event.token_hash, told_version: item.workflow_version, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null })
         if (event.session_id) takeUp(state, item, event.session_id, event.at, true)
       }
       break
@@ -582,10 +596,18 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (!item) break
       if (legacyEvent(event)) {
         legacyUpdated(item, event)
+        // Before 0.29.0 the answer of the call that moved the item told Agent the new version.
+        item.told_version = item.workflow_version
         moveTo(state, item, event.at, event.resumes_at)
         break
       }
       foldUpdate(state, item, event)
+      break
+    }
+    case 'work_item_update_told': {
+      const item = state.workItems[event.work_item_id]
+      const version = toSemver(event.version)
+      if (item && compareVersions(version, item.told_version) > 0) item.told_version = version
       break
     }
     case 'step_skip_requested': {
@@ -697,7 +719,7 @@ export function withTrace(state: ProjectState, event: WorkTrace): ProjectState {
   return next
 }
 /** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
-const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted'])
+const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised'])
 
 /** An event of the staged change, which the repository keeps apart from the project's events. */
 export const isStagingEvent = (event: DrillmasterEvent): event is Extract<DrillmasterEvent, StagingEventOf> => STAGING_TYPES.has(event.type)
@@ -765,6 +787,12 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     if (!staged) return
     if (event.note.trim()) staged.note = event.note
     else delete staged.note
+    staged.hand_in = null
+  } else if (event.type === 'stage_advised') {
+    // The redo advice changes what Owner approves, as a note does (round 33, D7).
+    if (!staged) return
+    if (event.advice.trim()) staged.advice = event.advice
+    else delete staged.advice
     staged.hand_in = null
   } else {
     state.staged = null

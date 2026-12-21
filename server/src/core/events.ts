@@ -49,6 +49,8 @@ export interface WorkflowChanged extends EventEnvelope {
     experiment_purpose?: string
     /** What Owner expects from the version, or what to watch (issue #66). */
     note?: string
+    /** Since 0.29.0: the redo advice of the version, which the upgrade notice gives Agent (round 33, D7). */
+    advice?: string
   }
 }
 
@@ -198,6 +200,8 @@ export interface StageHandedIn extends StagingEvent {
   experiment_problem?: string
   /** The workflow version the staged change makes: Owner approves the hand-in by naming it (issue #64). */
   version?: string
+  /** Since 0.29.0: the redo advice that Owner approves with the hand-in (round 33, D7). */
+  advice?: string
 }
 
 /** Owner approved, or sent back, a hand-in, in Owner's own words. */
@@ -225,7 +229,16 @@ export interface StageNoted extends StagingEvent {
   note: string
 }
 
-export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped | StageNoted
+/**
+ * Agent set the staged change's redo advice (round 33, D7): free text that tells Agent which steps an
+ * open work item can redo after the upgrade. Drillmaster queues nothing because of it. Empty removes it.
+ */
+export interface StageAdvised extends StagingEvent {
+  type: 'stage_advised'
+  advice: string
+}
+
+export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped | StageNoted | StageAdvised
 
 /** An edit of the staged change, as Agent asks for it: add, amend or remove one change. */
 export interface AskedEdit {
@@ -460,6 +473,16 @@ export interface WorkItemUpdated extends EventEnvelope {
   /** Since 0.29.0: the waiting hand-in or skip the move withdrew (D3). */
   withdrawn_gate?: { event: string; stage: number; step: number; step_guid: string | null; gate: 'drillmaster' | 'owner' }
   withdrawn_skip?: { event: string; stage: number; step: number; step_guid: string | null; decided_by: 'drillmaster' | 'owner' }
+}
+
+/**
+ * Agent got the upgrade notice of the work item's version (round 33, D5): written with the first tool
+ * answer that gives it. Until then, a gate, skip, report or deliver call is refused once with it.
+ */
+export interface WorkItemUpdateTold extends EventEnvelope {
+  type: 'work_item_update_told'
+  work_item_id: string
+  version: string
 }
 
 export type SkipDecider = 'self' | 'drillmaster' | 'owner'
@@ -803,6 +826,7 @@ export type DrillmasterEvent =
   | WorkItemStarted
   | WorkItemResumed
   | WorkItemUpdated
+  | WorkItemUpdateTold
   | StepSkipRequested
   | StepSkipDecided
   | SessionBound
@@ -840,6 +864,7 @@ export type DrillmasterEvent =
   | StageDecided
   | StageDropped
   | StageNoted
+  | StageAdvised
   | StageAsked
   | StageAskAnswered
 

@@ -220,7 +220,7 @@ import {
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-YOIMOZST.js";
+} from "./chunk-3FTUJYBP.js";
 import {
   VERSION,
   __commonJS,
@@ -8929,6 +8929,8 @@ function stagedPreview(staged, handIn, version) {
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ""}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"}`),
     ...staged.note ? ["", "## Your note", staged.note] : [],
+    // Owner sees the redo advice before Owner approves (round 33, D7).
+    ...staged.advice ? ["", "## Redo advice for open work items", staged.advice] : [],
     ...handIn ? ["", "## Drillmaster's review", handIn.review || "Nothing to add."] : []
   ].join("\n");
 }
@@ -9874,7 +9876,7 @@ function drillmasterPageView(events, toolNames, at) {
 
 // src/core/records.ts
 var ITEM_KINDS = ["item_started", "item_resumed", "item_edited", "item_updated", "item_stopped", "item_abandoned", "item_delivered"];
-var STAGING_KINDS = ["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_asked", "stage_ask_answered"];
+var STAGING_KINDS = ["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised", "stage_asked", "stage_ask_answered"];
 var RECORD_KINDS = [
   ...ITEM_KINDS,
   "take_up_refused",
@@ -10008,6 +10010,7 @@ var EVENT_TYPES_OF_KIND = {
   stage_decided: ["stage_decided"],
   stage_dropped: ["stage_dropped"],
   stage_noted: ["stage_noted"],
+  stage_advised: ["stage_advised"],
   stage_asked: ["stage_asked"],
   stage_ask_answered: ["stage_ask_answered"],
   session: ["session_registered", "session_bound"]
@@ -10173,6 +10176,7 @@ function project(event) {
             ...event.level ? { level: event.level } : {},
             reason: event.reason,
             note: event.staged?.note ?? null,
+            ...event.staged?.advice ? { redo_advice: event.staged.advice } : {},
             staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
             ...event.staged ? { hand_in: event.staged.hand_in } : {}
           },
@@ -10194,13 +10198,15 @@ function project(event) {
     case "stage_rebased":
       return [head("stage_rebased", { on_version: event.version, ...event.ops ? { ops: event.ops } : {} })];
     case "stage_handed_in":
-      return [head("stage_handed_in", { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review })];
+      return [head("stage_handed_in", { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review, ...event.advice ? { redo_advice: event.advice } : {} })];
     case "stage_decided":
       return [head("stage_decided", { hand_in: event.hand_in, approved: event.approved, quote: event.quote })];
     case "stage_dropped":
       return [head("stage_dropped", { quote: event.quote })];
     case "stage_noted":
       return [head("stage_noted", { note: event.note })];
+    case "stage_advised":
+      return [head("stage_advised", { redo_advice: event.advice })];
     case "stage_asked":
       return [head("stage_asked", { ask: event.ask, edit: { action: event.staging.action, ...event.staging.n !== void 0 ? { n: event.staging.n } : {}, ...event.staging.change !== void 0 ? { change: event.staging.change } : {}, ...event.staging.purpose !== void 0 ? { purpose: event.staging.purpose } : {} }, on_version: event.on_version })];
     case "stage_ask_answered":
@@ -11101,6 +11107,278 @@ function captureToolOutput(workflow, toolName, toolInput, output, redact) {
   return result;
 }
 
+// src/core/render.ts
+var quoteBlock = (text) => text.split("\n").map((line) => `> ${line}`).join("\n");
+function renderStep(workflow, stageNumber, stepNumber) {
+  const stage = workflow.stages.find((candidate) => candidate.n === stageNumber);
+  const step = stage?.steps.find((candidate) => candidate.n === stepNumber);
+  if (!stage || !step) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`;
+  const rules = step.rules.map((ruleRef) => {
+    const rule = findRule(workflow, ruleRef);
+    return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`;
+  });
+  const gateArgs = {
+    token: "<your agent_token>",
+    step: stepName(stageNumber, stepNumber),
+    ...step.gate === "owner" ? {} : { self_check_report: step.rules.map((ruleRef) => ({ rule: ruleRef, accepted: true, evidence: "<what shows it, e.g. a command and its output>" })) },
+    text: step.gate === "owner" ? `<what Owner should look at${step.report.length ? `: ${step.report.join("; ")}` : ""}>` : step.report.length ? `<${step.report.join("; ")}>` : "<what you did>"
+  };
+  const gateWho = {
+    self: "you judge it yourself",
+    drillmaster: "Drillmaster judges it from your report and the work traces",
+    owner: "Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check"
+  }[step.gate];
+  const skipWho = { self: "you decide", drillmaster: "Drillmaster decides", owner: "Owner decides" };
+  return [
+    `## Work step ${stageNumber}.${stepNumber}: ${step.name}`,
+    "",
+    `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ""}`,
+    "",
+    ...stage.if || step.if ? [`Applies only when ${[stage.if, step.if].filter(Boolean).map((condition) => / or /.test(condition) ? `(${condition})` : condition).join(" and ")}.`, ""] : [],
+    "**Do this:**",
+    quoteBlock(step.instruction || "No instruction yet. Do what the step name says, and report what was missing."),
+    "",
+    `**Gate:** ${step.gate} (${gateWho}).`,
+    "",
+    "**Rules the gate checks:**",
+    ...rules.length ? rules : ["- none"],
+    "",
+    `**Report with the gate:** ${step.report.length ? step.report.join("; ") : "what you did"}.`,
+    ...step.skippable ? ["", `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_item_skip\` with \`{"token": "<your agent_token>", "step": "${stepName(stageNumber, stepNumber)}", "why": "<why this work item doesn't need it>"}\`.`] : [],
+    "",
+    step.gate === "owner" ? "When the work is done, hand in the gate with `work_item_gate` (add `labels` to report labels, `artifacts` for files that show the result):" : "When the work is done, hand in the gate with `work_item_gate`, one self check per rule (add `labels` to report labels, `artifacts` for files that show the result):",
+    "```json",
+    JSON.stringify(gateArgs, null, 2),
+    "```"
+  ].join("\n");
+}
+var goOnLater = (resumeBy) => resumeBy ? `A later session takes it up with \`work_item_resume\`, ${resumeBy.key ? `by key ${resumeBy.key}, or ` : ""}by the work item id ${resumeBy.work_item_id}.` : "A later session takes it up with `work_item_resume`, by its key or its work item id.";
+function renderMove(workflow, move, resumeBy) {
+  const skipped = (move.skipped_by_condition ?? []).map((skip) => `- Skipped step ${skip.step}: ${skip.why}`);
+  const next = renderNextInSession(workflow, move, resumeBy);
+  return skipped.length ? ["**Skipped, as the workflow says for this work item:**", ...skipped, "", next].join("\n") : next;
+}
+function renderNextInSession(workflow, { next, done, session_done: sessionDone, waiting_for_labels: waitingFor }, resumeBy) {
+  if (sessionDone && !done && next.stage !== null) {
+    const stage = workflow.stages.find((candidate) => candidate.n === next.stage);
+    return [
+      "**This session's stages are done.**",
+      `The work item is at step ${next.stage}.${next.step}, in stage ${next.stage} "${stage?.name ?? ""}", which this session doesn't work on. Stop here, and tell Owner where the work item is and what comes next.`,
+      goOnLater(resumeBy)
+    ].join("\n");
+  }
+  if (waitingFor?.length && next.stage !== null) {
+    return [
+      `**Step ${next.stage}.${next.step} waits for labels that are not reported**: work can't go on until they are.`,
+      renderWaitList(waitingFor),
+      "",
+      renderNext(workflow, next, done)
+    ].join("\n");
+  }
+  return renderNext(workflow, next, done);
+}
+function renderNext(workflow, next, done) {
+  if (done || next.stage === null || next.step === null) return DELIVER_LINE;
+  return renderStep(workflow, next.stage, next.step);
+}
+function renderSessionOutline(workflow, inSession2, at) {
+  const gateWords = { self: "self gate", drillmaster: "Drillmaster gate", owner: "Owner gate" };
+  const stages = workflow.stages.filter(inSession2);
+  return [
+    "**This session's work stages** (each step's instruction comes when you reach it):",
+    ...stages.flatMap((stage) => [
+      `- Stage ${stage.n} "${stage.name}"${stage.if ? `, only when ${stage.if}` : ""}`,
+      ...stage.steps.map((step) => {
+        const details = [gateWords[step.gate], ...step.if ? [`only when ${step.if}`] : [], ...step.skippable ? [`skippable (${step.skippable === "self" ? "you decide" : `${step.skippable === "owner" ? "Owner" : "Drillmaster"} decides`})`] : []];
+        const here = at.stage === stage.n && at.step === step.n ? " <- you are here" : "";
+        return `  - ${stage.n}.${step.n} ${step.name} (${details.join(", ")})${here}`;
+      })
+    ])
+  ].join("\n");
+}
+function renderStarted(args) {
+  return [
+    `# Work item ${args.workItemId} started: ${args.name}`,
+    "",
+    `work_item_id: ${args.workItemId}`,
+    `agent_token: ${args.agentToken}`,
+    "",
+    "Keep the token to yourself, and pass it to every work tool. Report as you go with `work_item_report`.",
+    `Workflow version ${args.workflow.version}.${args.sessionStages ? ` This session works on ${args.sessionStages}, and stops when the last of them is done.` : ""}`,
+    "",
+    renderSessionOutline(args.workflow, args.inSession, args.move.next),
+    "",
+    renderMove(args.workflow, args.move, { key: args.key, work_item_id: args.workItemId })
+  ].join("\n");
+}
+var renderWaitList = (waits) => waits.map((wait) => `- \`${wait.label}\`${wait.description ? `: ${wait.description}` : ""} (${wait.needed_by} needs it)`).join("\n");
+function renderWaitingForLabels(waits) {
+  return [
+    "**Labels to report, not reported yet:** work can't go on past this step without them.",
+    renderWaitList(waits),
+    'Send them as `labels` (`{"<name>": true}` or false) with the call that moves the work item: when they make the step you are at not apply, with work_item_skip (the step need not be skippable for that); when they make it apply, do the step\'s work and send them with its gate (work_item_gate).'
+  ].join("\n");
+}
+function renderNoLongerApplies(workflow, outcome, resumeBy) {
+  return [`**Step no longer applies.** ${outcome.no_longer_applies}`, "", outcome.note, "", renderMove(workflow, outcome, resumeBy)].join("\n");
+}
+function renderResumed(args) {
+  const { item } = args;
+  const where = item.pending_gate ? `The ${item.pending_gate.gate} gate of step ${item.pending_gate.stage}.${item.pending_gate.step} is pending. Check work_item_status for its verdict.` : item.pending_skip ? `The skip of step ${item.pending_skip.stage}.${item.pending_skip.step} waits for a decision. Check work_item_status.` : item.status === "delivered" ? "The work item was delivered before keys and post mortems went together: only your workflow post mortem remains. Write it with work_item_deliver({token, post_mortem: {keep, change}}), which closes the work item." : args.outsideSession && item.stage !== null ? `The work item is at step ${item.stage}.${item.step}, which is not in the stages this session works on. Tell Owner, and don't go on.` : renderMove(args.workflow, args.move, item);
+  return [
+    `# Work item ${args.workItemId} resumed: ${args.name}`,
+    "",
+    `work_item_id: ${args.workItemId}`,
+    `agent_token: ${args.agentToken}`,
+    "",
+    "This token replaces the earlier one, which no longer works. Keep it to yourself, and pass it to every work tool.",
+    `Workflow version ${args.workflow.version}. This session works on ${args.sessionStages}, and stops when the last of them is done.`,
+    // An old item already delivered needs no key: its delivery writes only the post mortem.
+    ...item.key === null && item.status === "active" ? ["", "The work item has no key: it was started before keys. Set its key before you deliver: work_item_update({token, patch: {key}}), with its ticket's key (create the ticket, or ask Owner for its key)."] : [],
+    "",
+    renderSessionOutline(args.workflow, args.inSession, { stage: item.stage, step: item.step }),
+    "",
+    where
+  ].join("\n");
+}
+function renderGateOutcome(workflow, outcome, resumeBy) {
+  const at = outcome.stage !== void 0 ? ` (work step ${outcome.stage}.${outcome.step})` : "";
+  switch (outcome.verdict) {
+    case "accepted":
+      return [
+        `**Gate accepted** by ${outcome.by}${at}. ${outcome.why ?? ""}`.trim(),
+        "",
+        renderMove(workflow, { ...outcome, next: outcome.next, done: outcome.done ?? false }, resumeBy)
+      ].join("\n");
+    case "rejected":
+      return [
+        `**Gate rejected** by ${outcome.by}${at}${outcome.rule ? `, citing \`${outcome.rule}\`` : ""}: ${outcome.why ?? ""}`,
+        "",
+        "A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment), fix it, and hand the gate in again.",
+        "",
+        renderNext(workflow, outcome.next, false)
+      ].join("\n");
+    default:
+      return `**Gate ${outcome.verdict}**${at}. ${outcome.note ?? ""}`.trim();
+  }
+}
+var renderReported = (kind, position, artifacts = []) => `Recorded your ${kind} report${position.stage !== null ? ` at work step ${position.stage}.${position.step}` : ""}${artifacts.length ? `, with ${artifacts.join(", ")}` : ""}. Carry on.`;
+var DELIVERY_EXAMPLE = [
+  "```json",
+  JSON.stringify(
+    {
+      token: "<your agent_token>",
+      post_mortem: {
+        keep: [{ refs: ["step 1.1"], text: "<what in the workflow helped>" }],
+        change: [{ refs: ["rule pr 1.1"], text: "<what got in the way, and how to change it>" }]
+      }
+    },
+    null,
+    2
+  ),
+  "```",
+  `Keep it short: two or three lines in all. In each keep and change entry, ${FEEDBACK_REFS_HELP}`
+].join("\n");
+function renderDelivered(answer) {
+  if (answer.note) return `**Post mortem recorded** for ${answer.delivered}. ${answer.note}`;
+  return [
+    `**Delivered** ${answer.delivered}${answer.key ? ` (${answer.key})` : ""}, with your workflow post mortem: the work item is closed.`,
+    ...answer.summary !== void 0 ? ["", "**Summary** (your last accepted hand-in):", quoteBlock(answer.summary)] : [],
+    "",
+    "Drillmaster writes its own post mortem now, and judges the measures."
+  ].join("\n");
+}
+function renderAbandoned(item) {
+  const abandoned = item.abandoned;
+  const where = abandoned.stage === null ? "past its last step" : `at step ${abandoned.stage}.${abandoned.step}`;
+  return [
+    `**Abandoned** ${item.work_item_id}${item.key ? ` (${item.key})` : ""} ${where}, with your workflow post mortem: the work item is closed.`,
+    "",
+    "**Why:**",
+    quoteBlock(abandoned.why),
+    "",
+    `It keeps its key${item.key ? ` ${item.key}` : ""}, and counts in no measure. Drillmaster writes its own post mortem now.`
+  ].join("\n");
+}
+function renderDecidedInChat(lines) {
+  return ["**Owner already decided in chat**, as Drillmaster read it. This holds over anything above that still waits for Owner:", ...lines.map((line) => `- ${line}`)].join("\n");
+}
+function renderWaitingForOwner(waiting) {
+  return [
+    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_item_status is called (for a hand-in of the staged change, workflow_stage show).`,
+    ...waiting.map(
+      (question) => `- ${question.header}: ${question.question}${question.still_waiting_because ? `
+  Drillmaster read Owner's latest words and did not decide it: ${question.still_waiting_because}` : ""}`
+    )
+  ].join("\n");
+}
+function renderSkipOutcome(workflow, outcome, resumeBy) {
+  const at = `step ${outcome.stage}.${outcome.step}`;
+  switch (outcome.skip) {
+    case "accepted":
+      return [
+        `**Skipped** ${at} (${outcome.by}): ${outcome.why}`,
+        "",
+        renderMove(workflow, { ...outcome, next: outcome.next, done: outcome.done ?? false }, resumeBy)
+      ].join("\n");
+    case "rejected":
+      return [`**Skip rejected** by ${outcome.by}: ${outcome.why}`, "", "Do the step.", "", renderNext(workflow, outcome.next, false)].join("\n");
+    default:
+      return `**Skip of ${at} pending.** ${outcome.note ?? ""}`.trim();
+  }
+}
+
+// src/core/upgradeNotice.ts
+var needsUpgradeNotice = (item) => item.status === "active" && compareVersions(item.workflow_version, item.told_version) > 0;
+var updateToldEvent = (item) => ({ type: "work_item_update_told", work_item_id: item.work_item_id, version: item.workflow_version });
+function upgradeNoticeOf(state, item) {
+  if (!needsUpgradeNotice(item)) return void 0;
+  const workflow = workflowOfWorkItem(state, item);
+  const advice = state.versions.map((version) => version.version).filter((version) => compareVersions(version, item.told_version) > 0 && compareVersions(version, item.workflow_version) <= 0).sort(compareVersions).flatMap((version) => state.redoAdvice[version] ? [{ version, advice: state.redoAdvice[version] }] : []);
+  const activeStep = renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done);
+  const withdrawn = item.withdrawn?.why === "update" ? item.withdrawn : void 0;
+  return {
+    from_version: item.told_version,
+    to_version: item.workflow_version,
+    active_step: activeStep,
+    ...withdrawn ? { withdrawn } : {},
+    advice,
+    note: [
+      `The workflow of this work item changed from ${item.told_version} to ${item.workflow_version}. The work item uses the new version now, and the text of its active step can be different.`,
+      withdrawn ? `Your waiting ${withdrawn.kind === "gate" ? "hand-in" : "skip"} of step ${withdrawn.stage}.${withdrawn.step} was withdrawn (not rejected): do the step again with the new text.` : "Read the active step again before you go on.",
+      advice.length ? "The redo advice tells which earlier steps can need work again: decide about them with the advice." : "No version between gives redo advice."
+    ].join(" ")
+  };
+}
+function renderUpgradeNotice(notice) {
+  return [
+    `## Upgrade notice: workflow ${notice.from_version} to ${notice.to_version}`,
+    "",
+    notice.note,
+    ...notice.advice.length ? ["", "**Redo advice:**", ...notice.advice.map((entry) => `- Workflow ${entry.version}: ${entry.advice}`)] : [],
+    "",
+    "**Your active step now:**",
+    "",
+    notice.active_step
+  ].join("\n");
+}
+var NotToldOfUpgrade = class extends Refused {
+  constructor(message, event) {
+    super(message);
+    this.event = event;
+  }
+  event;
+};
+function refuseUntilTold(state, item, tool) {
+  const notice = upgradeNoticeOf(state, item);
+  if (!notice) return;
+  throw new NotToldOfUpgrade(
+    [`Refused: ${tool} is not stored, because the work item moved to workflow ${notice.to_version} and you did not know it yet. Read the notice, then call again.`, "", renderUpgradeNotice(notice)].join("\n"),
+    updateToldEvent(item)
+  );
+}
+var upgradeHookLine = (version) => `Drillmaster: The workflow is now ${version}. Call work_item_status.`;
+
 // src/core/hooks.ts
 var HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd"];
 var TRANSCRIPT_READ_HOOKS = /* @__PURE__ */ new Set(["Stop", "SubagentStop", "SessionEnd"]);
@@ -11252,6 +11530,20 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
   if (hookEvent === "SessionStart") return { events, output: briefSession(state, item, context, sessionId) };
   if (hookEvent === "UserPromptSubmit") return { events, output: questionsWaiting(state, workItemId) };
   return { events };
+}
+var UPGRADE_LINE_HOOKS = /* @__PURE__ */ new Set(["UserPromptSubmit", "PostToolUse"]);
+function upgradeLineVersion(state, hookEvent, payload) {
+  if (!UPGRADE_LINE_HOOKS.has(hookEvent) || !payload.session_id) return void 0;
+  if (typeof payload.agent_id === "string" && payload.agent_id) return void 0;
+  const item = heldItemOf(state, payload.session_id);
+  return item && needsUpgradeNotice(item) ? item.workflow_version : void 0;
+}
+function withUpgradeLine(output, hookEvent, version) {
+  const specific = output?.hookSpecificOutput ?? {};
+  return {
+    ...output,
+    hookSpecificOutput: { ...specific, hookEventName: hookEvent, additionalContext: [specific.additionalContext, upgradeHookLine(version)].filter(Boolean).join("\n") }
+  };
 }
 var OWNER_DECIDES = "Owner decides Owner gates, skips and hand-ins of the staged change (a hand-in by the workflow version it makes, or its number) in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call).";
 function questionsWaiting(state, workItemId) {
@@ -11573,227 +11865,6 @@ function placeOfQuote(line, quote2, verbatim) {
   const taken = (at) => used.some((earlier) => earlier.at < 0 || at < earlier.at + earlier.quote.length && earlier.at < at + quote2.length);
   for (let at = line.words.indexOf(quote2); at >= 0; at = line.words.indexOf(quote2, at + 1)) if (!taken(at)) return { at };
   return { why: `Owner's words "${quote2}" already staged ${staged}; they count for no other change.` };
-}
-
-// src/core/render.ts
-var quoteBlock = (text) => text.split("\n").map((line) => `> ${line}`).join("\n");
-function renderStep(workflow, stageNumber, stepNumber) {
-  const stage = workflow.stages.find((candidate) => candidate.n === stageNumber);
-  const step = stage?.steps.find((candidate) => candidate.n === stepNumber);
-  if (!stage || !step) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`;
-  const rules = step.rules.map((ruleRef) => {
-    const rule = findRule(workflow, ruleRef);
-    return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`;
-  });
-  const gateArgs = {
-    token: "<your agent_token>",
-    step: stepName(stageNumber, stepNumber),
-    ...step.gate === "owner" ? {} : { self_check_report: step.rules.map((ruleRef) => ({ rule: ruleRef, accepted: true, evidence: "<what shows it, e.g. a command and its output>" })) },
-    text: step.gate === "owner" ? `<what Owner should look at${step.report.length ? `: ${step.report.join("; ")}` : ""}>` : step.report.length ? `<${step.report.join("; ")}>` : "<what you did>"
-  };
-  const gateWho = {
-    self: "you judge it yourself",
-    drillmaster: "Drillmaster judges it from your report and the work traces",
-    owner: "Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check"
-  }[step.gate];
-  const skipWho = { self: "you decide", drillmaster: "Drillmaster decides", owner: "Owner decides" };
-  return [
-    `## Work step ${stageNumber}.${stepNumber}: ${step.name}`,
-    "",
-    `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ""}`,
-    "",
-    ...stage.if || step.if ? [`Applies only when ${[stage.if, step.if].filter(Boolean).map((condition) => / or /.test(condition) ? `(${condition})` : condition).join(" and ")}.`, ""] : [],
-    "**Do this:**",
-    quoteBlock(step.instruction || "No instruction yet. Do what the step name says, and report what was missing."),
-    "",
-    `**Gate:** ${step.gate} (${gateWho}).`,
-    "",
-    "**Rules the gate checks:**",
-    ...rules.length ? rules : ["- none"],
-    "",
-    `**Report with the gate:** ${step.report.length ? step.report.join("; ") : "what you did"}.`,
-    ...step.skippable ? ["", `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_item_skip\` with \`{"token": "<your agent_token>", "step": "${stepName(stageNumber, stepNumber)}", "why": "<why this work item doesn't need it>"}\`.`] : [],
-    "",
-    step.gate === "owner" ? "When the work is done, hand in the gate with `work_item_gate` (add `labels` to report labels, `artifacts` for files that show the result):" : "When the work is done, hand in the gate with `work_item_gate`, one self check per rule (add `labels` to report labels, `artifacts` for files that show the result):",
-    "```json",
-    JSON.stringify(gateArgs, null, 2),
-    "```"
-  ].join("\n");
-}
-var goOnLater = (resumeBy) => resumeBy ? `A later session takes it up with \`work_item_resume\`, ${resumeBy.key ? `by key ${resumeBy.key}, or ` : ""}by the work item id ${resumeBy.work_item_id}.` : "A later session takes it up with `work_item_resume`, by its key or its work item id.";
-function renderMove(workflow, move, resumeBy) {
-  const skipped = (move.skipped_by_condition ?? []).map((skip) => `- Skipped step ${skip.step}: ${skip.why}`);
-  const next = renderNextInSession(workflow, move, resumeBy);
-  return skipped.length ? ["**Skipped, as the workflow says for this work item:**", ...skipped, "", next].join("\n") : next;
-}
-function renderNextInSession(workflow, { next, done, session_done: sessionDone, waiting_for_labels: waitingFor }, resumeBy) {
-  if (sessionDone && !done && next.stage !== null) {
-    const stage = workflow.stages.find((candidate) => candidate.n === next.stage);
-    return [
-      "**This session's stages are done.**",
-      `The work item is at step ${next.stage}.${next.step}, in stage ${next.stage} "${stage?.name ?? ""}", which this session doesn't work on. Stop here, and tell Owner where the work item is and what comes next.`,
-      goOnLater(resumeBy)
-    ].join("\n");
-  }
-  if (waitingFor?.length && next.stage !== null) {
-    return [
-      `**Step ${next.stage}.${next.step} waits for labels that are not reported**: work can't go on until they are.`,
-      renderWaitList(waitingFor),
-      "",
-      renderNext(workflow, next, done)
-    ].join("\n");
-  }
-  return renderNext(workflow, next, done);
-}
-function renderNext(workflow, next, done) {
-  if (done || next.stage === null || next.step === null) return DELIVER_LINE;
-  return renderStep(workflow, next.stage, next.step);
-}
-function renderSessionOutline(workflow, inSession2, at) {
-  const gateWords = { self: "self gate", drillmaster: "Drillmaster gate", owner: "Owner gate" };
-  const stages = workflow.stages.filter(inSession2);
-  return [
-    "**This session's work stages** (each step's instruction comes when you reach it):",
-    ...stages.flatMap((stage) => [
-      `- Stage ${stage.n} "${stage.name}"${stage.if ? `, only when ${stage.if}` : ""}`,
-      ...stage.steps.map((step) => {
-        const details = [gateWords[step.gate], ...step.if ? [`only when ${step.if}`] : [], ...step.skippable ? [`skippable (${step.skippable === "self" ? "you decide" : `${step.skippable === "owner" ? "Owner" : "Drillmaster"} decides`})`] : []];
-        const here = at.stage === stage.n && at.step === step.n ? " <- you are here" : "";
-        return `  - ${stage.n}.${step.n} ${step.name} (${details.join(", ")})${here}`;
-      })
-    ])
-  ].join("\n");
-}
-function renderStarted(args) {
-  return [
-    `# Work item ${args.workItemId} started: ${args.name}`,
-    "",
-    `work_item_id: ${args.workItemId}`,
-    `agent_token: ${args.agentToken}`,
-    "",
-    "Keep the token to yourself, and pass it to every work tool. Report as you go with `work_item_report`.",
-    `Workflow version ${args.workflow.version}.${args.sessionStages ? ` This session works on ${args.sessionStages}, and stops when the last of them is done.` : ""}`,
-    "",
-    renderSessionOutline(args.workflow, args.inSession, args.move.next),
-    "",
-    renderMove(args.workflow, args.move, { key: args.key, work_item_id: args.workItemId })
-  ].join("\n");
-}
-var renderWaitList = (waits) => waits.map((wait) => `- \`${wait.label}\`${wait.description ? `: ${wait.description}` : ""} (${wait.needed_by} needs it)`).join("\n");
-function renderWaitingForLabels(waits) {
-  return [
-    "**Labels to report, not reported yet:** work can't go on past this step without them.",
-    renderWaitList(waits),
-    'Send them as `labels` (`{"<name>": true}` or false) with the call that moves the work item: when they make the step you are at not apply, with work_item_skip (the step need not be skippable for that); when they make it apply, do the step\'s work and send them with its gate (work_item_gate).'
-  ].join("\n");
-}
-function renderNoLongerApplies(workflow, outcome, resumeBy) {
-  return [`**Step no longer applies.** ${outcome.no_longer_applies}`, "", outcome.note, "", renderMove(workflow, outcome, resumeBy)].join("\n");
-}
-function renderResumed(args) {
-  const { item } = args;
-  const where = item.pending_gate ? `The ${item.pending_gate.gate} gate of step ${item.pending_gate.stage}.${item.pending_gate.step} is pending. Check work_item_status for its verdict.` : item.pending_skip ? `The skip of step ${item.pending_skip.stage}.${item.pending_skip.step} waits for a decision. Check work_item_status.` : item.status === "delivered" ? "The work item was delivered before keys and post mortems went together: only your workflow post mortem remains. Write it with work_item_deliver({token, post_mortem: {keep, change}}), which closes the work item." : args.outsideSession && item.stage !== null ? `The work item is at step ${item.stage}.${item.step}, which is not in the stages this session works on. Tell Owner, and don't go on.` : renderMove(args.workflow, args.move, item);
-  return [
-    `# Work item ${args.workItemId} resumed: ${args.name}`,
-    "",
-    `work_item_id: ${args.workItemId}`,
-    `agent_token: ${args.agentToken}`,
-    "",
-    "This token replaces the earlier one, which no longer works. Keep it to yourself, and pass it to every work tool.",
-    `Workflow version ${args.workflow.version}. This session works on ${args.sessionStages}, and stops when the last of them is done.`,
-    // An old item already delivered needs no key: its delivery writes only the post mortem.
-    ...item.key === null && item.status === "active" ? ["", "The work item has no key: it was started before keys. Set its key before you deliver: work_item_update({token, patch: {key}}), with its ticket's key (create the ticket, or ask Owner for its key)."] : [],
-    "",
-    renderSessionOutline(args.workflow, args.inSession, { stage: item.stage, step: item.step }),
-    "",
-    where
-  ].join("\n");
-}
-function renderGateOutcome(workflow, outcome, resumeBy) {
-  const at = outcome.stage !== void 0 ? ` (work step ${outcome.stage}.${outcome.step})` : "";
-  switch (outcome.verdict) {
-    case "accepted":
-      return [
-        `**Gate accepted** by ${outcome.by}${at}. ${outcome.why ?? ""}`.trim(),
-        "",
-        renderMove(workflow, { ...outcome, next: outcome.next, done: outcome.done ?? false }, resumeBy)
-      ].join("\n");
-    case "rejected":
-      return [
-        `**Gate rejected** by ${outcome.by}${at}${outcome.rule ? `, citing \`${outcome.rule}\`` : ""}: ${outcome.why ?? ""}`,
-        "",
-        "A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment), fix it, and hand the gate in again.",
-        "",
-        renderNext(workflow, outcome.next, false)
-      ].join("\n");
-    default:
-      return `**Gate ${outcome.verdict}**${at}. ${outcome.note ?? ""}`.trim();
-  }
-}
-var renderReported = (kind, position, artifacts = []) => `Recorded your ${kind} report${position.stage !== null ? ` at work step ${position.stage}.${position.step}` : ""}${artifacts.length ? `, with ${artifacts.join(", ")}` : ""}. Carry on.`;
-var DELIVERY_EXAMPLE = [
-  "```json",
-  JSON.stringify(
-    {
-      token: "<your agent_token>",
-      post_mortem: {
-        keep: [{ refs: ["step 1.1"], text: "<what in the workflow helped>" }],
-        change: [{ refs: ["rule pr 1.1"], text: "<what got in the way, and how to change it>" }]
-      }
-    },
-    null,
-    2
-  ),
-  "```",
-  `Keep it short: two or three lines in all. In each keep and change entry, ${FEEDBACK_REFS_HELP}`
-].join("\n");
-function renderDelivered(answer) {
-  if (answer.note) return `**Post mortem recorded** for ${answer.delivered}. ${answer.note}`;
-  return [
-    `**Delivered** ${answer.delivered}${answer.key ? ` (${answer.key})` : ""}, with your workflow post mortem: the work item is closed.`,
-    ...answer.summary !== void 0 ? ["", "**Summary** (your last accepted hand-in):", quoteBlock(answer.summary)] : [],
-    "",
-    "Drillmaster writes its own post mortem now, and judges the measures."
-  ].join("\n");
-}
-function renderAbandoned(item) {
-  const abandoned = item.abandoned;
-  const where = abandoned.stage === null ? "past its last step" : `at step ${abandoned.stage}.${abandoned.step}`;
-  return [
-    `**Abandoned** ${item.work_item_id}${item.key ? ` (${item.key})` : ""} ${where}, with your workflow post mortem: the work item is closed.`,
-    "",
-    "**Why:**",
-    quoteBlock(abandoned.why),
-    "",
-    `It keeps its key${item.key ? ` ${item.key}` : ""}, and counts in no measure. Drillmaster writes its own post mortem now.`
-  ].join("\n");
-}
-function renderDecidedInChat(lines) {
-  return ["**Owner already decided in chat**, as Drillmaster read it. This holds over anything above that still waits for Owner:", ...lines.map((line) => `- ${line}`)].join("\n");
-}
-function renderWaitingForOwner(waiting) {
-  return [
-    `**Waiting for Owner's decision.** Owner decides in Owner's own words, in chat or in your own question; Drillmaster reads Owner's answer when work_item_status is called (for a hand-in of the staged change, workflow_stage show).`,
-    ...waiting.map(
-      (question) => `- ${question.header}: ${question.question}${question.still_waiting_because ? `
-  Drillmaster read Owner's latest words and did not decide it: ${question.still_waiting_because}` : ""}`
-    )
-  ].join("\n");
-}
-function renderSkipOutcome(workflow, outcome, resumeBy) {
-  const at = `step ${outcome.stage}.${outcome.step}`;
-  switch (outcome.skip) {
-    case "accepted":
-      return [
-        `**Skipped** ${at} (${outcome.by}): ${outcome.why}`,
-        "",
-        renderMove(workflow, { ...outcome, next: outcome.next, done: outcome.done ?? false }, resumeBy)
-      ].join("\n");
-    case "rejected":
-      return [`**Skip rejected** by ${outcome.by}: ${outcome.why}`, "", "Do the step.", "", renderNext(workflow, outcome.next, false)].join("\n");
-    default:
-      return `**Skip of ${at} pending.** ${outcome.note ?? ""}`.trim();
-  }
 }
 
 // src/core/history.ts
@@ -12618,7 +12689,8 @@ var StageArgs = external_exports.discriminatedUnion("action", [
   external_exports.object({ action: external_exports.literal("rebase"), changes: external_exports.array(external_exports.object({ n: ChangeNumber, ops: OpsArg }).strict()).optional() }).strict(),
   external_exports.object({ action: external_exports.literal("apply") }).strict(),
   external_exports.object({ action: external_exports.literal("drop") }).strict(),
-  external_exports.object({ action: external_exports.literal("note"), text: external_exports.string() }).strict()
+  external_exports.object({ action: external_exports.literal("note"), text: external_exports.string() }).strict(),
+  external_exports.object({ action: external_exports.literal("advice"), text: external_exports.string() }).strict()
 ]);
 var PATCH_CALL = 'workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?}})';
 function refusalOfOldCall(toolName, toolArgs) {
@@ -12846,8 +12918,9 @@ var TOOLS = [
       "- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner's approval stands, and your question that waits for Owner. It reads Owner's words on them first.",
       `- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, the note and the review. Owner approves it in Owner's own words by naming the version it makes ("approve workflow 0.4.0") or its number ("yes to hand-in 3"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.`,
       "- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner's yes.",
-      "- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note.",
+      "- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note and redo advice. Each open work item moves to it at once; the answer gives the upgrade notice (upgrade_notice) for the work item of this session.",
       `- note {text}: the version's note: what Owner expects from it, or what to watch, in Owner's words. Set it only when Owner gives one; "" removes it. It withdraws a hand-in, as an edit does.`,
+      `- advice {text}: the version's redo advice for open work items: which earlier steps an item can need to do again after the change, in Owner's words where you can. The upgrade notice gives it to Agent on each open work item, and Agent decides; Drillmaster puts no step in a queue because of it. "" removes it. It withdraws a hand-in, as an edit does.`,
       "- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner's own words since its last edit.",
       MARKDOWN_FIELDS,
       "",
@@ -12856,8 +12929,8 @@ var TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["add", "patch", "remove", "show", "hand_in", "rebase", "apply", "drop", "note"] },
-        text: { type: "string", description: `note: what Owner expects from the version, or what to watch; "" removes it. ${MARKDOWN}` },
+        action: { type: "string", enum: ["add", "patch", "remove", "show", "hand_in", "rebase", "apply", "drop", "note", "advice"] },
+        text: { type: "string", description: `note: what Owner expects from the version, or what to watch; advice: the redo advice for open work items; "" removes it. ${MARKDOWN}` },
         n: { type: "integer", minimum: 1, description: "patch, remove: the change, counted from 1." },
         change: { type: "string", description: "add: the change to the Drillmaster workflow in one line, in Owner's words where you can. Markdown, one line." },
         purpose: { type: "string", description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
@@ -13040,7 +13113,8 @@ var TOOLS = [
     description: [
       "Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for, and what waits for Owner. Drillmaster first reads Owner's words on the work item, and decided_in_chat says what they decided.",
       "Name the work item by exactly one of `token`, your agent_token, for your own work item; `key` or `work_item_id`, for any work item of the project (another session's, or one work_item_find listed), without taking it over: the session working on it keeps its token. By key: the open work item with it, else the abandoned one, else the delivered one.",
-      'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.'
+      'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+      "By `token`, when your work item moved to a newer workflow version since you last knew it, the answer gives the upgrade notice one time (upgrade_notice): the old and the new version, your active step in full, the hand-in or skip the upgrade withdrew, and the redo advice of each version between. Until you get it, work_item_gate, work_item_skip, work_item_report and work_item_deliver are refused one time with the notice, and store nothing."
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -13150,6 +13224,7 @@ function withLatePinNotice(output, notice) {
 }
 var PIN_READ_AT_SESSION_START_MS = 5e3;
 var MAX_SESSIONS_MISSING_PIN_NOTICE = 50;
+var MAX_SESSIONS_TOLD_UPGRADE_LINE = 1e3;
 var Drillmaster = class {
   constructor(ports, options = {}) {
     this.options = options;
@@ -13170,6 +13245,11 @@ var Drillmaster = class {
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
    */
   missedPinNoticeByProject = /* @__PURE__ */ new Map();
+  /**
+   * By project and session: the workflow version whose upgrade line the session got (round 33, D5).
+   * Kept in memory only: after a restart, the line can come one time more.
+   */
+  upgradeLineSent = /* @__PURE__ */ new Map();
   /** By project: the events the buffer keeps that this writer can't push (issue #68). */
   keptOnMachineByProject = /* @__PURE__ */ new Map();
   /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
@@ -13795,7 +13875,9 @@ var Drillmaster = class {
       const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false, context);
       for (const event of outcome.events) await this.appendEvent(project2, event);
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: `${notice} Tell Owner.` } } : outcome.output;
-      return { stored: outcome.events.length, output: lateNotice ? withLatePinNotice(output, lateNotice) : output };
+      const withPin = lateNotice ? withLatePinNotice(output, lateNotice) : output;
+      const upgradeLine = this.upgradeLineOf(projectId, state, hookEvent, payload);
+      return { stored: outcome.events.length, output: upgradeLine ? withUpgradeLine(withPin, hookEvent, upgradeLine) : withPin };
     });
     if (typeof sessionId === "string" && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(resolved, sessionId));
     if (hookEvent === "SessionStart") this.runInBackground(async () => this.sweepTranscripts(resolved));
@@ -13803,6 +13885,46 @@ var Drillmaster = class {
   }
   tools() {
     return TOOLS;
+  }
+  /**
+   * The version the hook tells the session about with one line (round 33, D5): one time for each
+   * session and version, kept in memory. The line does not set `told_version`.
+   */
+  upgradeLineOf(projectId, state, hookEvent, payload) {
+    const version = upgradeLineVersion(state, hookEvent, payload);
+    if (!version) return void 0;
+    const key = `${projectId}|${payload.session_id}`;
+    if (this.upgradeLineSent.get(key) === version) return void 0;
+    this.upgradeLineSent.delete(key);
+    this.upgradeLineSent.set(key, version);
+    if (this.upgradeLineSent.size > MAX_SESSIONS_TOLD_UPGRADE_LINE) this.upgradeLineSent.delete(this.upgradeLineSent.keys().next().value);
+    return version;
+  }
+  /**
+   * Refuses `tool` once when Agent does not know the version of its work item (round 33, D5), and
+   * records that Agent got the notice with the refusal.
+   */
+  async refuseUntilTold(project2, state, item, tool) {
+    try {
+      refuseUntilTold(state, item, tool);
+    } catch (refusal) {
+      if (refusal instanceof NotToldOfUpgrade) await this.appendEvent(project2, refusal.event);
+      throw refusal;
+    }
+  }
+  /**
+   * The upgrade notice of the item (round 33, D5), when Agent does not know its version: it takes the
+   * lock and writes `work_item_update_told`, so the notice comes one time.
+   */
+  async tellUpgrade(projectDir, workItemId) {
+    return this.withProjectLock(projectDir, async (projectId, project2) => {
+      const state = await this.logOf(projectId).state();
+      const item = state.workItems[workItemId];
+      const notice = item ? upgradeNoticeOf(state, item) : void 0;
+      if (!item || !notice) return void 0;
+      await this.appendEvent(project2, updateToldEvent(item));
+      return notice;
+    });
   }
   /** By project and session: a transcript read running, and whether another was asked for meanwhile. */
   transcriptReads = /* @__PURE__ */ new Map();
@@ -13900,8 +14022,9 @@ var Drillmaster = class {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs);
           const statusItem = statusItemOf(await this.state(projectDir), statusArgs);
           const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => "work_item_id" in question && question.work_item_id === statusItem.work_item_id);
+          const notice = statusArgs.token !== void 0 ? await this.tellUpgrade(projectDir, statusItem.work_item_id) : void 0;
           const status = await this.buildWorkStatus(projectDir, statusItem.work_item_id, statusArgs);
-          return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status);
+          return jsonResult({ ...notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {}, ...decidedInChat.length ? { decided_in_chat: decidedInChat } : {}, ...status });
         }
         case "work_item_find":
           return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)));
@@ -14100,6 +14223,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     const requested = await this.runLabelled(projectDir, (state2, events) => {
       const item2 = findWorkItemByTokenHash(state2, hashToken(args.token));
       if (!item2) throw new UserError(UNKNOWN_TOKEN, 403);
+      refuseUntilTold(state2, item2, "work_item_skip");
       const workflow2 = workflowOfWorkItem(state2, item2);
       const patch = changedLabels(item2.labels, patchOfLabels([workflow2, ...state2.workflow ? [state2.workflow] : []], args.labels ?? {}));
       const decision = requestSkip(state2, item2, { ...stepOfRef(workflow2, args.step), why: args.why }, patch);
@@ -14176,6 +14300,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET);
       const item = findWorkItemByTokenHash(state, hashToken(args.token));
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+      await this.refuseUntilTold(project2, state, item, "work_item_report");
       const workflow = workflowOfWorkItem(state, item);
       const decision = recordReport(workflow, item, { kind: args.kind, text: args.text, why: args.why, ...args.step === void 0 ? {} : stepOfRef(workflow, args.step) });
       const stored = await this.storeEvents(project2, projectId, item.work_item_id, decision.events, files);
@@ -14191,6 +14316,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
       if (!state2.workflow) throw new UserError(NO_WORKFLOW_YET);
       const item2 = findWorkItemByTokenHash(state2, hashToken(args.token));
       if (!item2) throw new UserError(UNKNOWN_TOKEN, 403);
+      refuseUntilTold(state2, item2, "work_item_gate");
       const workflow2 = workflowOfWorkItem(state2, item2);
       const at = stepOfRef(workflow2, args.step);
       const patch = changedLabels(item2.labels, patchOfLabels([workflow2, state2.workflow], args.labels ?? {}));
@@ -14223,6 +14349,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET);
       const item = findWorkItemByTokenHash(state, hashToken(args.token));
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403);
+      await this.refuseUntilTold(project2, state, item, "work_item_deliver");
       const workflow = workflowOfWorkItem(state, item);
       const { keep, change } = postMortemOf(args.post_mortem);
       const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, "refuse"), change: resolveFeedback(workflow, change, TOOL_NAMES, "refuse") };
@@ -14560,7 +14687,24 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         return this.dropStaged(projectDir);
       case "note":
         return this.noteStaged(projectDir, args.text);
+      case "advice":
+        return this.adviseStaged(projectDir, args.text);
     }
+  }
+  /**
+   * The staged version's redo advice (round 33, D7): free text that the upgrade notice gives Agent on
+   * each open work item. Drillmaster queues nothing because of it. Like a note, it withdraws a hand-in.
+   */
+  adviseStaged(projectDir, text) {
+    return this.withProjectLock(projectDir, async (_projectId, project2) => {
+      const state = foldState(await this.events(projectDir));
+      if (!state.staged) throw new UserError("Nothing is staged: the redo advice goes with the staged change. Stage a change first (workflow_stage add).", 409);
+      await this.appendEvent(project2, { type: "stage_advised", base: state.latestStagingEvent, advice: text.trim() });
+      return {
+        ...this.stagedView(await this.events(projectDir)),
+        note: text.trim() ? "The redo advice is staged. Once the version applies, the upgrade notice gives it to Agent on each open work item; Drillmaster queues no step because of it. It withdrew any hand-in: /drillmaster:commit-workflow-changes hands it in again." : "The redo advice is removed."
+      };
+    });
   }
   /** The staged version's note: what Owner expects from it, or what to watch (issue #66). */
   noteStaged(projectDir, text) {
@@ -14601,6 +14745,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         }
       } : {},
       ...staged.note ? { version_note: staged.note } : {},
+      ...staged.advice ? { redo_advice: staged.advice } : {},
       hand_in: staged.hand_in ? { n: staged.hand_in.n, ...handInVersion(state) ? { version: handInVersion(state) } : {}, review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
       ...waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {},
       ...asking,
@@ -14713,16 +14858,16 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       if (now.latestStagingEvent !== state.latestStagingEvent) throw new UserError("The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.", 409);
       const handIn = now.handIns + 1;
       const version = after.workflow.version;
-      await this.appendEvent(project2, { type: "stage_handed_in", base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version });
+      await this.appendEvent(project2, { type: "stage_handed_in", base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version, ...now.staged?.advice ? { advice: now.staged.advice } : {} });
       return {
         ...this.stagedView(await this.events(projectDir)),
-        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, the note, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`
+        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`
       };
     });
   }
   /** The hand-in Owner approved, applied as one workflow version, with its note; no experiment (issue #66). */
   applyStaged(projectDir) {
-    return this.withProjectLock(projectDir, async (_projectId, project2) => {
+    return this.withProjectLock(projectDir, async (projectId, project2) => {
       const events = await this.events(projectDir);
       const state = foldState(events);
       const staged = state.staged;
@@ -14752,10 +14897,16 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
           // Kept for older machines that import this event (issue #64); nothing reads it now.
           retro_ids: [],
           changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose })),
-          ...staged.note ? { note: staged.note } : {}
+          ...staged.note ? { note: staged.note } : {},
+          ...staged.advice ? { advice: staged.advice } : {}
         }
       });
       const moved = await this.bringUpToDate(project2);
+      const sessionId = this.sessionOfCall();
+      const upgraded = await this.logOf(projectId).state();
+      const ownItem = sessionId ? heldItemOf(upgraded, sessionId) : void 0;
+      const notice = ownItem ? upgradeNoticeOf(upgraded, ownItem) : void 0;
+      if (ownItem && notice) await this.appendEvent(project2, updateToldEvent(ownItem));
       const dropped = staged.changes.filter((change) => legacyOpsHoldUpdate(change.ops)).map((change) => change.change);
       return {
         hand_in: handIn.n,
@@ -14763,7 +14914,9 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         level: after.level,
         changes: staged.changes.map((change) => ({ change: change.change })),
         ...staged.note ? { version_note: staged.note } : {},
+        ...staged.advice ? { redo_advice: staged.advice } : {},
         ...moved.length ? { note: `Open work items (${moved.join(", ")}) moved to workflow ${next.version}, each on its step.` } : {},
+        ...notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {},
         ...dropped.length ? { dropped_settings: `The step setting \`update\` was removed in Drillmaster 0.29.0; it was dropped from ${dropped.map((change) => `"${change}"`).join(", ")}.` } : {}
       };
     });
@@ -14807,7 +14960,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       try {
         return plan(foldState(events), events);
       } catch (refusal) {
-        if (refusal instanceof LabelsNeeded || refusal instanceof SessionHoldsItem) await this.appendEvent(project2, refusal.event);
+        if (refusal instanceof LabelsNeeded || refusal instanceof SessionHoldsItem || refusal instanceof NotToldOfUpgrade) await this.appendEvent(project2, refusal.event);
         throw refusal;
       }
     };

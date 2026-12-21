@@ -21089,6 +21089,7 @@ function emptyState() {
     retros: {},
     latestRetroId: null,
     versions: [],
+    redoAdvice: {},
     sessions: {},
     workItems: {},
     ownerAsked: {},
@@ -21118,6 +21119,7 @@ function applyEvent(state, event) {
     case "stage_decided":
     case "stage_dropped":
     case "stage_noted":
+    case "stage_advised":
       foldStaging(state, event);
       break;
     case "project_initialized": {
@@ -21134,6 +21136,7 @@ function applyEvent(state, event) {
       state.stagingWordsUsed = {};
       state.stageAsk = null;
       state.versions.push(workflow);
+      if (event.staged?.advice) state.redoAdvice[workflow.version] = event.staged.advice;
       if (event.staged) {
         state.staged = null;
         state.latestStagingEvent = event.id;
@@ -21220,6 +21223,7 @@ function applyEvent(state, event) {
         issue: nameOf(named),
         description: event.description ?? "",
         workflow_version: toSemver(event.workflow_version),
+        told_version: toSemver(event.workflow_version),
         token_hash: event.token_hash,
         stage: event.stage,
         step: event.step,
@@ -21350,7 +21354,7 @@ function applyEvent(state, event) {
     case "work_item_resumed": {
       const item = state.workItems[event.work_item_id];
       if (item) {
-        Object.assign(item, { token_hash: event.token_hash, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null });
+        Object.assign(item, { token_hash: event.token_hash, told_version: item.workflow_version, target_stage_guid: event.target_stage_guid ?? null, stage_guids: event.stage_guids ?? null, resumed: item.resumed + 1, stopped: null });
         if (event.session_id) takeUp(state, item, event.session_id, event.at, true);
       }
       break;
@@ -21368,10 +21372,17 @@ function applyEvent(state, event) {
       if (!item) break;
       if (legacyEvent(event)) {
         legacyUpdated(item, event);
+        item.told_version = item.workflow_version;
         moveTo(state, item, event.at, event.resumes_at);
         break;
       }
       foldUpdate(state, item, event);
+      break;
+    }
+    case "work_item_update_told": {
+      const item = state.workItems[event.work_item_id];
+      const version2 = toSemver(event.version);
+      if (item && compareVersions(version2, item.told_version) > 0) item.told_version = version2;
       break;
     }
     case "step_skip_requested": {
@@ -21473,7 +21484,7 @@ function withTrace(state, event) {
   if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } };
   return next;
 }
-var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted"]);
+var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised"]);
 var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
 function foldStaging(state, event) {
   if (event.base !== state.latestStagingEvent) {
@@ -21534,6 +21545,11 @@ function foldStaging(state, event) {
     if (!staged) return;
     if (event.note.trim()) staged.note = event.note;
     else delete staged.note;
+    staged.hand_in = null;
+  } else if (event.type === "stage_advised") {
+    if (!staged) return;
+    if (event.advice.trim()) staged.advice = event.advice;
+    else delete staged.advice;
     staged.hand_in = null;
   } else {
     state.staged = null;
@@ -22885,6 +22901,7 @@ function isPublishMoment(event) {
     case "measures_judged":
     case "retrospective_noted":
     case "stage_noted":
+    case "stage_advised":
     case "work_item_updated":
     case "work_item_edited":
     case "change_staged":

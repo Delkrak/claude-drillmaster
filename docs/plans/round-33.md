@@ -194,7 +194,7 @@ A sub-item is part of the item above it. It has the same status square.
   - The fold ignores an update to a version that the log does not have.
   - After `bringUpToDate`, `known.items` (`server/src/app.ts`) gets its version from the folded
     state.
-- 🟧 **D5. Agent gets an upgrade notice.**
+- 🟩 **D5. Agent gets an upgrade notice.**
   - The state keeps the last version that Agent knows (`told_version`). A start and a resume set
     it. The new event `work_item_update_told` also sets it. Drillmaster writes this event with the
     first tool answer that gives the notice.
@@ -221,7 +221,7 @@ A sub-item is part of the item above it. It has the same status square.
     say that items stay on their old version.
   - The old code is removed. Old events and documents go through the legacy folder (D20).
   - Items on old versions move at the first load or call after the plugin update (D1).
-- 🟧 **D7. Redo advice for a version** (Q1).
+- 🟩 **D7. Redo advice for a version** (Q1).
   - `workflow_stage` gets the action `advice {text}`, the same as the action `note`. It writes a
     staging event. It withdraws a waiting hand-in of the staged changes, as each edit does.
   - `stagedView`, the note of the hand-in, `stage_handed_in` and `workflow_changed.staged` show the
@@ -490,7 +490,7 @@ We write each test before the code that it checks.
   withdrawn, also when the step did not change; the new version comes before and during the
   review; Owner's old yes stays valid; a withdrawn hand-in is not a rejection; Agent hands in the
   same step again during the review, and the old verdict has no effect.
-- 🟧 **T4. Upgrade notice**: a call before the notice is refused one time; the notice comes one
+- 🟩 **T4. Upgrade notice**: a call before the notice is refused one time; the notice comes one
   time; the advice of each version is in it, in order; a restart between changes nothing; the hook
   line on a prompt and on a finished tool call, one time for each session and version, none for a
   subagent, and none for a session without an item.
@@ -536,7 +536,7 @@ We write each test before the code that it checks.
 - 🟧 **T11. Goto**: back and forward; with a queue, which is cleared; with a waiting hand-in; Owner
   approves again after a goto back; no words; words for a different step; words in a different
   session; words used two times; the item changed while Drillmaster read the words; no reviewer.
-- 🟧 **T12. Upgrade advice**: set with `advice`, shown to Owner before the approval, stored, and
+- 🟩 **T12. Upgrade advice**: set with `advice`, shown to Owner before the approval, stored, and
   given in the notice; no steps are queued; the stage review prompt does not ask about open items.
 - 🟧 **T13. Measures and pages**: the redo work counts on the calling step, with the list of parts;
   time, cost, summary, rejections, `query_logs`, the item page, the timeline and the viewer screens.
@@ -547,7 +547,7 @@ Each phase ends with the checks of `CLAUDE.md`. All checks must pass.
 
 1. 🟩 PR #82 is merged. The branch is at `origin/main` (0.28.2).
 2. 🟧 Forced upgrade: D1 to D4, D6, D18 and D20, with T1 to T3, T5 and T6.
-3. 🟧 Upgrade notice and advice: D5 and D7, with T4 and T12.
+3. 🟩 Upgrade notice and advice: D5 and D7, with T4 and T12.
 4. 🟧 Redo: D8 to D14, with T7 to T10.
 5. 🟧 Goto: D15, with T11.
 6. 🟧 Measures, log, viewer and texts: D16, D17 and D19, with T13.

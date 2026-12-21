@@ -384,6 +384,9 @@ export async function fullLog(): Promise<FullLog> {
   marks.ignoredStaging = ignoredId
   await ownerAsksToStage(app, DIR, 'owner')
   await ok('owner', 'workflow_stage', { action: 'patch', n: 1, patch: { purpose: 'Owner sent #1 back for missing test output' } })
+  // The version's redo advice, which the upgrade notice gives the open items (round 33, D7).
+  await ok('owner', 'workflow_stage', { action: 'advice', text: 'An item past 1.1 can do the new plan step.' })
+  await mark('stageAdvised', (event) => event.type === 'stage_advised')
   ports.reviewer.enqueue('stage_review', reviewOf())
   await ok('owner', 'workflow_stage', { action: 'hand_in' })
   since = await count()
@@ -397,7 +400,10 @@ export async function fullLog(): Promise<FullLog> {
   // The apply moved the open item #5 to 2.0.0 at once, on its step (round 33, D1).
   await mark('renumberingUpdate', (event) => event.type === 'work_item_updated' && event.work_item_id === moved.id)
 
-  // ---- moved (#5, sD): edited, inputs, then through 2.0.0
+  // ---- moved (#5, sD): told of 2.0.0 (round 33, D5), edited, inputs, then through 2.0.0
+  const told = await ok('sD', 'work_item_status', { token: moved.token })
+  if (!told.upgrade_notice?.advice?.length) throw new Error('fullLog: the moved item gave no upgrade notice with the advice')
+  await mark('updateTold', (event) => event.type === 'work_item_update_told' && event.work_item_id === moved.id)
   await ok('sD', 'work_item_update', { token: moved.token, patch: { title: 'export the CSV with a header row' }, why: 'Owner named it so' })
   await mark('edited', (event) => event.type === 'work_item_edited')
   // No tool sets inputs now (labels took their place): two appended as an older server wrote them,

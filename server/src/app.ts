@@ -15,7 +15,8 @@ import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR }
 import { ANSWER_LIMIT, COUNT_BY, DECIDERS, MAX_LIMIT as MAX_QUERY_LIMIT, OWNER_WORD_ROLES, queryLog, QueryRefused, type LogQuery } from './core/logQuery.js'
 import { COUNT_BY_KINDS, FILTER_KINDS, NAMED_ONLY_KINDS, RECORD_GROUPS, RECORD_KINDS, SUM_KINDS } from './core/records.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
-import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, type HookPayload } from './core/hooks.js'
+import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, upgradeLineVersion, withUpgradeLine, type HookPayload } from './core/hooks.js'
+import { NotToldOfUpgrade, refuseUntilTold, renderUpgradeNotice, updateToldEvent, upgradeNoticeOf, type RefusedBeforeTold } from './core/upgradeNotice.js'
 import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
 import { readSessionTranscripts, sessionsToSweep, type TranscriptReaderHost } from './transcriptReading.js'
 import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
@@ -72,6 +73,7 @@ import { UnavailableReviewer } from './adapters/reviewers.js'
 import {
   findVersion,
   findWorkItemByTokenHash,
+  heldItemOf,
   foldState,
   namedLabelsOf,
   type WorkItemState,
@@ -238,6 +240,7 @@ const StageArgs = z.discriminatedUnion('action', [
   z.object({ action: z.literal('apply') }).strict(),
   z.object({ action: z.literal('drop') }).strict(),
   z.object({ action: z.literal('note'), text: z.string() }).strict(),
+  z.object({ action: z.literal('advice'), text: z.string() }).strict(),
 ])
 type StageArgs = z.infer<typeof StageArgs>
 
@@ -498,8 +501,9 @@ export const TOOLS: ToolDefinition[] = [
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
       "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, the note and the review. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
       '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
-      '- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note.',
+      '- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note and redo advice. Each open work item moves to it at once; the answer gives the upgrade notice (upgrade_notice) for the work item of this session.',
       "- note {text}: the version's note: what Owner expects from it, or what to watch, in Owner's words. Set it only when Owner gives one; \"\" removes it. It withdraws a hand-in, as an edit does.",
+      "- advice {text}: the version's redo advice for open work items: which earlier steps an item can need to do again after the change, in Owner's words where you can. The upgrade notice gives it to Agent on each open work item, and Agent decides; Drillmaster puts no step in a queue because of it. \"\" removes it. It withdraws a hand-in, as an edit does.",
       '- drop: throws the staged change to the Drillmaster workflow away, once Owner said so in Owner\'s own words since its last edit.',
       MARKDOWN_FIELDS,
       '',
@@ -508,8 +512,8 @@ export const TOOLS: ToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['add', 'patch', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop', 'note'] },
-        text: { type: 'string', description: `note: what Owner expects from the version, or what to watch; "" removes it. ${MARKDOWN}` },
+        action: { type: 'string', enum: ['add', 'patch', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop', 'note', 'advice'] },
+        text: { type: 'string', description: `note: what Owner expects from the version, or what to watch; advice: the redo advice for open work items; "" removes it. ${MARKDOWN}` },
         n: { type: 'integer', minimum: 1, description: 'patch, remove: the change, counted from 1.' },
         change: { type: 'string', description: 'add: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
         purpose: { type: 'string', description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
@@ -698,6 +702,7 @@ export const TOOLS: ToolDefinition[] = [
       'Where a work item is: its key and title, its work stage, work step and pending work gate, its labels and the labels it waits for, and what waits for Owner. Drillmaster first reads Owner\'s words on the work item, and decided_in_chat says what they decided.',
       'Name the work item by exactly one of `token`, your agent_token, for your own work item; `key` or `work_item_id`, for any work item of the project (another session\'s, or one work_item_find listed), without taking it over: the session working on it keeps its token. By key: the open work item with it, else the abandoned one, else the delivered one.',
       'With `step` (e.g. "1.2") or `stage` (e.g. "1"): also the work reports and work traces captured there.',
+      'By `token`, when your work item moved to a newer workflow version since you last knew it, the answer gives the upgrade notice one time (upgrade_notice): the old and the new version, your active step in full, the hand-in or skip the upgrade withdrew, and the redo advice of each version between. Until you get it, work_item_gate, work_item_skip, work_item_report and work_item_deliver are refused one time with the notice, and store nothing.',
     ].join(' '),
     inputSchema: {
       type: 'object',
@@ -826,6 +831,8 @@ function withLatePinNotice(output: { systemMessage?: string; hookSpecificOutput?
 const PIN_READ_AT_SESSION_START_MS = 5_000
 /** The most sessions per project kept to be told a pin notice their start missed. */
 const MAX_SESSIONS_MISSING_PIN_NOTICE = 50
+/** The most sessions kept in memory that got the upgrade line (round 33, D5); the oldest is forgotten first. */
+const MAX_SESSIONS_TOLD_UPGRADE_LINE = 1000
 
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
@@ -841,6 +848,11 @@ export class Drillmaster {
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
    */
   private readonly missedPinNoticeByProject = new Map<string, Map<string, { readDone: boolean }>>()
+  /**
+   * By project and session: the workflow version whose upgrade line the session got (round 33, D5).
+   * Kept in memory only: after a restart, the line can come one time more.
+   */
+  private readonly upgradeLineSent = new Map<string, string>()
   /** By project: the events the buffer keeps that this writer can't push (issue #68). */
   private readonly keptOnMachineByProject = new Map<string, number>()
   /** What the last import from the repository couldn't do; kept apart, so a publish doesn't clear it. */
@@ -1548,7 +1560,9 @@ export class Drillmaster {
       for (const event of outcome.events) await this.appendEvent(project, event)
       // A project not imported here yet has no brief, but the pin's notice still reaches Owner.
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
-      return { stored: outcome.events.length, output: lateNotice ? withLatePinNotice(output, lateNotice) : output }
+      const withPin = lateNotice ? withLatePinNotice(output, lateNotice) : output
+      const upgradeLine = this.upgradeLineOf(projectId, state, hookEvent, payload as HookPayload)
+      return { stored: outcome.events.length, output: upgradeLine ? withUpgradeLine(withPin, hookEvent, upgradeLine) : withPin }
     })
     // Once the hook's events are stored, apart from its answer (issue #69): the tokens the session's
     // replies used, and at a session's start any transcript a crash or a stopped server left unread.
@@ -1559,6 +1573,49 @@ export class Drillmaster {
 
   tools() {
     return TOOLS
+  }
+
+  /**
+   * The version the hook tells the session about with one line (round 33, D5): one time for each
+   * session and version, kept in memory. The line does not set `told_version`.
+   */
+  private upgradeLineOf(projectId: string, state: ProjectState, hookEvent: string, payload: HookPayload) {
+    const version = upgradeLineVersion(state, hookEvent, payload)
+    if (!version) return undefined
+    const key = `${projectId}|${payload.session_id}`
+    if (this.upgradeLineSent.get(key) === version) return undefined
+    this.upgradeLineSent.delete(key)
+    this.upgradeLineSent.set(key, version)
+    if (this.upgradeLineSent.size > MAX_SESSIONS_TOLD_UPGRADE_LINE) this.upgradeLineSent.delete(this.upgradeLineSent.keys().next().value!)
+    return version
+  }
+
+  /**
+   * Refuses `tool` once when Agent does not know the version of its work item (round 33, D5), and
+   * records that Agent got the notice with the refusal.
+   */
+  private async refuseUntilTold(project: ProjectRef, state: ProjectState, item: WorkItemState, tool: RefusedBeforeTold) {
+    try {
+      refuseUntilTold(state, item, tool)
+    } catch (refusal) {
+      if (refusal instanceof NotToldOfUpgrade) await this.appendEvent(project, refusal.event)
+      throw refusal
+    }
+  }
+
+  /**
+   * The upgrade notice of the item (round 33, D5), when Agent does not know its version: it takes the
+   * lock and writes `work_item_update_told`, so the notice comes one time.
+   */
+  private async tellUpgrade(projectDir: string, workItemId: string) {
+    return this.withProjectLock(projectDir, async (projectId, project) => {
+      const state = await this.logOf(projectId).state()
+      const item = state.workItems[workItemId]
+      const notice = item ? upgradeNoticeOf(state, item) : undefined
+      if (!item || !notice) return undefined
+      await this.appendEvent(project, updateToldEvent(item))
+      return notice
+    })
   }
 
   /** By project and session: a transcript read running, and whether another was asked for meanwhile. */
@@ -1665,8 +1722,10 @@ export class Drillmaster {
           const statusArgs = parseToolArgs(WorkItemStatusArgs, toolArgs)
           const statusItem = statusItemOf(await this.state(projectDir), statusArgs)
           const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => 'work_item_id' in question && question.work_item_id === statusItem.work_item_id)
+          // Agent's own work item gives the upgrade notice, one time (round 33, D5).
+          const notice = statusArgs.token !== undefined ? await this.tellUpgrade(projectDir, statusItem.work_item_id) : undefined
           const status = await this.buildWorkStatus(projectDir, statusItem.work_item_id, statusArgs)
-          return jsonResult(decidedInChat.length ? { decided_in_chat: decidedInChat, ...status } : status)
+          return jsonResult({ ...(notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {}), ...(decidedInChat.length ? { decided_in_chat: decidedInChat } : {}), ...status })
         }
         case 'work_item_find':
           return jsonResult(findWorkItems(await this.events(projectDir), parseToolArgs(WorkItemFindArgs, toolArgs)))
@@ -1883,6 +1942,7 @@ export class Drillmaster {
     const requested = await this.runLabelled(projectDir, (state, events) => {
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      refuseUntilTold(state, item, 'work_item_skip')
       const workflow = work.workflowOfWorkItem(state, item)
       const patch = work.changedLabels(item.labels, work.patchOfLabels([workflow, ...(state.workflow ? [state.workflow] : [])], args.labels ?? {}))
       const decision = work.requestSkip(state, item, { ...stepOfRef(workflow, args.step), why: args.why }, patch)
@@ -1963,6 +2023,7 @@ export class Drillmaster {
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      await this.refuseUntilTold(project, state, item, 'work_item_report')
       const workflow = work.workflowOfWorkItem(state, item)
       const decision = work.recordReport(workflow, item, { kind: args.kind, text: args.text, why: args.why, ...(args.step === undefined ? {} : stepOfRef(workflow, args.step)) })
       const stored = await this.storeEvents(project, projectId, item.work_item_id, decision.events, files)
@@ -1979,6 +2040,7 @@ export class Drillmaster {
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      refuseUntilTold(state, item, 'work_item_gate')
       const workflow = work.workflowOfWorkItem(state, item)
       const at = stepOfRef(workflow, args.step)
       const patch = work.changedLabels(item.labels, work.patchOfLabels([workflow, state.workflow], args.labels ?? {}))
@@ -2016,6 +2078,7 @@ export class Drillmaster {
       if (!state.workflow) throw new UserError(NO_WORKFLOW_YET)
       const item = findWorkItemByTokenHash(state, hashToken(args.token))
       if (!item) throw new UserError(UNKNOWN_TOKEN, 403)
+      await this.refuseUntilTold(project, state, item, 'work_item_deliver')
       const workflow = work.workflowOfWorkItem(state, item)
       const { keep, change } = postMortemOf(args.post_mortem)
       const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, 'refuse'), change: resolveFeedback(workflow, change, TOOL_NAMES, 'refuse') }
@@ -2391,7 +2454,27 @@ export class Drillmaster {
         return this.dropStaged(projectDir)
       case 'note':
         return this.noteStaged(projectDir, args.text)
+      case 'advice':
+        return this.adviseStaged(projectDir, args.text)
     }
+  }
+
+  /**
+   * The staged version's redo advice (round 33, D7): free text that the upgrade notice gives Agent on
+   * each open work item. Drillmaster queues nothing because of it. Like a note, it withdraws a hand-in.
+   */
+  private adviseStaged(projectDir: string, text: string) {
+    return this.withProjectLock(projectDir, async (_projectId, project) => {
+      const state = foldState(await this.events(projectDir))
+      if (!state.staged) throw new UserError('Nothing is staged: the redo advice goes with the staged change. Stage a change first (workflow_stage add).', 409)
+      await this.appendEvent(project, { type: 'stage_advised', base: state.latestStagingEvent, advice: text.trim() })
+      return {
+        ...this.stagedView(await this.events(projectDir)),
+        note: text.trim()
+          ? 'The redo advice is staged. Once the version applies, the upgrade notice gives it to Agent on each open work item; Drillmaster queues no step because of it. It withdrew any hand-in: /drillmaster:commit-workflow-changes hands it in again.'
+          : 'The redo advice is removed.',
+      }
+    })
   }
 
   /** The staged version's note: what Owner expects from it, or what to watch (issue #66). */
@@ -2436,6 +2519,7 @@ export class Drillmaster {
           }
         : {}),
       ...(staged.note ? { version_note: staged.note } : {}),
+      ...(staged.advice ? { redo_advice: staged.advice } : {}),
       hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(handInVersion(state) ? { version: handInVersion(state) } : {}), review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
       ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
       ...asking,
@@ -2570,17 +2654,17 @@ export class Drillmaster {
       if (now.latestStagingEvent !== state.latestStagingEvent) throw new UserError('The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.', 409)
       const handIn = now.handIns + 1
       const version = after.workflow.version
-      await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version })
+      await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version, ...(now.staged?.advice ? { advice: now.staged.advice } : {}) })
       return {
         ...this.stagedView(await this.events(projectDir)),
-        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, the note, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
+        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
       }
     })
   }
 
   /** The hand-in Owner approved, applied as one workflow version, with its note; no experiment (issue #66). */
   private applyStaged(projectDir: string) {
-    return this.withProjectLock(projectDir, async (_projectId, project) => {
+    return this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.events(projectDir)
       const state = foldState(events)
       const staged = state.staged
@@ -2613,10 +2697,17 @@ export class Drillmaster {
           retro_ids: [],
           changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose })),
           ...(staged.note ? { note: staged.note } : {}),
+          ...(staged.advice ? { advice: staged.advice } : {}),
         },
       })
       // Each open work item moves to the new version at once, in this turn of the lock (round 33, D1).
       const moved = await this.bringUpToDate(project)
+      // The work item of this session gets the upgrade notice with this answer (round 33, D5).
+      const sessionId = this.sessionOfCall()
+      const upgraded = await this.logOf(projectId).state()
+      const ownItem = sessionId ? heldItemOf(upgraded, sessionId) : undefined
+      const notice = ownItem ? upgradeNoticeOf(upgraded, ownItem) : undefined
+      if (ownItem && notice) await this.appendEvent(project, updateToldEvent(ownItem))
       // A change staged before 0.29.0 can hold the step setting `update`: it applied without it (D6).
       const dropped = staged.changes.filter((change) => legacyOpsHoldUpdate(change.ops)).map((change) => change.change)
       return {
@@ -2625,7 +2716,9 @@ export class Drillmaster {
         level: after.level,
         changes: staged.changes.map((change) => ({ change: change.change })),
         ...(staged.note ? { version_note: staged.note } : {}),
+        ...(staged.advice ? { redo_advice: staged.advice } : {}),
         ...(moved.length ? { note: `Open work items (${moved.join(', ')}) moved to workflow ${next.version}, each on its step.` } : {}),
+        ...(notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {}),
         ...(dropped.length ? { dropped_settings: `The step setting \`update\` was removed in Drillmaster 0.29.0; it was dropped from ${dropped.map((change) => `"${change}"`).join(', ')}.` } : {}),
       }
     })
@@ -2672,7 +2765,7 @@ export class Drillmaster {
       try {
         return plan(foldState(events), events)
       } catch (refusal) {
-        if (refusal instanceof work.LabelsNeeded || refusal instanceof work.SessionHoldsItem) await this.appendEvent(project, refusal.event)
+        if (refusal instanceof work.LabelsNeeded || refusal instanceof work.SessionHoldsItem || refusal instanceof NotToldOfUpgrade) await this.appendEvent(project, refusal.event)
         throw refusal
       }
     }

@@ -18,6 +18,7 @@ describe('folding events', () => {
       retros: {},
       latestRetroId: null,
       versions: [],
+      redoAdvice: {},
       sessions: {},
       workItems: {},
       ownerAsked: {},

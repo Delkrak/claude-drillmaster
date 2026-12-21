@@ -73,7 +73,7 @@ describe('versions on every event', () => {
 describe('the forced upgrade (round 33, D1 and D2)', () => {
   it('T1: moves an item with a rejected hand-in to the newest version at once, at the same step, and the gate judges with its text', async () => {
     const dir = '/projects/real-case'
-    const { app, ports, gate, changeWorkflow, item } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR says nothing.' }] })
+    const { app, ports, gate, changeWorkflow, item, status } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR says nothing.' }] })
     await gate('1.1', ['test 1.1'])
     expect((await gate('1.2', ['pr 1.1'])).structuredContent).toMatchObject({ verdict: 'rejected', next: { stage: 1, step: 2 } })
     // Several versions come while the item waits at 1.2.
@@ -87,6 +87,8 @@ describe('the forced upgrade (round 33, D1 and D2)', () => {
       ['3.0.0', '4.0.0'],
       ['4.0.0', '4.1.0'],
     ])
+    // Agent reads the upgrade notice of both versions at once (round 33, D5).
+    expect((await status()).upgrade_notice).toMatchObject({ from_version: '3.0.0', to_version: '4.1.0' })
     ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR names the risk.' })
     expect((await gate('1.3', ['pr 1.1'])).structuredContent).toMatchObject({ verdict: 'accepted', next: { stage: 2, step: 1 } })
     const prompts = ports.reviewer.requests.filter((request) => request.kind === 'gate').map((request) => request.prompt)

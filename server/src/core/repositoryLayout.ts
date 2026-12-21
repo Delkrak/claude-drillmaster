@@ -186,6 +186,7 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'measures_judged':
     case 'retrospective_noted':
     case 'stage_noted':
+    case 'stage_advised':
     case 'work_item_updated':
     case 'work_item_edited':
     case 'change_staged':

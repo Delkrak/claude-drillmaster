@@ -154,7 +154,8 @@ describe('the improvement loop', () => {
     ])
     const reviewPrompt = reviewer.requests.find((r) => r.kind === 'stage_review')!.prompt
     expect(reviewPrompt).toContain('2. measure time too: see speed')
-    expect(reviewPrompt).not.toMatch(/go through|redo/)
+    // Apart from the tool contracts it quotes, which tell of the redo advice (round 33, D7), it asks nothing about redo.
+    expect(reviewPrompt.replace(/Drillmaster's tools, and what each accepts[\s\S]*?\n\n/, '')).not.toMatch(/go through|redo/)
     // The stage review sees the changes on their own, not a retrospective's findings (issue #64).
     expect(reviewPrompt).not.toMatch(/retrospective findings|outside a retrospective/)
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved workflow 1\.0\.0 \(hand-in 1\)/)

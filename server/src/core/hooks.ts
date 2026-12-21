@@ -5,6 +5,7 @@ import { heldItemOf, type ProjectState, type WorkItemState } from './state.js'
 import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
+import { needsUpgradeNotice, upgradeHookLine } from './upgradeNotice.js'
 import { atStep, heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem } from './work.js'
 
 export interface HookPayload {
@@ -226,6 +227,30 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context, sessionId) }
   if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
   return { events }
+}
+
+/** The hooks whose answer can carry the upgrade line (round 33, D5): the next prompt, or the next finished tool call. */
+export const UPGRADE_LINE_HOOKS: ReadonlySet<string> = new Set(['UserPromptSubmit', 'PostToolUse'])
+
+/**
+ * The version a hook of the session tells Agent about (round 33, D5): only for a session that holds
+ * an item on a newer version than Agent knows, and never in a subagent's call (the payload has
+ * `agent_id`). The caller keeps which session got the line for which version.
+ */
+export function upgradeLineVersion(state: ProjectState, hookEvent: string, payload: HookPayload): string | undefined {
+  if (!UPGRADE_LINE_HOOKS.has(hookEvent) || !payload.session_id) return undefined
+  if (typeof payload.agent_id === 'string' && payload.agent_id) return undefined
+  const item = heldItemOf(state, payload.session_id)
+  return item && needsUpgradeNotice(item) ? item.workflow_version : undefined
+}
+
+/** The hook answer with the upgrade line added to what Agent is told. */
+export function withUpgradeLine(output: Record<string, unknown> | undefined, hookEvent: string, version: string): Record<string, unknown> {
+  const specific = (output?.hookSpecificOutput ?? {}) as { additionalContext?: string }
+  return {
+    ...output,
+    hookSpecificOutput: { ...specific, hookEventName: hookEvent, additionalContext: [specific.additionalContext, upgradeHookLine(version)].filter(Boolean).join('\n') },
+  }
 }
 
 const OWNER_DECIDES =

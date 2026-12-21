@@ -137,7 +137,7 @@ describe('D26: a filter no asked kind carries is refused', () => {
     }
     for (const record of records) if (record.step) expect(STEP_KINDS, record.kind).toContain(record.kind)
     expect(RECORD_KINDS.filter((kind) => !STEP_KINDS.includes(kind)).sort()).toEqual(
-      ['item_resumed', 'item_edited', 'item_delivered', 'take_up_refused', 'post_mortem', 'measures_judged', 'workflow_version', 'change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_asked', 'stage_ask_answered', 'session', 'retrospective', 'complaint'].sort(),
+      ['item_resumed', 'item_edited', 'item_delivered', 'take_up_refused', 'post_mortem', 'measures_judged', 'workflow_version', 'change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered', 'session', 'retrospective', 'complaint'].sort(),
     )
   })
 })

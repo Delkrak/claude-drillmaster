@@ -225,6 +225,8 @@ describe('steps and stages that apply by the work item labels', () => {
     const applied = await stageAndApply(app, ports.reviewer, '/projects/if-update', [{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }])
     expect(applied.structuredContent).toMatchObject({ workflow_version: '2.0.0' })
     expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 3, step: 2, condition_skipped_step_guids: [PIPELINE.stages[2]!.steps[0]!.guid] })
+    // Agent did not know 2.0.0: the first hand-in is refused once with the upgrade notice (round 33, D5).
+    expect(textOf(await gate(token, '3.2'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
     expect((await gate(token, '3.2')).structuredContent).toMatchObject({ verdict: 'accepted' })
   })
 
@@ -305,6 +307,7 @@ describe('labels a later step needs, and where a work item starts', () => {
       expect((await gate(token, '1.1')).structuredContent).toMatchObject({ verdict: 'superseded' })
       expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 1, pending_gate: null })
       // On 2.0.0 the move past 1.1 can't be told without user_visible: the hand-in is refused until it is reported.
+      expect(textOf(await gate(token, '1.1'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
       expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `user_visible`/)
       ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
       const judged = await gate(token, '1.1', { user_visible: false })
@@ -321,6 +324,7 @@ describe('labels a later step needs, and where a work item starts', () => {
       // The update withdrew the hand-in (round 33, D3), and the move past it can't be told now.
       expect(pendingOwnerQuestions(await app.state(dir))).toEqual([])
       expect(await item()).toMatchObject({ workflow_version: '2.0.0', pending_gate: null, withdrawn: expect.objectContaining({ kind: 'gate' }) })
+      expect(textOf(await gate(token, '1.1'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
       expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `user_visible`/)
       // Owner's gate is still Owner's to decide, so a hand-in with the label waits for Owner.
       expect((await gate(token, '1.1', { user_visible: true })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })

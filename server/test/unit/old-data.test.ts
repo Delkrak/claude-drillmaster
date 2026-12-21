@@ -46,9 +46,15 @@ function withoutNewFields(state: ProjectState) {
   const now = json(state) as any
   expect(now.ignoredItemEvents).toEqual([])
   delete now.ignoredItemEvents
+  // No version before 0.29.0 has redo advice (D7).
+  expect(now.redoAdvice).toEqual({})
+  delete now.redoAdvice
   for (const item of Object.values<any>(now.workItems)) {
     expect(item.withdrawn).toBeNull()
     delete item.withdrawn
+    // Before 0.29.0 the answer of each move told Agent the version: no notice waits (D5).
+    expect(item.told_version).toBe(item.workflow_version)
+    delete item.told_version
     for (const assumption of item.assumptions) delete assumption.step_guid
   }
   return now

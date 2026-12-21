@@ -19,7 +19,7 @@ import type { WorkflowDocument } from './workflow.js'
  */
 
 export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
-export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_asked', 'stage_ask_answered'] as const
+export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered'] as const
 
 export const RECORD_KINDS = [
   ...ITEM_KINDS,
@@ -237,6 +237,7 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   stage_decided: ['stage_decided'],
   stage_dropped: ['stage_dropped'],
   stage_noted: ['stage_noted'],
+  stage_advised: ['stage_advised'],
   stage_asked: ['stage_asked'],
   stage_ask_answered: ['stage_ask_answered'],
   session: ['session_registered', 'session_bound'],
@@ -405,6 +406,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             ...(event.level ? { level: event.level } : {}),
             reason: event.reason,
             note: event.staged?.note ?? null,
+            ...(event.staged?.advice ? { redo_advice: event.staged.advice } : {}),
             staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
             ...(event.staged ? { hand_in: event.staged.hand_in } : {}),
           },
@@ -426,13 +428,15 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'stage_rebased':
       return [head('stage_rebased', { on_version: event.version, ...(event.ops ? { ops: event.ops } : {}) })]
     case 'stage_handed_in':
-      return [head('stage_handed_in', { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review })]
+      return [head('stage_handed_in', { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review, ...(event.advice ? { redo_advice: event.advice } : {}) })]
     case 'stage_decided':
       return [head('stage_decided', { hand_in: event.hand_in, approved: event.approved, quote: event.quote })]
     case 'stage_dropped':
       return [head('stage_dropped', { quote: event.quote })]
     case 'stage_noted':
       return [head('stage_noted', { note: event.note })]
+    case 'stage_advised':
+      return [head('stage_advised', { redo_advice: event.advice })]
     case 'stage_asked':
       return [head('stage_asked', { ask: event.ask, edit: { action: event.staging.action, ...(event.staging.n !== undefined ? { n: event.staging.n } : {}), ...(event.staging.change !== undefined ? { change: event.staging.change } : {}), ...(event.staging.purpose !== undefined ? { purpose: event.staging.purpose } : {}) }, on_version: event.on_version })]
     case 'stage_ask_answered':

@@ -234,6 +234,8 @@ export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handI
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}`),
     ...(staged.note ? ['', '## Your note', staged.note] : []),
+    // Owner sees the redo advice before Owner approves (round 33, D7).
+    ...(staged.advice ? ['', '## Redo advice for open work items', staged.advice] : []),
     ...(handIn ? ['', "## Drillmaster's review", handIn.review || 'Nothing to add.'] : []),
   ].join('\n')
 }
