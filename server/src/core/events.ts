@@ -44,17 +44,12 @@ export interface WorkflowChanged extends EventEnvelope {
   staged?: {
     hand_in: number
     retro_ids: string[]
-    changes: { change: string; purpose: string; open_items: OpenItems }[]
+    changes: { change: string; purpose: string }[]
     /** Before 0.24: the purpose of the experiment the version opened. */
     experiment_purpose?: string
     /** What Owner expects from the version, or what to watch (issue #66). */
     note?: string
   }
-  /**
-   * The steps, by GUID, that this version's changes let open work items go through: touched only by
-   * go-through changes, never by a redo change. Absent: every changed step is redone, as before.
-   */
-  go_through?: string[]
 }
 
 /** A retrospective's proposal, from before Drillmaster made one plan of what Owner agreed. */
@@ -144,15 +139,11 @@ export interface PlanDecided extends EventEnvelope {
  */
 export type DecidedVia = 'prompt' | 'question' | 'chat'
 
-/** What an applied change means for open work items: redo the steps it touched, or let it go through. */
-export type OpenItems = 'redo' | 'go_through'
-
 /** One change of the staged change: what Owner and Agent agreed, as workflow operations. */
 export interface StagedChange {
   change: string
   purpose: string
   ops: unknown[]
-  open_items: OpenItems
   /** The event that added it: its new stages, steps and rules take their GUIDs from it. */
   added_by: string
 }
@@ -175,7 +166,6 @@ export interface ChangeStaged extends StagingEvent {
   change?: string
   purpose?: string
   ops?: unknown[]
-  open_items?: OpenItems
   /** The workflow version the change was checked against: the staged change's base version. */
   on_version: string
   /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
@@ -244,7 +234,6 @@ export interface AskedEdit {
   change?: string
   purpose?: string
   ops?: unknown[]
-  open_items?: OpenItems
 }
 
 /**
@@ -448,7 +437,11 @@ export interface WorkItemEdited extends EventEnvelope {
   why?: string
 }
 
-/** A work item moved to a newer workflow version at an update step, keeping the steps it had done that are unchanged. */
+/**
+ * A work item moved to the newest workflow version (round 33, D1): what the writer told Agent. The
+ * fold places the item again from the state it has (D4). Before 0.29.0 an item moved at an update
+ * step, and the fold took these fields as they are (`legacyUpdated`).
+ */
 export interface WorkItemUpdated extends EventEnvelope {
   type: 'work_item_updated'
   work_item_id: string
@@ -458,6 +451,15 @@ export interface WorkItemUpdated extends EventEnvelope {
   kept: string[]
   resumes_at: Position & { step_guid?: string }
   done: boolean
+  /** Since 0.29.0: the item's own step before the move; null past its last step. */
+  from_step_guid?: string | null
+  /** Since 0.29.0: the new version removed the own step, so the item went back (D2). */
+  own_step_removed?: boolean
+  /** Since 0.29.0: the steps skipped from the new place because their `if` is false. */
+  skipped_by_condition?: { stage: number; step: number; step_guid: string; why: string }[]
+  /** Since 0.29.0: the waiting hand-in or skip the move withdrew (D3). */
+  withdrawn_gate?: { event: string; stage: number; step: number; step_guid: string | null; gate: 'drillmaster' | 'owner' }
+  withdrawn_skip?: { event: string; stage: number; step: number; step_guid: string | null; decided_by: 'drillmaster' | 'owner' }
 }
 
 export type SkipDecider = 'self' | 'drillmaster' | 'owner'
@@ -487,6 +489,8 @@ export interface StepSkipDecided extends EventEnvelope {
   why: string
   next: Position
   done: boolean
+  /** Since 0.29.0: the step_skip_requested it decides; it has an effect only while that skip waits (D4). */
+  submitted_event?: string
 }
 
 export interface SessionBound extends EventEnvelope {
@@ -615,6 +619,8 @@ export interface GateVerdict extends EventEnvelope {
   rule: string | null
   next: Position
   done: boolean
+  /** Since 0.29.0: the gate_submitted it judges; it has an effect only while that hand-in waits (D4). */
+  submitted_event?: string
 }
 
 export interface ReviewFailed extends EventEnvelope {

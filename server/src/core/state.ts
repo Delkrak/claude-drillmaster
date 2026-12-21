@@ -1,13 +1,15 @@
-import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, NotedProposal, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, NotedProposal, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkItemUpdated, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import type { ReadMark } from './transcripts.js'
 import { stepGuidAt } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
 import { labelsOfInputSet } from './labels.js'
-import { findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
+import { legacyEvent, legacyQuestionKey, legacyStepGuid, legacyUpdated, legacyVerdictNext, legacyWithdrawsHandIn } from './legacy/fold.js'
+import { placeItem } from './placement.js'
+import { compareVersions, findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string }>) =>
   // An abandon's words are read again once the work item moved (issue #44).
   question.kind === 'item_abandon'
     ? `item_abandon ${question.work_item_id} ${question.last_move}`
@@ -21,7 +23,8 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
           ? `staged_drop ${question.edit}`
           : question.kind === 'staged_edit'
             ? `staged_edit ${question.edit}`
-            : `${question.kind} ${question.work_item_id} ${question.stage}.${question.step}`
+            : // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
+              `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
 
 export interface WorkItemState {
   work_item_id: string
@@ -35,8 +38,8 @@ export interface WorkItemState {
   token_hash: string
   stage: number | null
   step: number | null
-  /** `text` is what Agent reported with the gate. */
-  pending_gate: { stage: number; step: number; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
+  /** `text` is what Agent reported with the gate; `event` the gate_submitted, which a verdict names (round 33, D4). */
+  pending_gate: { stage: number; step: number; step_guid: string | null; event: string; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
   gates_done: boolean
   status: 'active' | 'delivered' | 'abandoned'
   /** Owner had it abandoned (issue #44): when, Agent's reason, Owner's words, and the step it stopped at. */
@@ -63,27 +66,25 @@ export interface WorkItemState {
   reports: number
   /** What Agent reported taking as true without being told. */
   /** The assumptions Agent reported, each with the step it was reported at. */
-  assumptions: { text: string; stage: number | null; step: number | null }[]
+  assumptions: { text: string; stage: number | null; step: number | null; step_guid?: string }[]
   rejections: number
   /** GUIDs of the steps whose gate passed, and of the steps skipped. */
   passed_step_guids: string[]
   skipped_step_guids: string[]
   /** Of the skipped steps, those skipped because their `if` wasn't met. */
   condition_skipped_step_guids: string[]
-  pending_skip: { stage: number; step: number; decided_by: 'drillmaster' | 'owner'; why: string } | null
+  pending_skip: { stage: number; step: number; step_guid: string | null; event: string; decided_by: 'drillmaster' | 'owner'; why: string } | null
+  /**
+   * The last hand-in or skip that was withdrawn before it was decided (round 33, D3): by a move to a
+   * newer version, made on an older version than the item's, or, before 0.29.0, waiting for a
+   * Drillmaster gate where Owner judges now. The next hand-in or skip clears it.
+   */
+  withdrawn: { kind: 'gate' | 'skip'; event: string; at: string; stage: number; step: number; step_guid: string | null; why: 'update' | 'old_version' | 'owner_gate' } | null
   /** The last stage the current session works on, by GUID; null for every stage, or a session before 0.15. */
   target_stage_guid: string | null
   /** Before 0.15: the stages the current session works on, by GUID; null for every stage. */
   stage_guids: string[] | null
   resumed: number
-  last_update: { from_version: string; to_version: string } | null
-  /** GUIDs of the steps whose Owner gate Owner approved. */
-  owner_approved_step_guids: string[]
-  /**
-   * Of those, the steps a workflow update sent the work item back through: Owner has approved them
-   * once, so Drillmaster judges their gate for Owner from then on.
-   */
-  owner_gates_for_drillmaster: string[]
   post_mortems: ('agent' | 'drillmaster')[]
   /** When it was first delivered or abandoned (the first closing wins, issue #44): replies after it are "after delivery" (issue #69). */
   closed_at: string | null
@@ -208,40 +209,51 @@ export interface ProjectState {
   ignoredStaging: { event: string; at: string; type: string; why: string }[]
   /** How many hand-ins there have been: the next is numbered one more. */
   handIns: number
-  /** For each workflow version, the steps its changes let open work items go through. */
-  goThrough: Record<string, string[]>
-  /** The workflow versions whose every change lets open work items go through: they update at their next step. */
-  goThroughVersions: string[]
+  /**
+   * Work item events the fold kept but that changed nothing (round 33, D4): a hand-in made on an older
+   * version, a verdict on a withdrawn hand-in, an update to a version that is not newer.
+   */
+  ignoredItemEvents: { event: string; at: string; type: string; work_item_id: string; why: string }[]
   /** Where the last read of each transcript stopped, by `transcriptKey` (issue #69). */
   transcriptMarks: Record<string, ReadMark & { at: string }>
 }
 
 /**
- * The events in time order, except that a staging event comes after the event it was made on. Two
- * machines' clocks never agree exactly: an edit made on another machine's latest staging event can
- * carry an earlier time than that event, and in time order it would look stale.
+ * The events in time order, except that a staging event comes after the event it was made on, and
+ * a work item event of 0.29.0 or later after the workflow change of its version (round 33, D4), an
+ * update also after the change of the version it moves to. Two machines' clocks never agree exactly:
+ * an edit made on another machine's latest staging event can carry an earlier time than that event,
+ * and in time order it would look stale. An event waits only for an event the log has.
  */
 function inStagingOrder(events: readonly DrillmasterEvent[]): readonly DrillmasterEvent[] {
   const ids = new Set(events.map((event) => event.id))
+  const changeOf = new Map<string, string>()
+  for (const event of events) if (event.type === 'project_initialized' || event.type === 'workflow_changed') if (!changeOf.has(toSemver(event.workflow.version))) changeOf.set(toSemver(event.workflow.version), event.id)
   const waitingFor = new Map<string, DrillmasterEvent[]>()
   const emitted = new Set<string>()
   const ordered: DrillmasterEvent[] = []
+  const blockersOf = (event: DrillmasterEvent) => {
+    const blockers = isStagingEvent(event) ? [event.base] : []
+    if ('work_item_id' in event && event.type !== 'work_trace' && !legacyEvent(event)) {
+      if (event.workflow_version) blockers.push(changeOf.get(toSemver(event.workflow_version)) ?? null)
+      if (event.type === 'work_item_updated') blockers.push(changeOf.get(toSemver(event.to_version)) ?? null)
+    }
+    return blockers.filter((id): id is string => Boolean(id) && ids.has(id!) && id !== event.id)
+  }
+  const consider = (event: DrillmasterEvent) => {
+    const blocker = blockersOf(event).find((id) => !emitted.has(id))
+    if (blocker) waitingFor.set(blocker, [...(waitingFor.get(blocker) ?? []), event])
+    else emit(event)
+  }
   const emit = (event: DrillmasterEvent) => {
     ordered.push(event)
     emitted.add(event.id)
     const waiting = waitingFor.get(event.id)
     if (!waiting) return
     waitingFor.delete(event.id)
-    for (const next of waiting) emit(next)
+    for (const next of waiting) consider(next)
   }
-  for (const event of events) {
-    const base = isStagingEvent(event) ? event.base : null
-    if (base && ids.has(base) && !emitted.has(base) && base !== event.id) {
-      waitingFor.set(base, [...(waitingFor.get(base) ?? []), event])
-      continue
-    }
-    emit(event)
-  }
+  for (const event of events) consider(event)
   // A base that never came (a cycle can't, as a base is made first): keep the rest in time order.
   for (const waiting of waitingFor.values()) for (const event of waiting) if (!emitted.has(event.id)) emit(event)
   return ordered
@@ -295,8 +307,7 @@ function emptyState(): ProjectState {
     stageAsk: null,
     ignoredStaging: [],
     handIns: 0,
-    goThrough: {},
-    goThroughVersions: [],
+    ignoredItemEvents: [],
     transcriptMarks: {},
   }
 }
@@ -331,8 +342,6 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       state.stagingWordsUsed = {}
       state.stageAsk = null
       state.versions.push(workflow)
-      if (event.go_through?.length) state.goThrough[workflow.version] = event.go_through
-      if (event.staged?.changes.length && event.staged.changes.every((change) => change.open_items === 'go_through')) state.goThroughVersions.push(workflow.version)
       if (event.staged) {
         state.staged = null
         state.latestStagingEvent = event.id
@@ -378,7 +387,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       break
     }
     case 'owner_commented':
-      state.ownerComments[event.question] = event.comment
+      state.ownerComments[legacyEvent(event) ? legacyQuestionKey(state, event.question) : event.question] = event.comment
       break
     case 'stage_asked':
       state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version }
@@ -390,9 +399,11 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       // A reading that failed read nothing: the same words are read again.
       if (!event.error) {
         for (const judged of event.judged) {
-          state.ownerWordsJudged[judged.question] = judged.last_words
-          if (judged.undecided_why) state.ownerWordsUndecided[judged.question] = judged.undecided_why
-          else delete state.ownerWordsUndecided[judged.question]
+          // A key with step numbers, from before 0.29.0, names the step by its GUID now (D18).
+          const key = legacyEvent(event) ? legacyQuestionKey(state, judged.question) : judged.question
+          state.ownerWordsJudged[key] = judged.last_words
+          if (judged.undecided_why) state.ownerWordsUndecided[key] = judged.undecided_why
+          else delete state.ownerWordsUndecided[key]
         }
       }
       break
@@ -442,12 +453,10 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         skipped_step_guids: [],
         condition_skipped_step_guids: [],
         pending_skip: null,
+        withdrawn: null,
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
         resumed: 0,
-        last_update: null,
-        owner_approved_step_guids: [],
-        owner_gates_for_drillmaster: [],
         post_mortems: [],
         closed_at: null,
         measures_judged: false,
@@ -472,7 +481,9 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (item) {
         item.reports++
         item.artifacts.push(...(event.artifacts ?? []))
-        if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step })
+        const old = madeOnOlderVersion(item, event)
+        if (old) ignore(state, event, item, old)
+        else if (event.kind === 'assumption') item.assumptions.push({ text: event.text, stage: event.stage, step: event.step, ...(event.step_guid ? { step_guid: event.step_guid } : {}) })
       }
       break
     }
@@ -481,26 +492,42 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (item) {
         item.reports++
         item.artifacts.push(...(event.artifacts ?? []))
-        if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, gate: event.gate, text: event.text }
+        const guid = stepGuidOf(state, item, event)
+        const old = madeOnOlderVersion(item, event)
+        if (old || (legacyEvent(event) && legacyWithdrawsHandIn(state, item, event))) {
+          // Withdrawn, never judged: not a rejection (D3, D20).
+          item.withdrawn = { kind: 'gate', event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid ?? null, why: old ? 'old_version' : 'owner_gate' }
+          if (old) ignore(state, event, item, old)
+          break
+        }
+        item.withdrawn = null
+        if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, gate: event.gate, text: event.text }
       }
       break
     }
     case 'gate_verdict': {
-      delete state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
       const item = state.workItems[event.work_item_id]
+      const guid = item ? stepGuidOf(state, item, event) : event.step_guid
+      delete state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid })]
       if (item) {
+        const ignored = legacyEvent(event) ? undefined : whyNoEffect(item, event, item.pending_gate)
+        if (ignored) {
+          ignore(state, event, item, ignored)
+          break
+        }
         item.pending_gate = null
-        item.stage = event.next.stage
-        item.step = event.next.step
-        item.gates_done = event.done
         if (!event.accepted) item.rejections++
         // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
-        if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => assumption.stage !== event.stage || assumption.step !== event.step)
-        const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
-        if (event.accepted && guid) item.passed_step_guids.push(guid)
-        // A passing verdict moves it on; a rejection that sends the work back moves it back (round 31).
-        moveTo(state, item, event.at, event.next)
-        if (event.accepted && guid && event.by === 'owner' && !item.owner_approved_step_guids.includes(guid)) item.owner_approved_step_guids.push(guid)
+        if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => !sameStep(assumption, { ...event, step_guid: guid }))
+        // A rejection keeps the item at its step (round 33, D11); before 0.29.0 it could send it back.
+        if (!event.accepted && !legacyEvent(event)) break
+        const next = legacyEvent(event) ? legacyVerdictNext(item, event, guid) : event.next
+        item.stage = next.stage
+        item.step = next.step
+        item.gates_done = event.done
+        if (event.accepted && guid) addOnce(item.passed_step_guids, guid)
+        // A passing verdict moves it on; before 0.29.0 a rejection that sent the work back moved it back (round 31).
+        moveTo(state, item, event.at, next)
       }
       break
     }
@@ -552,41 +579,45 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
     }
     case 'work_item_updated': {
       const item = state.workItems[event.work_item_id]
-      if (item) {
-        const kept = new Set(event.kept)
-        const sentBack = item.owner_approved_step_guids.filter((guid) => !kept.has(guid) && !item.owner_gates_for_drillmaster.includes(guid))
-        Object.assign(item, {
-          workflow_version: event.to_version,
-          owner_gates_for_drillmaster: [...item.owner_gates_for_drillmaster, ...sentBack],
-          stage: event.resumes_at.stage,
-          step: event.resumes_at.step,
-          pending_gate: null,
-          gates_done: event.done,
-          passed_step_guids: item.passed_step_guids.filter((guid) => kept.has(guid)),
-          skipped_step_guids: item.skipped_step_guids.filter((guid) => kept.has(guid)),
-          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid) => kept.has(guid)),
-          last_update: { from_version: event.from_version, to_version: event.to_version },
-        })
+      if (!item) break
+      if (legacyEvent(event)) {
+        legacyUpdated(item, event)
         moveTo(state, item, event.at, event.resumes_at)
+        break
       }
+      foldUpdate(state, item, event)
       break
     }
     case 'step_skip_requested': {
       const item = state.workItems[event.work_item_id]
-      if (item && event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, decided_by: event.decided_by, why: event.why }
+      if (!item) break
+      const guid = stepGuidOf(state, item, event)
+      const old = madeOnOlderVersion(item, event)
+      if (old) {
+        item.withdrawn = { kind: 'skip', event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid ?? null, why: 'old_version' }
+        ignore(state, event, item, old)
+        break
+      }
+      item.withdrawn = null
+      if (event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, decided_by: event.decided_by, why: event.why }
       break
     }
     case 'step_skip_decided': {
-      delete state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: event.work_item_id, stage: event.stage, step: event.step })]
       const item = state.workItems[event.work_item_id]
+      const guid = item ? stepGuidOf(state, item, event) : event.step_guid
+      delete state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid })]
       if (item) {
-        item.pending_skip = null
-        const guid = event.step_guid ?? stepGuidOfItem(state, item, event.stage, event.step)
+        const ignored = legacyEvent(event) ? undefined : event.by === 'condition' ? whyConditionSkipHasNoEffect(state, item, event, guid) : whyNoEffect(item, event, item.pending_skip)
+        if (ignored) {
+          ignore(state, event, item, ignored)
+          break
+        }
+        if (event.by !== 'condition' || legacyEvent(event) || (item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid }))) item.pending_skip = null
         if (event.accepted) {
-          if (guid) item.skipped_step_guids.push(guid)
-          if (guid && event.by === 'condition') item.condition_skipped_step_guids.push(guid)
+          if (guid) addOnce(item.skipped_step_guids, guid)
+          if (guid && event.by === 'condition') addOnce(item.condition_skipped_step_guids, guid)
           // A step that no longer applies closes the gate still pending there, as after review_failed.
-          if (event.by === 'condition' && item.pending_gate?.stage === event.stage && item.pending_gate.step === event.step) item.pending_gate = null
+          if (event.by === 'condition' && item.pending_gate && sameStep(item.pending_gate, { ...event, step_guid: guid })) item.pending_gate = null
           item.stage = event.next.stage
           item.step = event.next.step
           item.gates_done = event.done
@@ -687,7 +718,7 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
     const named = event.edit === 'add' ? (event.change ?? '') : (staged?.changes[(event.n ?? 0) - 1]?.change ?? '')
     const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
     if (event.edit === 'add') {
-      edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], open_items: event.open_items ?? 'redo', added_by: event.id })
+      edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], added_by: event.id })
     } else {
       const index = (event.n ?? 0) - 1
       const old = edited.changes[index]
@@ -699,7 +730,6 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
           ...(event.change !== undefined ? { change: event.change } : {}),
           ...(event.purpose !== undefined ? { purpose: event.purpose } : {}),
           ...(event.ops !== undefined ? { ops: event.ops } : {}),
-          ...(event.open_items !== undefined ? { open_items: event.open_items } : {}),
         }
     }
     edited.last_edit = { event: event.id, at: event.at }
@@ -794,8 +824,101 @@ export function lastStepOf(item: Pick<WorkItemState, 'positions'>): string | nul
 }
 
 function stepGuidOfItem(state: ProjectState, item: WorkItemState, stage: number, step: number) {
-  const workflow = findVersion(state, item.workflow_version)
-  return workflow ? stepGuidAt(workflow, stage, step) : undefined
+  return legacyStepGuid(state, item, stage, step)
+}
+
+/** The GUID of the step an event names: its own, or for an old event without one, by its numbers (D4). */
+const stepGuidOf = (state: ProjectState, item: WorkItemState, event: { stage: number; step: number; step_guid?: string | null }) =>
+  event.step_guid || stepGuidOfItem(state, item, event.stage, event.step)
+
+/** Whether two positions name the same step: by GUID when both have one, else by numbers. */
+const sameStep = (a: { stage: number | null; step: number | null; step_guid?: string | null }, b: { stage: number | null; step: number | null; step_guid?: string | null }) =>
+  a.step_guid && b.step_guid ? a.step_guid === b.step_guid : a.stage === b.stage && a.step === b.step
+
+const addOnce = (list: string[], guid: string) => {
+  if (!list.includes(guid)) list.push(guid)
+}
+
+/** The fold keeps an event that changes nothing, and why (D4). */
+function ignore(state: ProjectState, event: DrillmasterEvent, item: WorkItemState, why: string) {
+  state.ignoredItemEvents.push({ event: event.id, at: event.at, type: event.type, work_item_id: item.work_item_id, why })
+}
+
+/**
+ * Why an event of 0.29.0 or later was made on an older workflow version than the item has in the
+ * fold, which withdraws it (D4): another machine handed in on the version before it knew of the
+ * update. Undefined for an event of the item's version, and for an old event.
+ */
+function madeOnOlderVersion(item: WorkItemState, event: DrillmasterEvent): string | undefined {
+  if (legacyEvent(event) || !event.workflow_version) return undefined
+  const made = toSemver(event.workflow_version)
+  return made === item.workflow_version ? undefined : `made on workflow ${made}, but the work item is on ${item.workflow_version}`
+}
+
+/**
+ * Why a verdict or a skip decision of 0.29.0 or later has no effect (D4): it was made on an older
+ * version, or the hand-in or skip it decides no longer waits. Agent's own verdict follows its hand-in
+ * at once and decides it unless that was withdrawn.
+ */
+function whyNoEffect(item: WorkItemState, event: Extract<DrillmasterEvent, { type: 'gate_verdict' | 'step_skip_decided' }>, pending: { event: string } | null): string | undefined {
+  const old = madeOnOlderVersion(item, event)
+  if (old) return old
+  if (item.status !== 'active' && item.status !== 'delivered') return `the work item is ${item.status}`
+  if (!event.submitted_event) return undefined
+  if (pending?.event === event.submitted_event) return undefined
+  if (event.by === 'agent' && !pending && item.withdrawn?.event !== event.submitted_event) return undefined
+  return `${event.submitted_event} no longer waits for a decision`
+}
+
+/** Why a skip by its condition of 0.29.0 or later has no effect: its step is not the step the item is at (D4). */
+function whyConditionSkipHasNoEffect(state: ProjectState, item: WorkItemState, event: Extract<DrillmasterEvent, { type: 'step_skip_decided' }>, guid: string | undefined): string | undefined {
+  const old = madeOnOlderVersion(item, event)
+  if (old) return old
+  if (item.stage === null || item.step === null) return 'the work item is past its last step'
+  const own = stepGuidOfItem(state, item, item.stage, item.step)
+  return sameStep({ stage: item.stage, step: item.step, step_guid: own }, { stage: event.stage, step: event.step, step_guid: guid }) ? undefined : `step ${event.stage}.${event.step} is not the step the work item is at`
+}
+
+/**
+ * A move to a newer workflow version, of 0.29.0 or later (D1 to D4): the fold places the item again
+ * from the state it has, so every machine gets the same state from the same log. An update to a
+ * version that is not newer, or that the log doesn't have, or of a closed item, changes nothing.
+ */
+function foldUpdate(state: ProjectState, item: WorkItemState, event: WorkItemUpdated) {
+  const from = findVersion(state, item.workflow_version)
+  const to = findVersion(state, toSemver(event.to_version))
+  const why =
+    item.status !== 'active'
+      ? `the work item is ${item.status}`
+      : !to
+        ? `the log has no workflow ${event.to_version}`
+        : !from
+          ? `the log has no workflow ${item.workflow_version}`
+          : compareVersions(to.version, item.workflow_version) <= 0
+            ? `the work item is on workflow ${item.workflow_version} already`
+            : undefined
+  if (why) {
+    ignore(state, event, item, why)
+    return
+  }
+  const placed = placeItem(from!, to!, item)
+  // The waiting hand-in or skip of the active step is withdrawn: not a rejection (D3).
+  const gate = item.pending_gate
+  const skip = item.pending_skip
+  if (gate) item.withdrawn = { kind: 'gate', event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: 'update' }
+  else if (skip) item.withdrawn = { kind: 'skip', event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: 'update' }
+  Object.assign(item, {
+    workflow_version: to!.version,
+    stage: placed.stage,
+    step: placed.step,
+    gates_done: placed.done,
+    pending_gate: null,
+    pending_skip: null,
+    passed_step_guids: placed.passed_step_guids,
+    skipped_step_guids: placed.skipped_step_guids,
+    condition_skipped_step_guids: placed.condition_skipped_step_guids,
+  })
+  moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...(placed.step_guid ? { step_guid: placed.step_guid } : {}) })
 }
 
 export function firstPosition(workflow: WorkflowDocument): { stage: number | null; step: number | null } {
@@ -857,23 +980,20 @@ export const heldItemOf = (state: ProjectState, sessionId: string): WorkItemStat
 
 export const findWorkItemByTokenHash = (state: ProjectState, tokenHash: string) =>
   Object.values(state.workItems).find((item) => item.token_hash === tokenHash)
-export function workReportsOf(events: readonly DrillmasterEvent[], workItemId: string, atStep?: { stage?: number; step?: number }) {
+/** Whether an event is at a step or stage: by the step's GUID when both have one (round 33, D18), else by numbers. */
+const isAt = (event: { stage: number | null; step: number | null; step_guid?: string }, atStep?: { stage?: number; step?: number; step_guid?: string }) =>
+  atStep?.step_guid && event.step_guid
+    ? event.step_guid === atStep.step_guid
+    : (atStep?.stage === undefined || event.stage === atStep.stage) && (atStep?.step === undefined || event.step === atStep.step)
+
+export function workReportsOf(events: readonly DrillmasterEvent[], workItemId: string, atStep?: { stage?: number; step?: number; step_guid?: string }) {
   return events.filter(
     (event): event is Extract<DrillmasterEvent, { type: 'work_reported' | 'gate_submitted' }> =>
-      (event.type === 'work_reported' || event.type === 'gate_submitted') &&
-      event.work_item_id === workItemId &&
-      (atStep?.stage === undefined || event.stage === atStep.stage) &&
-      (atStep?.step === undefined || event.step === atStep.step),
+      (event.type === 'work_reported' || event.type === 'gate_submitted') && event.work_item_id === workItemId && isAt(event, atStep),
   )
 }
-export function workTracesOf(events: readonly DrillmasterEvent[], workItemId: string, atStep?: { stage?: number; step?: number }) {
-  return events.filter(
-    (event): event is WorkTrace =>
-      event.type === 'work_trace' &&
-      event.work_item_id === workItemId &&
-      (atStep?.stage === undefined || event.stage === atStep.stage) &&
-      (atStep?.step === undefined || event.step === atStep.step),
-  )
+export function workTracesOf(events: readonly DrillmasterEvent[], workItemId: string, atStep?: { stage?: number; step?: number; step_guid?: string }) {
+  return events.filter((event): event is WorkTrace => event.type === 'work_trace' && event.work_item_id === workItemId && isAt(event, atStep))
 }
 export type WorkflowView =
   | {

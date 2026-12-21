@@ -3,7 +3,7 @@ import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { handInName, handInVersion } from './stage.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, DELIVER_LINE, describeMove, describeUpdate, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
+import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
@@ -23,7 +23,7 @@ export type OwnerQuestion = {
   header: string
   decides_on: string
 } & (
-  | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number }
+  | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number; step_guid: string | null }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
   /**
@@ -33,13 +33,13 @@ export type OwnerQuestion = {
    */
   | { kind: 'item_abandon'; work_item_id: string; last_move: string; why: string; post_mortem: PostMortemArgs }
   | { kind: 'staged_edit'; edit: string; staging: StagedEdit; on_version: string }
-  | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_name: string }
+  | { kind: 'step_skip'; work_item_id: string; stage: number; step: number; step_guid: string | null; step_name: string }
 )
 
 /** One edit of the staged change, as Agent asks for it: a change added, amended or taken out. */
 export type StagedEdit =
-  | { action: 'add'; change: string; purpose: string; ops: unknown[]; open_items: 'redo' | 'go_through' }
-  | { action: 'amend'; n: number; change?: string; purpose?: string; ops?: unknown[]; open_items?: 'redo' | 'go_through' }
+  | { action: 'add'; change: string; purpose: string; ops: unknown[] }
+  | { action: 'amend'; n: number; change?: string; purpose?: string; ops?: unknown[] }
   | { action: 'remove'; n: number }
 
 /**
@@ -79,7 +79,6 @@ export function stagedEditWords(state: ProjectState, edit: StagedEdit) {
     ...(edit.change !== undefined && edit.change !== named ? [`its line to "${edit.change}"`] : []),
     ...(edit.purpose !== undefined ? [`its purpose to "${edit.purpose}"`] : []),
     ...(edit.ops !== undefined ? [`its workflow operations, to the ones below`] : []),
-    ...(edit.open_items !== undefined ? [`what it means for open work items to ${edit.open_items === 'go_through' ? 'go through' : 'redo'}`] : []),
   ]
   return `change the staged change "${named ?? `number ${edit.n}`}": ${parts.join(', ') || 'nothing'}`
 }
@@ -99,7 +98,6 @@ export function stagedEditQuestion(state: ProjectState, edit: StagedEdit): Owner
     decides_on: [
       `## The edit: ${words}`,
       ...('purpose' in edit && edit.purpose ? ['', `Its purpose: ${edit.purpose}`] : []),
-      ...('open_items' in edit && edit.open_items ? [`Open work items: ${edit.open_items === 'go_through' ? 'go through' : 'redo'}`] : []),
       ...(ops ? ['', '## Its workflow operations, whole', ops] : []),
     ].join('\n'),
   }
@@ -141,6 +139,7 @@ function ownerGateQuestion(state: ProjectState, item: WorkItemState): OwnerQuest
     work_item_id: item.work_item_id,
     stage: gate.stage,
     step: gate.step,
+    step_guid: gate.step_guid,
     question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ''}": is this what Owner wants?`,
     header: 'Owner gate',
     decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text),
@@ -167,6 +166,7 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
     work_item_id: item.work_item_id,
     stage: skip.stage,
     step: skip.step,
+    step_guid: skip.step_guid,
     step_name: step?.name ?? '',
     question: `Skip step ${skip.stage}.${skip.step} "${step?.name ?? ''}" of ${item.work_item_id} (${item.issue})? Agent says: ${quote(skip.why, MAX_QUOTED_JUSTIFICATION_LENGTH)}`,
     header: 'Skip step',
@@ -228,11 +228,11 @@ export function itemAbandonQuestion(state: ProjectState, args: { work_item_id: s
   }
 }
 
-/** What Owner approves in a hand-in: each change, what it means for open work items, Owner's note, and Drillmaster's review. */
+/** What Owner approves in a hand-in: each change, Owner's note, and Drillmaster's review. */
 export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
-    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'} (open work items: ${change.open_items === 'go_through' ? 'go through' : 'redo'})`),
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}`),
     ...(staged.note ? ['', '## Your note', staged.note] : []),
     ...(handIn ? ['', "## Drillmaster's review", handIn.review || 'Nothing to add.'] : []),
   ].join('\n')
@@ -306,12 +306,13 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             why: chatWhy(chat),
             rule: rules.length ? rules.join(', ') : null,
             ...passed,
+            ...(item.pending_gate ? { submitted_event: item.pending_gate.event } : {}),
           },
           ...(moved?.events ?? []),
         ],
         lines: [
           moved
-            ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${moved.update ? `${updateLine(describeUpdate(moved.update))} ` : ''}${nextLine(describeMove(moved), item)}`
+            ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${nextLine(describeMove(moved), item)}`
             : `Owner rejected the Owner gate of ${stepLabel} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`,
         ],
       }
@@ -376,7 +377,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         events: decided.events,
         lines: [
           accepted
-            ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${move.update ? `${updateLine(move.update)} ` : ''}${nextLine(move, item)}`
+            ? `Owner approved skipping step ${question.stage}.${question.step}${inChat(chat)}. ${nextLine(move, item)}`
             : `Owner rejected skipping step ${question.stage}.${question.step} in chat: "${quote(chat.quote)}". Do the step.`,
         ],
       }
@@ -384,7 +385,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
   }
 }
 
-type MoveAnswer = ReturnType<typeof describeMove> & { update?: Parameters<typeof updateLine>[0] }
+type MoveAnswer = ReturnType<typeof describeMove>
 
 const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'waiting_for_labels'>, item: Pick<WorkItemState, 'key' | 'work_item_id'>) =>
   move.done
@@ -394,9 +395,6 @@ const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'wai
       : move.waiting_for_labels
         ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_labels.map((wait) => wait.label).join(', ')} (${move.waiting_for_labels[0]!.needed_by} needs it), not reported yet: send it as \`labels\` with work_item_skip when it makes the step not apply, or with the step's gate (work_item_gate) when it makes it apply.`
         : `Next: step ${move.next.stage}.${move.next.step} (work_item_status shows it).`
-
-const updateLine = (update: { from_version: string; to_version: string; kept: string[] }) =>
-  `The work item updated from workflow ${update.from_version} to ${update.to_version}, keeping ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'} as done.`
 
 /** A question's key for Drillmaster's reading of Owner's words. */
 export const wordsKeyOf = (question: OwnerQuestion) => questionKeyOf(question)
@@ -417,7 +415,8 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }
   if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)
-  const guid = stepGuidAt(workflow, question.stage, question.step)
+  // The question's own step GUID first: the item can be on a newer version since (round 33, D18).
+  const guid = question.step_guid ?? stepGuidAt(workflow, question.stage, question.step)
   return {
     since: 'step',
     work_item_id: question.work_item_id,

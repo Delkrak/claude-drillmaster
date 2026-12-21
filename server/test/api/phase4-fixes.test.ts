@@ -107,12 +107,8 @@ describe('a key several open work items hold', () => {
 })
 
 describe('target_stage on a resume that moves the work item to a newer workflow version', () => {
-  /** WORKFLOW_3, its review step taking a major update. */
-  const v3 = (() => {
-    const workflow = structuredClone(WORKFLOW_3)
-    workflow.stages[1]!.steps[0]!.update = 'major'
-    return migrateWorkflow(workflow)
-  })()
+  /** WORKFLOW_3. */
+  const v3 = migrateWorkflow(structuredClone(WORKFLOW_3))
   /** v3 with a stage "check" inserted before review, which becomes stage 3. */
   const v4 = (): WorkflowDocument => {
     const workflow = structuredClone(v3)
@@ -136,7 +132,8 @@ describe('target_stage on a resume that moves the work item to a newer workflow 
     const { app, tool, workItemId } = await atReviewThenV4(dir)
     const resumed = await tool('work_item_resume', { key: '#1', target_stage: '3' })
     expect(resumed.isError).toBeUndefined()
-    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1, session_done: false })
+    // The item moved to 4.0.0 on its own step, review, which is 3.1 there (round 33, D1).
+    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 3, step: 1, session_done: false })
     const event = (await app.events(dir)).findLast((candidate) => candidate.type === 'work_item_resumed')
     const review = v4().stages[2]!
     expect(event).toMatchObject({ target_stage_guid: review.guid, stage_guids: v4().stages.map((stage) => stage.guid) })
@@ -146,8 +143,8 @@ describe('target_stage on a resume that moves the work item to a newer workflow 
   it('refuses a target stage before where the work item stands in that version', async () => {
     const dir = '/projects/resume-target-v4-past'
     const { tool } = await atReviewThenV4(dir)
-    expect(textOf(await tool('work_item_resume', { key: '#1', target_stage: '1' }))).toBe('The work item is already at stage 2, past stage 1 "build": name stage 2 or a later one as target_stage, or leave it out.')
-    expect((await tool('work_item_resume', { key: '#1', target_stage: 'check' })).isError).toBeUndefined()
+    expect(textOf(await tool('work_item_resume', { key: '#1', target_stage: 'check' }))).toBe('The work item is already at stage 3, past stage 2 "check": name stage 3 or a later one as target_stage, or leave it out.')
+    expect((await tool('work_item_resume', { key: '#1', target_stage: 'review' })).isError).toBeUndefined()
   })
 
   it('says in the tool that stages are named as workflow_get lists them', async () => {

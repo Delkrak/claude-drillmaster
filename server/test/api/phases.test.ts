@@ -7,12 +7,8 @@ import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLO
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 
-/** WORKFLOW_3, where Owner's review (2.1) is done in a later session and allows a minor update first. */
-const PHASED = (() => {
-  const workflow = structuredClone(WORKFLOW_3)
-  workflow.stages[1]!.steps[0]!.update = 'minor'
-  return migrateWorkflow(workflow)
-})()
+/** WORKFLOW_3, where Owner's review (2.1) is done in a later session. */
+const PHASED = migrateWorkflow(structuredClone(WORKFLOW_3))
 
 async function project(dir: string) {
   const ports = testPorts()
@@ -54,7 +50,7 @@ describe('a work item in phases, one session each', () => {
     expect(await ownerDecides(app, '/projects/phases', () => 'Approve', 'thursday')).toMatch(/Every work gate has passed/)
   })
 
-  it('updates on resuming at a step that allows it, the stage of the step to redo within the session up to its target', async () => {
+  it('resumes on the newest version, which the item moved to when it was applied, on its own step (round 33, D1)', async () => {
     const { ports, tool, takeUp, app } = await project('/projects/phases-update')
     const capture = await takeUp('work_item_start', { key: '#5', title: 'the work item under test', description: 'JSON export', target_stage: '1' }, 'monday')
     const { agent_token: token } = capture.structuredContent as { agent_token: string }
@@ -66,12 +62,11 @@ describe('a work item in phases, one session each', () => {
     await stageAndApply(app, ports.reviewer, '/projects/phases-update', [{ change: 'email the stakeholders', ops: [{ op: 'add_step', stage: '1', step: { name: 'send email', instruction: 'Email them.', gate: 'self', rules: [], report: [] } }] }], { sessionId: 'wednesday' })
 
     const resumed = await takeUp('work_item_resume', { key: '#5', target_stage: '2' }, 'thursday')
-    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 3, session_done: false, update: { kept: ['1.1', '1.2'] } })
-    expect(resumed.structuredContent).not.toHaveProperty('added_stages')
-    expect(textOf(resumed)).toContain('**The work item updated from workflow 3.0.0 to 4.0.0**')
+    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1, session_done: false })
+    expect(resumed.structuredContent).not.toHaveProperty('update')
+    expect(textOf(resumed)).not.toContain('**The work item updated')
     expect(textOf(resumed)).toContain('This session works on every stage, and stops when the last of them is done.')
-    expect(textOf(resumed)).toContain('  - 1.3 send email (self gate) <- you are here')
-    expect(textOf(resumed)).toContain('## Work step 1.3: send email')
+    expect(textOf(resumed)).toContain('## Work step 2.1: Owner approves')
   })
 
   it('refuses a target stage that is not there, or that names several stages, and a resume whose target is behind the work item', async () => {

@@ -7,9 +7,11 @@ import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf } from './review.
 import { InvalidReference, newGuid, parseRef, resolveRef, type RefKind } from './refs.js'
 import { scoreboardLines, scoreboardOf } from './scoreboards.js'
 import { namedLabelsOf, type ProjectState, type RetroState, type StagedState, type WorkItemState } from './state.js'
-import { bumpVersion, GateKind, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, UpdateLevel, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
+import { bumpVersion, GateKind, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
-import { isOldCondition, labelConditionOf, labelsOfInputs } from './labels.js'
+import { labelsOfInputs } from './labels.js'
+import { legacyIsOldCondition, legacyLabelConditionOf } from './legacy/conditionLabels.js'
+import { legacyOpWithoutUpdate } from './legacy/workflowSettings.js'
 
 export const STAGE_REVIEW_KIND = 'stage_review'
 /** Drillmaster's one call on a delivered work item, which judges the measures only (issue #66). */
@@ -25,7 +27,6 @@ const StepInput = z
     rules: z.array(z.string()),
     report: z.array(z.string()),
     skippable: SkipDecider.optional(),
-    update: UpdateLevel.optional(),
     if: z.string().min(1).optional(),
   })
   .strict()
@@ -47,7 +48,8 @@ const Ref = z.string().min(1)
  */
 function upgradeLegacyOp(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object') return raw
-  const op = { ...(raw as Record<string, any>) }
+  // A step's update went in 0.29.0 (round 33, D6): an op staged before still applies without it.
+  const op = { ...legacyOpWithoutUpdate(raw as Record<string, any>) }
   const asInput = (metric: Record<string, any>) => {
     const { categories, at_step: atStep, ...input } = metric
     return { ...input, ...(categories ? { options: categories } : {}), ...(atStep ? { set_at: atStep } : {}) }
@@ -110,7 +112,6 @@ export const WorkflowOp = z.preprocess(
         rules: z.array(z.string()).optional(),
         report: z.array(z.string()).optional(),
         skippable: z.union([SkipDecider, z.literal('no')]).optional(),
-        update: UpdateLevel.optional(),
         if: ChangedCondition.optional(),
       })
       .strict(),
@@ -148,7 +149,7 @@ const LEVEL_RANK: Record<VersionLevel, number> = { patch: 0, minor: 1, major: 2 
 
 /**
  * Major: the path or its checks change, including whether a step can be skipped and when a stage or
- * step applies. Minor: what Agent is told changes, including when a work item updates. Patch:
+ * step applies. Minor: what Agent is told changes. Patch:
  * nothing Agent does.
  */
 export function levelOfOp(op: WorkflowOp): VersionLevel {
@@ -242,7 +243,7 @@ function labelsOfInput(workflow: WorkflowDocument, inputRef: string) {
 }
 
 /** A condition as the workflow stores it: one written before labels names the labels its inputs became. */
-const labelConditionIn = (workflow: WorkflowDocument, text: string) => (isOldCondition(text) ? labelConditionOf(text, workflow.labels) : text)
+const labelConditionIn = (workflow: WorkflowDocument, text: string) => (legacyIsOldCondition(text) ? legacyLabelConditionOf(text, workflow.labels) : text)
 
 /** A work item's labels as a prompt lists them: "bug true, ui false", or "none reported". */
 export function labelsOfItemInWords(state: ProjectState, item: WorkItemState) {
@@ -459,11 +460,10 @@ export const WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: ins
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
 {"op":"change_stage","stage":"1","purpose":"..."}   (any of name, purpose, if ("" removes it))
 {"op":"remove_stage","stage":"2"}
-{"op":"add_step","stage":"1","after":"1.1","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","rules":["<policy> <rule id>"],"report":["..."],"skippable":"self|drillmaster|owner","update":"patch|minor|major|none","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable, update and if are optional, see below)
-{"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), update, if ("" removes it))
+{"op":"add_step","stage":"1","after":"1.1","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","rules":["<policy> <rule id>"],"report":["..."],"skippable":"self|drillmaster|owner","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable and if are optional, see below)
+{"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), if ("" removes it))
 A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
-A step's update lets an open work item move to the latest workflow version before the step starts, when the latest differs by at least that level; the item keeps the steps it did that are unchanged, and resumes at the first that changed. Put it on the first step of a stage that is done in a later session (for example the first build step), so work captured earlier runs on the current workflow. Leave it out (none) elsewhere.
 {"op":"remove_step","step":"1.2"}
 {"op":"add_policy","name":"pr","rules":[{"id":"1.1","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
 {"op":"add_rule","policy":"pr","rule":{"id":"1.2","rule":"...","verified_by":"..."}}
@@ -501,8 +501,8 @@ export interface ToolContract {
 
 /**
  * Drillmaster's review of a hand-in: Agent staged these changes with Owner; Drillmaster says what it
- * sees wrong or missing, and names the open work items a change will make wait for an input. It
- * plans no experiment (issue #66): each version's scoreboard shows how it does.
+ * sees wrong or missing; it does not ask about open work items, which move to the new version at
+ * once (round 33, Q1). It plans no experiment (issue #66): each version's scoreboard shows how it does.
  */
 export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[]) {
   const workflow = state.workflow!
@@ -510,10 +510,10 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
   const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
   return [
     "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version.",
-    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate without the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. Each change also says what it means for open work items: redo (they go back through the steps it touched) or go through (they keep the steps they passed). Say where that looks wrong. Name the open work items a change will make wait for an input they don't have. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
+    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate without the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
     '',
     'The staged changes, in order:',
-    ...staged.changes.map((change, index) => `${index + 1}. ${change.change} (${change.open_items === 'go_through' ? 'go through' : 'redo'}): ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
     ...(staged.note ? ['', `Owner's note on the version: what Owner expects from it, or what to watch: ${staged.note}`] : []),
     '',
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
@@ -532,7 +532,7 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     ...(scoreboard ? scoreboardLines(scoreboard) : ['- no scoreboard']),
     '',
     'Answer with JSON only:',
-    '{"review":"<what you see wrong or missing, and the open work items that will wait for an input; \"Nothing to add.\" if nothing>"}',
+    '{"review":"<what you see wrong or missing; \"Nothing to add.\" if nothing>"}',
   ].join('\n')
 }
 

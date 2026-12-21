@@ -110,9 +110,9 @@ describe('viewer API', () => {
       { ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' },
     ])
     await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'change the workflow so' })
-    await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'test twice', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }], open_items: 'go_through' })
+    await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'test twice', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] })
     const page = (await get(`/api/projects/${ID}/workflow`)).body
-    expect(page.staged).toMatchObject({ base_version: '3.0.0', after_version: '3.1.0', changes: [{ n: 1, change: 'test twice', open_items: 'go_through' }] })
+    expect(page.staged).toMatchObject({ base_version: '3.0.0', after_version: '3.1.0', changes: [{ n: 1, change: 'test twice' }] })
     expect(page.after.stages[0].steps[0]).toMatchObject({ mark: 'changed', process: { instruction: 'Run npm test twice.' }, was: { instruction: 'Run npm test and fix what is red.' } })
     await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'change the workflow so' })
     await app.callTool(DIR, 'workflow_stage', { action: 'remove', n: 1 })

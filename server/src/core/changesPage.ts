@@ -31,9 +31,8 @@ export interface ChangeRow {
   /** What Owner expects from the version, or what to watch. */
   note: string | null
   edits: WorkflowEdit[]
-  /** The staged change it applied: each change with its purpose, and what it meant for open work items. Null for a version from before staging. */
-  /** The hand-in it applied, and its changes; no retrospective (issue #64). */
-  staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+  /** The hand-in it applied, and its changes, each with its purpose; no retrospective (issue #64). Null for a version from before staging. */
+  staged: { hand_in: number; changes: { change: string; purpose: string }[] } | null
 }
 
 const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ ref: stepName(stage.n, step.n), step })))
@@ -98,7 +97,8 @@ export function changesView(events: readonly DrillmasterEvent[], at?: string): C
         scoreboard,
         note: change.staged?.note ?? null,
         edits: workflowEdits(from, to),
-        staged: change.staged ? { hand_in: change.staged.hand_in, changes: change.staged.changes } : null,
+        // A change of before 0.29.0 also says what it meant for open items: that setting is gone (round 33, D20).
+        staged: change.staged ? { hand_in: change.staged.hand_in, changes: change.staged.changes.map(({ change: text, purpose }) => ({ change: text, purpose })) } : null,
       }]
     })
     .reverse()

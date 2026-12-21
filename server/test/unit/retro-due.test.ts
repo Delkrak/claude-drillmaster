@@ -135,7 +135,7 @@ describe("a retrospective's summary of the workflow versions (issue #66)", () =>
       type: 'workflow_changed',
       workflow: WORKFLOW_2,
       reason: 'add pr 1.1',
-      staged: { hand_in: 2, retro_ids: [], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions', open_items: 'go_through' }], note: 'fewer PR corrections' },
+      staged: { hand_in: 2, retro_ids: [], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions' }], note: 'fewer PR corrections' },
     } as DrillmasterEvent
     const events = [init, retro, applied, ...delivered(3)]
     const summary = retroSummary(foldState(events), events, [])
@@ -148,7 +148,7 @@ describe("a retrospective's summary of the workflow versions (issue #66)", () =>
   })
 
   it('shows what is staged now, whenever it was staged, with its note', () => {
-    const stillStaged: DrillmasterEvent = { id: 's', at: at(1), type: 'change_staged', base: null, edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'redo', on_version: WORKFLOW_2.version }
+    const stillStaged: DrillmasterEvent = { id: 's', at: at(1), type: 'change_staged', base: null, edit: 'add', change: 'time it', purpose: 'see speed', ops: [], on_version: WORKFLOW_2.version }
     const noted: DrillmasterEvent = { id: 'n', at: at(1), type: 'stage_noted', base: 's', note: 'faster items' } as DrillmasterEvent
     const staging = [init, grown, stillStaged, noted, retro, ...delivered(1)]
     expect(retroSummary(foldState(staging), staging, [])).toContain('- staged, not applied yet (not handed in):\n  - "time it" (purpose: see speed)\n  - note: faster items')

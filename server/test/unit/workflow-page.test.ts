@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { migrateEvent } from '../../src/core/feedback.js'
+import { legacyMigrateEvent } from '../../src/core/legacy/events.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { workflowPageView, type WorkflowPage } from '../../src/core/workflowPage.js'
 
 const FIXTURE = new URL('../viewer/fixtures/reviewed-run.json', import.meta.url)
-const reviewedRun = () => (JSON.parse(readFileSync(FIXTURE, 'utf8')) as DrillmasterEvent[]).map(migrateEvent)
+const reviewedRun = () => (JSON.parse(readFileSync(FIXTURE, 'utf8')) as DrillmasterEvent[]).map(legacyMigrateEvent)
 /** The moment of the accepted mock, docs/design/workflow.html. */
 const MOCK_MOMENT = '2026-11-20T19:10:16.785Z'
 
@@ -226,7 +226,6 @@ describe("every step's process and rules, and the workflow after the staged chan
       gate: 'self',
       report: ['test result'],
       skippable: null,
-      update: 'minor',
       when: null,
       labels: [],
       rules: [{ ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }],
@@ -268,8 +267,8 @@ describe("every step's process and rules, and the workflow after the staged chan
       does_not_apply: null,
       workflow_moved: null,
       changes: [
-        { n: 1, change: 'lint first', purpose: 'why lint first', open_items: 'redo', level: 'major' },
-        { n: 2, change: 'test twice', open_items: 'go_through', level: 'minor' },
+        { n: 1, change: 'lint first', purpose: 'why lint first', level: 'major' },
+        { n: 2, change: 'test twice', level: 'minor' },
         { n: 3, change: 'no old step', level: 'major' },
       ],
       hand_in: null,

@@ -32,7 +32,6 @@ export interface StepProcess {
   gate: 'self' | 'drillmaster' | 'owner'
   report: string[]
   skippable: 'self' | 'drillmaster' | 'owner' | null
-  update: 'patch' | 'minor' | 'major' | 'none' | null
   when: string | null
   labels: { name: string; description: string }[]
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
@@ -91,7 +90,7 @@ export interface StagedBand {
   level: string | null
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
-  changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  changes: { n: number; change: string; purpose: string; level: string }[]
   /** What Owner expects from the version it makes, or what to watch (issue #66). */
   note: string | null
   hand_in: {
@@ -356,7 +355,7 @@ export interface ChangeRow {
   note: string | null
   edits: WorkflowEdit[]
   /** The hand-in it applied, and its changes; no retrospective (issue #64). */
-  staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+  staged: { hand_in: number; changes: { change: string; purpose: string }[] } | null
 }
 
 /** How work went on a workflow version (issue #66). */

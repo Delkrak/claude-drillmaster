@@ -142,7 +142,7 @@ export interface BaseRecord {
    * The items an Owner's question names by its keys (D25), and its step when the keys name exactly
    * one item and one step: the step is named at query time, in the version that item was on then.
    */
-  asked?: { items: string[]; place?: { item: string; stage: number; step: number } }
+  asked?: { items: string[]; place?: { item: string } & ({ stage: number; step: number } | { guid: string }) }
   step?: StepPlace
   version?: string
   session?: string
@@ -405,9 +405,8 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             ...(event.level ? { level: event.level } : {}),
             reason: event.reason,
             note: event.staged?.note ?? null,
-            staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
+            staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
             ...(event.staged ? { hand_in: event.staged.hand_in } : {}),
-            go_through_step_guids: event.go_through ?? [],
           },
           { version: event.workflow.version },
         ),
@@ -419,7 +418,6 @@ function project(event: DrillmasterEvent): BaseRecord[] {
           ...(event.n !== undefined ? { n: event.n } : {}),
           ...(event.change !== undefined ? { change: event.change } : {}),
           ...(event.purpose !== undefined ? { purpose: event.purpose } : {}),
-          ...(event.open_items ? { open_items: event.open_items } : {}),
           on_version: event.on_version,
           ...(event.quote !== undefined ? { quote: event.quote } : {}),
           ...(event.ops ? { ops: event.ops } : {}),
@@ -448,22 +446,26 @@ function project(event: DrillmasterEvent): BaseRecord[] {
   }
 }
 
-/** The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <stage>.<step> | <last move>`. */
-const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (\d+)\.(\d+))?/
+/**
+ * The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <step GUID>`
+ * (round 33, D18), `<kind> <work item id> <stage>.<step>` (0.1, and keys before 0.29.0), or `<last move>`.
+ */
+const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/
 
 /** What an Owner's question's keys name (D25): its items, and its step when there is exactly one of each. */
 function askedOf(keys: readonly string[]): Partial<BaseRecord> {
   const named = keys.flatMap((key) => {
     const match = ITEM_QUESTION_KEY.exec(key)
     if (!match) return []
-    const stage = match[3] === undefined ? undefined : Number(match[3])
-    return [{ item: match[2]!, ...(stage !== undefined ? { stage, step: Number(match[4]) } : {}) }]
+    const atStep = match[1] !== 'item_abandon'
+    const place = !atStep ? undefined : match[3] !== undefined ? { stage: Number(match[3]), step: Number(match[4]) } : match[5] !== undefined ? { guid: match[5] } : undefined
+    return [{ item: match[2]!, ...(place ? { place } : {}) }]
   })
   if (!named.length) return {}
   const items = [...new Set(named.map((entry) => entry.item))]
-  const places = [...new Set(named.filter((entry) => entry.stage !== undefined).map((entry) => `${entry.item} ${entry.stage}.${entry.step}`))]
-  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.stage !== undefined) ? named[0]! : undefined
-  return { asked: { items, ...(only ? { place: { item: only.item, stage: only.stage!, step: only.step! } } : {}) } }
+  const places = [...new Set(named.filter((entry) => entry.place).map((entry) => `${entry.item} ${JSON.stringify(entry.place)}`))]
+  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.place) ? named[0]! : undefined
+  return { asked: { items, ...(only ? { place: { item: only.item, ...only.place! } } : {}) } }
 }
 
 function measuredFields(measured: readonly MeasureJudgement[], through: string | undefined) {

@@ -67,7 +67,8 @@ describe("Owner's pending questions", () => {
       expect.objectContaining({
         question: expect.stringMatching(/^Hand-in 1 of the staged change: 2 changes to the workflow, applied together as one version\. Does Owner approve hand-in 1\?/),
         header: 'Hand-in 1',
-        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint (open work items: redo)\n2. time it: see speed (open work items: go through)'),
+        // An old change's open_items is not read (round 33, D20).
+        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed\n'),
       }),
     ])
     expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep 1.2 has no rule.")

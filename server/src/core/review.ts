@@ -2,7 +2,6 @@ import type { DrillmasterEvent, GateSubmitted, LabelsChecked, LabelsNeeded, Posi
 import { sameKey, startKeyOf } from './issueKey.js'
 import { namesStepInFull, type OwnerWords } from './ownerWords.js'
 import type { ChatDecision, OwnerQuestion } from './questions.js'
-import { parseRef, stepName, stepPosition } from './refs.js'
 import type { WorkItemState } from './state.js'
 import { nextPosition, stepAt } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
@@ -15,7 +14,6 @@ export interface GateAnswer {
   accepted: boolean
   why: string
   rule: string | null
-  back_to?: Position | string
 }
 
 const formatCaptures = (trace: WorkTrace) =>
@@ -44,11 +42,10 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     '',
     `Work item ${item.work_item_id} (${item.issue}). Drillmaster gate of work step ${submission.stage}.${submission.step}: "${step.name}".`,
     ...(item.description ? [`What the work item is about: ${item.description}`] : []),
-    `The stage's purpose: ${workflow.stages[submission.stage - 1]?.purpose || 'not stated'}`,
+    `The stage's purpose: ${stageOfStep(workflow, step.guid)?.purpose || 'not stated'}`,
     `The work step's instruction to Agent: ${step.instruction || 'not stated'}`,
     `The work step requires reporting: ${step.report.length ? step.report.join('; ') : 'nothing extra'}.`,
     '',
-    ...ownerApprovedOnceLines(item, step.guid, itemEvents),
     'Rules this gate references:',
     ...(ruleLines.length ? ruleLines : ['- none']),
     '',
@@ -62,26 +59,13 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     ...(shownTraces.length ? shownTraces.map(formatTraceLine) : ['- none']),
     '',
     'Answer with JSON only, no prose around it:',
-    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>", "back_to": "<stage>.<step>"}',
+    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>"}',
     'Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule.',
-    'back_to is only for a rejection: the work step the work goes back to (this one or an earlier one).',
   ].join('\n')
 }
 
-/** At an Owner gate Drillmaster judges for Owner: what Owner approved there, and the update since. */
-function ownerApprovedOnceLines(item: WorkItemState, stepGuid: string, itemEvents: readonly DrillmasterEvent[]) {
-  if (!item.owner_gates_for_drillmaster.includes(stepGuid)) return []
-  const approvedAt = itemEvents.findLastIndex((event) => event.type === 'gate_verdict' && event.by === 'owner' && event.accepted && event.step_guid === stepGuid)
-  const approvedReport = itemEvents.slice(0, Math.max(approvedAt, 0)).findLast((event): event is GateSubmitted => event.type === 'gate_submitted' && event.step_guid === stepGuid)
-  const updates = itemEvents.slice(approvedAt + 1).filter((event) => event.type === 'work_item_updated')
-  return [
-    'This is an Owner gate that Owner approved before a workflow update sent the work item back through it, so you judge it for Owner.',
-    'Accept when what Owner approved still holds after the change and the rules are met; reject when the work now differs from what Owner approved in a way Owner would want to see.',
-    ...(approvedReport ? [`What Owner approved: ${JSON.stringify(approvedReport.text)}`] : []),
-    ...updates.map((event) => `- ${JSON.stringify(event)}`),
-    '',
-  ]
-}
+/** The stage a step is in, by the step's GUID (round 33, D18). */
+const stageOfStep = (workflow: WorkflowDocument, guid: string) => workflow.stages.find((stage) => stage.steps.some((step) => step.guid === guid))
 
 export const SKIP_REVIEW_KIND = 'skip'
 
@@ -134,16 +118,8 @@ export function readGateAnswer(workflow: WorkflowDocument, submission: GateSubmi
   if (gateAnswer.accepted) {
     return { verdict: { accepted: true, why: gateAnswer.why, rule: citedRule, ...nextPosition(workflow, submission.stage, submission.step) } }
   }
-  return { verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: backToThisOrEarlierStep(workflow, submission, gateAnswer.back_to), done: false } }
-}
-
-function backToThisOrEarlierStep(workflow: WorkflowDocument, submission: GateSubmitted, backTo: Position | string | undefined): Position {
-  const currentStep = { stage: submission.stage, step: submission.step }
-  const target = typeof backTo === 'string' ? stepPosition(parseRef(backTo, 'step').name) : backTo && typeof backTo.stage === 'number' ? { stage: backTo.stage, step: typeof backTo.step === 'number' ? backTo.step : 1 } : undefined
-  if (!target) return currentStep
-  const targetExists = stepAt(workflow, target.stage, target.step) !== undefined
-  const targetIsNotLater = target.stage < currentStep.stage || (target.stage === currentStep.stage && target.step <= currentStep.step)
-  return targetExists && targetIsNotLater ? target : currentStep
+  // A rejection keeps the item at the judged step: a gate never sends it back (round 33, D11).
+  return { verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: { stage: submission.stage, step: submission.step }, done: false } }
 }
 
 export const OWNER_WORDS_REVIEW_KIND = 'owner_words'

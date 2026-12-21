@@ -21,7 +21,7 @@ async function project() {
   const stage = (args: Record<string, unknown>) => app.callTool(DIR, 'workflow_stage', args)
   const add = async (change: string) => {
     await ownerAsksToStage(app, DIR)
-    const added = await stage({ action: 'add', change, purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: `Run npm test: ${change}.` }], open_items: 'redo' })
+    const added = await stage({ action: 'add', change, purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: `Run npm test: ${change}.` }] })
     if (added.isError) throw new Error(added.content[0]?.text)
   }
   const staged = async () => (await app.state(DIR)).staged

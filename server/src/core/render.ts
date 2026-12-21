@@ -173,7 +173,6 @@ export function renderResumed(args: {
   sessionStages: string
   inSession: (stage: WorkStage) => boolean
   outsideSession: boolean
-  update?: UpdateSummary
   move: Move
 }) {
   const { item } = args
@@ -198,14 +197,12 @@ export function renderResumed(args: {
     ...(item.key === null && item.status === 'active' ? ['', 'The work item has no key: it was started before keys. Set its key before you deliver: work_item_update({token, patch: {key}}), with its ticket\'s key (create the ticket, or ask Owner for its key).'] : []),
     '',
     renderSessionOutline(args.workflow, args.inSession, { stage: item.stage, step: item.step }),
-    ...(args.update ? ['', renderUpdate(args.update)] : []),
     '',
     where,
   ].join('\n')
 }
 
 export interface GateOutcome extends Partial<Move> {
-  update?: UpdateSummary
   verdict: 'accepted' | 'rejected' | 'pending' | 'superseded'
   by?: string
   rule?: string | null
@@ -221,7 +218,6 @@ export function renderGateOutcome(workflow: WorkflowDocument, outcome: GateOutco
     case 'accepted':
       return [
         `**Gate accepted** by ${outcome.by}${at}. ${outcome.why ?? ''}`.trim(),
-        ...(outcome.update ? ['', renderUpdate(outcome.update)] : []),
         '',
         renderMove(workflow, { ...outcome, next: outcome.next!, done: outcome.done ?? false }, resumeBy),
       ].join('\n')
@@ -298,25 +294,6 @@ export function renderWaitingForOwner(waiting: readonly { header: string; questi
   ].join('\n')
 }
 
-export interface UpdateSummary {
-  from_version: string
-  to_version: string
-  kept: string[]
-  went_through?: string[]
-  changes: string[]
-}
-
-export function renderUpdate(update: UpdateSummary) {
-  return [
-    `**The work item updated from workflow ${update.from_version} to ${update.to_version}** before this step, as the step allows.`,
-    `Kept as done: ${update.kept.length ? `step ${update.kept.join(', ')}` : 'no step'}. It resumes at the first step that changed or is still to do.`,
-    ...(update.went_through?.length ? [`Gone through, as Owner agreed for these changes: step ${update.went_through.join(', ')} (kept as done though changed, or added behind the work item).`] : []),
-    '',
-    'What changed:',
-    ...update.changes,
-  ].join('\n')
-}
-
 export interface SkipOutcome extends Partial<Move> {
   skip: 'accepted' | 'rejected' | 'pending'
   by?: string
@@ -324,7 +301,6 @@ export interface SkipOutcome extends Partial<Move> {
   why?: string
   stage: number
   step: number
-  update?: UpdateSummary
   note?: string
 }
 
@@ -334,7 +310,6 @@ export function renderSkipOutcome(workflow: WorkflowDocument, outcome: SkipOutco
     case 'accepted':
       return [
         `**Skipped** ${at} (${outcome.by}): ${outcome.why}`,
-        ...(outcome.update ? ['', renderUpdate(outcome.update)] : []),
         '',
         renderMove(workflow, { ...outcome, next: outcome.next!, done: outcome.done ?? false }, resumeBy),
       ].join('\n')

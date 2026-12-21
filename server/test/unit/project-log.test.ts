@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { JsonlStore, MemoryStore } from '../../src/adapters/stores.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { migrateEvent } from '../../src/core/feedback.js'
+import { legacyMigrateEvent } from '../../src/core/legacy/events.js'
 import { foldCounter, replay } from '../../src/core/state.js'
 import type { EventStore } from '../../src/ports.js'
 import { ProjectLog, readCounter } from '../../src/projectLog.js'
@@ -20,7 +20,7 @@ const staged = (id: string, at: string, base: string | null) => ev(id, at, { typ
 
 /** What a fresh read and fold of the store gives, in the form a JSONL read gives. */
 async function fresh(store: EventStore) {
-  const events = (await store.read(P)).map((event) => migrateEvent(JSON.parse(JSON.stringify(event))))
+  const events = (await store.read(P)).map((event) => legacyMigrateEvent(JSON.parse(JSON.stringify(event))))
   return { events, state: replay(events) }
 }
 

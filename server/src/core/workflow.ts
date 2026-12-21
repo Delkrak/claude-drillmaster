@@ -1,7 +1,9 @@
 import { z } from 'zod'
 import { CONDITION_KEYWORDS, InvalidCondition, LABEL_NAME, labelsOf, parseCondition } from './conditions.js'
 import { keyPatternRegExp } from './issueKey.js'
-import { inputsReadBy, isOldCondition, labelConditionOf, labelsOfInputs, type OldInput } from './labels.js'
+import { labelsOfInputs, type OldInput } from './labels.js'
+import { legacyIsOldCondition, legacyLabelConditionOf } from './legacy/conditionLabels.js'
+import { legacyStepWithoutUpdate } from './legacy/workflowSettings.js'
 import { InvalidPipeline, parsePipeline } from './logPipeline.js'
 import { currentMeasureName, isCountedMeasure, isOldMeasureName, OWNER_FRICTION } from './measures.js'
 import { guidFromSeed } from './refs.js'
@@ -12,8 +14,6 @@ export { bumpVersion, compareVersions, isMajorChange, toSemver } from './version
 export const GateKind = z.enum(['self', 'drillmaster', 'owner'])
 /** Who decides that a skippable step is skipped: Agent itself, Drillmaster, or Owner. */
 export const SkipDecider = z.enum(['self', 'drillmaster', 'owner'])
-/** How big a newer workflow version must be for a work item to update to it before this step. */
-export const UpdateLevel = z.enum(['patch', 'minor', 'major', 'none'])
 
 export const SEMVER = /^\d+\.\d+\.\d+$/
 export const WorkflowVersion = z.string().regex(SEMVER, 'a workflow version is major.minor.patch')
@@ -30,7 +30,6 @@ export const WorkStep = z.object({
   rules: z.array(z.string().regex(/^\S+ \S+$/, 'a rule reference is "<policy> <rule id>"')),
   report: z.array(z.string()),
   skippable: SkipDecider.optional(),
-  update: UpdateLevel.optional(),
   if: z.string().min(1).optional(),
 })
 
@@ -297,7 +296,7 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
   const objectiveMeasures: string[] = (document.objective?.measures ?? []).map(currentMeasureName)
   const measures: Record<string, any>[] = document.measures ?? []
   const labels = labelsOf_(document, oldInputs ?? oldMetrics, previous, guidFor)
-  const labelCondition = (text: unknown) => (typeof text === 'string' && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text)
+  const labelCondition = (text: unknown) => (typeof text === 'string' && legacyIsOldCondition(text) ? legacyLabelConditionOf(text, labels.converted) : text)
   const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment: Record<string, any>) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name)
   return {
     ...document,
@@ -313,8 +312,9 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument): Work
       ...(stage.if ? { if: labelCondition(stage.if) } : {}),
       guid: guidFor(stage.guid, earlierStage(stage.name)?.guid, `stage:${stage.name}`),
       purpose: stage.purpose ?? '',
+      // The step setting `update` went in 0.29.0 (round 33, D6): an old document's is dropped.
       steps: (stage.steps ?? []).map((step: Record<string, any>) => ({
-        ...step,
+        ...legacyStepWithoutUpdate(step),
         ...(step.if ? { if: labelCondition(step.if) } : {}),
         guid: guidFor(step.guid, earlierStep(stage.name, step.name)?.guid, `step:${stage.name}/${step.name}`),
         instruction: step.instruction ?? '',
@@ -390,4 +390,3 @@ function optionOriginOf(label: WorkItemLabel, earlier: WorkItemLabel | undefined
   return { ...origin, option_description: origin.option_description ?? optionDescription.trim(), instruction: origin.instruction ?? instruction }
 }
 
-export { inputsReadBy }

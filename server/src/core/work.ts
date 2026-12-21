@@ -4,7 +4,6 @@ import type { Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
 import { stepGuidAt, stepName } from './refs.js'
 import { findVersion, heldItemOf, type ProjectState, type WorkItemState } from './state.js'
-import { updateOnReaching, type ItemUpdate } from './updates.js'
 import type { WorkflowDocument, WorkStage, WorkStep } from './workflow.js'
 
 export { firstClosingOf, ITEM_MOVES, lastMoveOf } from './closing.js'
@@ -130,34 +129,15 @@ const BUILT_IN_STAGE: WorkStage = {
 /** A workflow as a work item runs it: one with no stages yet has the built-in step. */
 export const withBuiltInStep = (workflow: WorkflowDocument): WorkflowDocument => (workflow.stages.length ? workflow : { ...workflow, stages: [BUILT_IN_STAGE] })
 
-/** A work item runs on its own workflow version; it moves to a newer one only at an update step. */
 /**
- * The workflow version a work item runs on, as the work item sees it: an Owner gate that Owner
- * approved once, and that a workflow update sent the work item back through, is a Drillmaster gate.
- * A version with no stages has the built-in step.
+ * The workflow version a work item runs on: the newest, once Drillmaster brought it up to date
+ * (round 33, D1). A version with no stages has the built-in step.
  */
 export function workflowOfWorkItem(state: ProjectState, item: WorkItemState): WorkflowDocument {
   const found = findVersion(state, item.workflow_version)
   if (!found) throw new Error(`Work item ${item.work_item_id} runs on unknown workflow version ${item.workflow_version}`)
-  const workflow = withBuiltInStep(found)
-  const forDrillmaster = new Set(item.owner_gates_for_drillmaster)
-  const judgedByOwner = (step: WorkStep) => step.gate === 'owner' && !forDrillmaster.has(step.guid)
-  if (workflow.stages.every((stage) => stage.steps.every((step) => step.gate !== 'owner' || judgedByOwner(step)))) return workflow
-  return {
-    ...workflow,
-    stages: workflow.stages.map((stage) => ({
-      ...stage,
-      steps: stage.steps.map((step) => (step.gate !== 'owner' || judgedByOwner(step) ? step : { ...step, gate: 'drillmaster', instruction: `${OWNER_APPROVED_ONCE} ${step.instruction}`.trim() })),
-    })),
-  }
+  return withBuiltInStep(found)
 }
-
-/** What Agent reads at an Owner gate that Drillmaster now judges for Owner. */
-export const OWNER_APPROVED_ONCE =
-  'Owner approved this gate before a workflow update sent the work item back through it, so Drillmaster judges it for Owner this time: hand it in with one self check per rule, and Owner is not asked.'
-
-/** An update as a tool's answer tells it. */
-export const describeUpdate = (update: ItemUpdate) => ({ from_version: update.from.version, to_version: update.to.version, kept: update.kept, ...(update.went_through.length ? { went_through: update.went_through } : {}), changes: update.changes })
 
 export function stepAt(workflow: WorkflowDocument, stage: number, step: number): WorkStep | undefined {
   return workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)
@@ -271,7 +251,7 @@ export function applicabilityOf(workflow: WorkflowDocument, stageNumber: number,
   return { applies: true }
 }
 
-interface Walked {
+export interface Walked {
   position: { next: Position; done: boolean }
   skipped: { stage: number; step: number; why: string; after: { next: Position; done: boolean } }[]
   /** The labels the step it stops at waits for, when one of them decides whether it applies. */
@@ -279,7 +259,7 @@ interface Walked {
 }
 
 /** The walk from `from` past the steps whose stage's or step's `if` is false, stopping at one that applies or can't be told. */
-function walk(workflow: WorkflowDocument, from: { next: Position; done: boolean }, labels: LabelValues): Walked {
+export function walk(workflow: WorkflowDocument, from: { next: Position; done: boolean }, labels: LabelValues): Walked {
   const walked: Walked = { position: from, skipped: [], waitingFor: [] }
   while (walked.position.next.stage !== null && walked.position.next.step !== null) {
     const { stage, step } = walked.position.next
@@ -333,32 +313,17 @@ export interface MovedOn {
   next: Position
   done: boolean
   sessionDone: boolean
-  update?: ItemUpdate
   /** The labels the step it stops at can't be told without: a call that makes this move is refused. */
   waitingFor: LabelWait[]
 }
 
 /**
- * Moves a work item on to `from`: past the steps that don't apply to its labels, then through the
- * update the step it lands on asks for, and past the steps of the newer version that don't apply,
- * read in that version. `doneNow` are the GUIDs of the steps done with this move. An item that is
- * `alreadyThere` only checks for an update when its step no longer applies.
+ * Moves a work item on to `from`: past the steps that don't apply to its labels. A move never
+ * changes the item's workflow version: each open item is on the newest already (round 33, D1).
  */
-export function moveOn(state: ProjectState, item: WorkItemState, workflow: WorkflowDocument, from: { next: Position; done: boolean }, options: { doneNow?: readonly string[]; alreadyThere?: boolean } = {}): MovedOn {
+export function moveOn(_state: ProjectState, item: WorkItemState, workflow: WorkflowDocument, from: { next: Position; done: boolean }, _options: { doneNow?: readonly string[]; alreadyThere?: boolean } = {}): MovedOn {
   const first = skipStepsThatDontApply(workflow, item, from)
-  const reachedAnotherStep = !options.alreadyThere || first.events.length > 0
-  const update = reachedAnotherStep ? updateOnReaching(state, item, workflow, first.position.next, [...(options.doneNow ?? []), ...first.skippedGuids]) : undefined
-  if (!update) {
-    return { events: first.events, ...first.position, waitingFor: first.waitingFor, sessionDone: outsideSessionStages(workflow, item, first.position.next) }
-  }
-  const second = skipStepsThatDontApply(update.to, item, { next: update.next, done: update.done })
-  return {
-    events: [...first.events, update.event, ...second.events],
-    ...second.position,
-    update,
-    waitingFor: second.waitingFor,
-    sessionDone: outsideSessionStages(update.to, item, second.position.next),
-  }
+  return { events: first.events, ...first.position, waitingFor: first.waitingFor, sessionDone: outsideSessionStages(workflow, item, first.position.next) }
 }
 
 /** The steps a move skipped because their `if` wasn't met, with why. */
@@ -378,7 +343,6 @@ export function describeMove(moved: MovedOn) {
     session_done: moved.sessionDone,
     ...(skipped.length ? { skipped_by_condition: skipped } : {}),
     ...(moved.waitingFor.length ? { waiting_for_labels: moved.waitingFor.map(describeWait) } : {}),
-    ...(moved.update ? { update: describeUpdate(moved.update) } : {}),
   }
 }
 
@@ -666,7 +630,10 @@ export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { 
   const skipped = verdict.accepted ? nextPosition(workflow, stage, stepNumber) : { next: { stage, step: stepNumber }, done: false }
   const moved = verdict.accepted ? moveOn(state, item, workflow, skipped, { doneNow: [stepGuidAt(workflow, stage, stepNumber)!] }) : undefined
   return {
-    events: [{ type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, stage, stepNumber), ...verdict, ...skipped }, ...(moved?.events ?? [])],
+    events: [
+      { type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, stage, stepNumber), ...verdict, ...skipped, ...(item.pending_skip ? { submitted_event: item.pending_skip.event } : {}) },
+      ...(moved?.events ?? []),
+    ],
     answer: {
       skip: verdict.accepted ? 'accepted' : 'rejected',
       by: verdict.by,
@@ -768,10 +735,12 @@ export function summaryOf(events: readonly DrillmasterEvent[], workItemId: strin
   const handedIn = new Map<string, string>()
   let summary: string | undefined
   const skipped: string[] = []
+  // A step by its GUID, so a hand-in and its verdict match across versions (round 33, D18).
+  const keyOf = (event: { stage: number; step: number; step_guid?: string }) => event.step_guid || stepName(event.stage, event.step)
   for (const event of events) {
     if (!('work_item_id' in event) || event.work_item_id !== workItemId) continue
-    if (event.type === 'gate_submitted') handedIn.set(stepName(event.stage, event.step), event.text)
-    if (event.type === 'gate_verdict' && event.accepted) summary = handedIn.get(stepName(event.stage, event.step)) ?? summary
+    if (event.type === 'gate_submitted') handedIn.set(keyOf(event), event.text)
+    if (event.type === 'gate_verdict' && event.accepted) summary = handedIn.get(keyOf(event)) ?? summary
     if (event.type === 'step_skip_decided' && event.accepted) skipped.push(`- step ${stepName(event.stage, event.step)}: ${event.why}`)
   }
   if (summary !== undefined) return summary

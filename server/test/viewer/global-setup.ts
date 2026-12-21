@@ -107,7 +107,7 @@ export default async function setup() {
         name: 'review',
         purpose: 'Owner accepts the change',
         // Owner looks only at a change that is large or that users see: the gate before it is refused until the labels tell which.
-        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', update: 'minor', if: 'large or docs' }],
+        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', if: 'large or docs' }],
       },
     ],
     // Labels Agent reports, which Drillmaster checks; no item reports breaking.
@@ -127,7 +127,7 @@ export default async function setup() {
   // The project's own keys: GitHub issues of this repository only.
   // Applied by 0.24 (issue #66): the version has a scoreboard and a note.
   const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*', experiments: [] }
-  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n', open_items: 'go_through' }], note: 'no more refused keys' } })
+  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n' }], note: 'no more refused keys' } })
 
   const call = async (args: Record<string, unknown>) => {
     const { name, arguments: toolArgs } = workToolCall('work_item_report', args)

@@ -322,7 +322,6 @@ function partsOf(workflow: WorkflowDocument) {
     instruction: step.instruction,
     gate: step.gate,
     ...(step.skippable ? { skippable: step.skippable } : {}),
-    ...(step.update ? { update: step.update } : {}),
     ...(step.if ? { if: step.if } : {}),
     report: step.report,
     rules: step.rules.map((ruleRef) => {

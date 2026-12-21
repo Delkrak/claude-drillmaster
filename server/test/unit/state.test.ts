@@ -33,9 +33,8 @@ describe('folding events', () => {
       stageAsk: null,
       latestStagingEvent: null,
       ignoredStaging: [],
+      ignoredItemEvents: [],
       handIns: 0,
-      goThrough: {},
-      goThroughVersions: [],
       transcriptMarks: {},
     })
   })

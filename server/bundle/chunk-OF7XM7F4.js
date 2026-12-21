@@ -128,7 +128,7 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.28.2";
+var VERSION = "0.29.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";

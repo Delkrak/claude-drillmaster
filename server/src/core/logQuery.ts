@@ -179,7 +179,7 @@ interface Matched {
 }
 
 /** Fields `named` shows under another name (D32). */
-const SHOWN_NAMES: Readonly<Record<string, string>> = { target_stage_guid: 'target_stage', kept_step_guids: 'kept_steps', go_through_step_guids: 'go_through_steps', work_item_ids: 'work_items' }
+const SHOWN_NAMES: Readonly<Record<string, string>> = { target_stage_guid: 'target_stage', kept_step_guids: 'kept_steps', work_item_ids: 'work_items' }
 
 /** Runs a query on one snapshot of the log. Refusals throw QueryRefused, with words for Agent. */
 export function queryLog(log: QueryLog, query: LogQuery) {
@@ -279,7 +279,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
         // An Owner's question names its items by its keys; one the state doesn't know is dropped (D25).
         itemIds = [...new Set([...base.item_ids, ...base.asked.items.filter((id) => log.state.workItems[id] !== undefined)])]
         const place = base.asked.place
-        if (place && log.state.workItems[place.item]) stepBase = { step: { stage: place.stage, step: place.step, resolve: true }, version: itemVersionAt(events, index, place.item) }
+        if (place && log.state.workItems[place.item]) stepBase = { step: 'guid' in place ? { guid: place.guid } : { stage: place.stage, step: place.step, resolve: true }, version: itemVersionAt(events, index, place.item) }
       }
       const match = matches(base, itemIds, stepBase)
       if (!match) continue
@@ -579,7 +579,7 @@ function contextOf(log: QueryLog) {
       delete fields.target_stage_guid
       fields.target_stage = guid ? stageLabel(guid, base.version) : null
     }
-    for (const key of ['kept_step_guids', 'go_through_step_guids'] as const) {
+    for (const key of ['kept_step_guids'] as const) {
       if (!(key in fields)) continue
       const guids = fields[key] as string[]
       delete fields[key]

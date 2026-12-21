@@ -111,7 +111,7 @@ A sub-item is part of the item above it. It has the same status square.
 
 ### Forced upgrade
 
-- 🟧 **D1. One function, `bringUpToDate`, moves items to the newest version.** It runs inside the
+- 🟩 **D1. One function, `bringUpToDate`, moves items to the newest version.** It runs inside the
   project lock.
   - It moves each item that is not delivered and not abandoned. A stopped item also moves.
   - For each item on an older version, it writes one `work_item_updated` event.
@@ -124,7 +124,7 @@ A sub-item is part of the item above it. It has the same status square.
     older plugin writes events. Issue #96 makes this a general feature.
   - A call that only reads (for example `work_item_find`) now takes the lock. It can write
     `work_item_updated` events. This is correct.
-- 🟧 **D2. Where the item goes.** One pure function, `placeItem`, calculates this.
+- 🟩 **D2. Where the item goes.** One pure function, `placeItem`, calculates this.
   - The own step is in the new version (same GUID): the item stays on it. The step can have a
     new number.
   - The new version removed the own step: Drillmaster finds the steps that the item completed
@@ -147,7 +147,7 @@ A sub-item is part of the item above it. It has the same status square.
     not reported stops the item at that step, as today (`waiting_for_labels`).
   - When the active step stays, passed and skipped steps that are still in the new version stay
     passed and skipped. Steps are never sent back, except in the removed-step case above.
-- 🟧 **D3. An upgrade resets the active step** (Q4).
+- 🟩 **D3. An upgrade resets the active step** (Q4).
   - The active step is the step that the item works on: the head of the redo queue (D9), or else
     the own step of the item.
   - A waiting hand-in or skip on the active step is always withdrawn. This is also true when the
@@ -157,7 +157,7 @@ A sub-item is part of the item above it. It has the same status square.
   - Owner's old yes at the active step stays valid. When Agent hands in again, the Owner gate uses
     it, as today.
   - The `work_item_updated` event and the answer to Agent show the withdrawn work.
-- 🟧 **D4. Two machines.** The fold has the final decision about the place of an item.
+- 🟩 **D4. Two machines.** The fold has the final decision about the place of an item.
   - The new `work_item_updated` event has: `from_version`, `to_version`,
     `from_step_guid`, `resumes_at` (with the GUID), `kept`, `done`, and the withdrawn work.
   - The fold calls `placeItem` again on the item as the fold has it. The event fields are a
@@ -210,7 +210,7 @@ A sub-item is part of the item above it. It has the same status square.
     got the line for which version. After a restart, the line can come one time more. The line
     does not set `told_version`. Calls of subagents do not get the line.
     The hook payload identifies them by `agent_id` (V3 checks this).
-- 🟧 **D6. The old settings are removed.**
+- 🟩 **D6. The old settings are removed.**
   - New calls with `update` on a step or `open_items` on a change are refused. The refusal tells
     why. The tool texts, the skills and the viewer do not show these settings any more.
   - Old workflow documents, versions and events still fold. A staged change from before this
@@ -383,7 +383,7 @@ A sub-item is part of the item above it. It has the same status square.
   - A step before the item that was never done shows why: "passed over by goto", "added in
     26.0.0", or "moved before the item in 26.0.0".
   - The timeline shows each upgrade, redo and goto. A goto shows Owner's words.
-- 🟧 **D18. Compare steps by GUID** where the history of an item can cross versions:
+- 🟩 **D18. Compare steps by GUID** where the history of an item can cross versions:
   - the test of the waiting gate in `judgeDrillmasterGate`. After the review, it compares the event
     id in `pending_gate` with the id of the judged hand-in (`submitted_event`). A hand-in of the
     same step after an upgrade is a different hand-in. `judgeSkip` does the same. After the lock,
@@ -404,7 +404,7 @@ A sub-item is part of the item above it. It has the same status square.
 
 ### Clean-up
 
-- 🟧 **D20. Remove the old code. Keep only the legacy folder** (Q14).
+- 🟩 **D20. Remove the old code. Keep only the legacy folder** (Q14).
   - Remove the step setting `update`: the schema, the checks, the texts and the viewer parts.
   - Remove the change setting `open_items`: the schema, the checks, the stage review prompt and the
     Changes page.
@@ -474,10 +474,10 @@ A sub-item is part of the item above it. It has the same status square.
 
 We write each test before the code that it checks.
 
-- 🟧 **T1. The real case.** An item is at 2.3 on version 22. The workflow is at 26. A hand-in was
+- 🟩 **T1. The real case.** An item is at 2.3 on version 22. The workflow is at 26. A hand-in was
   rejected. The item moves to 26 immediately, at the same step. The gate judges with the text of
   26.
-- 🟧 **T2. Placement** (unit test of `placeItem`): a step with a new number; a changed step; a
+- 🟩 **T2. Placement** (unit test of `placeItem`): a step with a new number; a changed step; a
   removed step, with and without an earlier completed step that both versions have, and Owner
   approves again after it; old 1, 2, 3 and new 2, 1 (the item does 2 and then 1 again); old 1,
   2, (3: here), 4 and new 1, 4, 2, 3 (step 4 shows "moved before the item"); a step first done in
@@ -486,7 +486,7 @@ We write each test before the code that it checks.
   example (old 1, 2, 3, 4, 5; new 5, 1, 4); an item that is ready to deliver with a step added at
   the end; 0.1; more than one version at a time; a false `if` and a label that is not reported at
   the new place.
-- 🟧 **T3. Reset of the active step**: a waiting Drillmaster gate, Owner gate and skip are
+- 🟩 **T3. Reset of the active step**: a waiting Drillmaster gate, Owner gate and skip are
   withdrawn, also when the step did not change; the new version comes before and during the
   review; Owner's old yes stays valid; a withdrawn hand-in is not a rejection; Agent hands in the
   same step again during the review, and the old verdict has no effect.
@@ -502,7 +502,7 @@ We write each test before the code that it checks.
   writes an update that sorts before its version; an update sorts before a hand-in with an old
   envelope version, and the hand-in is withdrawn; the incremental fold gives the same state as
   `replay`.
-- 🟧 **T6. Old data**: the recorded full log (events before
+- 🟩 **T6. Old data**: the recorded full log (events before
   0.29.0) gives the same state as before, except the removed fields. This includes events whose
   envelope version is different from the item version, or missing. Workflows with `update`, and a
   staged change with `open_items`, still apply. Each reader of D20 gets old events in the new form.

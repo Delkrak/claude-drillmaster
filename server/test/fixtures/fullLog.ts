@@ -6,6 +6,7 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
 import type { UsageBucket } from '../../src/core/tokens.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { workflowOfWorkItem } from '../../src/core/work.js'
 import type { ReviewRequest } from '../../src/ports.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, tempDir, testPorts } from '../helpers.js'
 
@@ -18,7 +19,7 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf,
  * The workflow (1.0.0): stage 1 "build": 1.1 "reproduce the bug" (self gate, test 1.1, only when
  * `bug`), 1.2 "run the tests" (self gate, test 1.1, skippable by Owner), 1.3 "say what the PR
  * changes" (Drillmaster gate, test 1.1 and pr 1.1); stage 2 "review": 2.1 "Owner approves" (Owner
- * gate, test 1.1 and pr 1.1, takes minor updates). Labels `bug` and `ui`; one judged measure.
+ * gate, test 1.1 and pr 1.1). Labels `bug` and `ui`; one judged measure.
  * Version 2.0.0 (staged and applied below) puts step "write the plan" first in stage 1, so every
  * step of stage 1 is renumbered: "run the tests" is 1.3 there.
  *
@@ -44,8 +45,9 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf,
  *   #3, and it is abandoned.
  * - moved (#5, started by a call with no session, then sD): its title is changed
  *   (work_item_update, work_item_edited); two input_set events, one with goes_back, appended (no
- *   tool sets inputs now); 1.2 and 1.3 pass on 1.0.0, and the move to 2.1 updates it to 2.0.0
- *   (work_item_updated), back to the new step 1.1; then on to 2.1, Owner approves; delivered.
+ *   tool sets inputs now); 1.2 passes on 1.0.0; at 1.3, the apply of 2.0.0 moves it to 2.0.0 at
+ *   once (work_item_updated, round 33), on its step "say what the PR changes", now 1.4; then 1.4
+ *   and 2.1 pass, Owner approves; delivered.
  * - plain (#6, sF, on 2.0.0): a gate refused for a label not reported (labels_needed on the item),
  *   then through every step; delivered.
  *   moved and plain are delivered between the two retrospectives.
@@ -78,7 +80,7 @@ export const FULL_LOG_WORKFLOW: WorkflowDocument = migrateWorkflow({
         step(3, 'say what the PR changes', { gate: 'drillmaster', rules: ['test 1.1', 'pr 1.1'] }),
       ],
     },
-    { n: 2, name: 'review', purpose: 'Owner accepts the change', steps: [step(1, 'Owner approves', { gate: 'owner', rules: ['test 1.1', 'pr 1.1'], update: 'minor' })] },
+    { n: 2, name: 'review', purpose: 'Owner accepts the change', steps: [step(1, 'Owner approves', { gate: 'owner', rules: ['test 1.1', 'pr 1.1'] })] },
   ],
   policies: [
     { name: 'test', rules: [{ id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
@@ -367,7 +369,7 @@ export async function fullLog(): Promise<FullLog> {
   // ---- staging: handed in, sent back, an ignored event, handed in again, approved and applied
   await ownerAsksToStage(app, DIR, 'owner')
   const PLAN_FIRST = { op: 'add_step', stage: '1', after: '0', step: { name: 'write the plan', instruction: 'Write the plan in the PR.', gate: 'self', rules: [], report: [] } }
-  await ok('owner', 'workflow_stage', { action: 'add', change: 'plan first', purpose: 'Owner sent #1 back', ops: [PLAN_FIRST], open_items: 'redo' })
+  await ok('owner', 'workflow_stage', { action: 'add', change: 'plan first', purpose: 'Owner sent #1 back', ops: [PLAN_FIRST] })
   await mark('changeStaged', (event) => event.type === 'change_staged')
   ports.reviewer.enqueue('stage_review', reviewOf())
   await ok('owner', 'workflow_stage', { action: 'hand_in' })
@@ -387,11 +389,15 @@ export async function fullLog(): Promise<FullLog> {
   since = await count()
   await decide((question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))
   await mark('handInApproved', (event) => event.type === 'stage_decided' && event.approved, since)
+  // #5 passes 1.2 on 1.0.0, so it has verdicts on both versions.
+  await gate('sD', moved.token, '1.2', ['test 1.1'])
   const applied = await ok('owner', 'workflow_stage', { action: 'apply' })
   if (applied.workflow_version !== '2.0.0') throw new Error(`fullLog: the change was to make 2.0.0, not ${applied.workflow_version}`)
   await mark('workflowChanged', (event) => event.type === 'workflow_changed' && event.staged)
+  // The apply moved the open item #5 to 2.0.0 at once, on its step (round 33, D1).
+  await mark('renumberingUpdate', (event) => event.type === 'work_item_updated' && event.work_item_id === moved.id)
 
-  // ---- moved (#5, sD): edited, inputs, updated to 2.0.0 at 2.1
+  // ---- moved (#5, sD): edited, inputs, then through 2.0.0
   await ok('sD', 'work_item_update', { token: moved.token, patch: { title: 'export the CSV with a header row' }, why: 'Owner named it so' })
   await mark('edited', (event) => event.type === 'work_item_edited')
   // No tool sets inputs now (labels took their place): two appended as an older server wrote them,
@@ -399,7 +405,7 @@ export async function fullLog(): Promise<FullLog> {
   {
     const item = (await app.state(DIR)).workItems[moved.id]!
     const at = { stage: item.stage, step: item.step }
-    const stepGuid = FULL_LOG_WORKFLOW.stages[item.stage! - 1]!.steps[item.step! - 1]!.guid
+    const stepGuid = workflowOfWorkItem(await app.state(DIR), item).stages[item.stage! - 1]!.steps[item.step! - 1]!.guid
     const kept = [...item.passed_step_guids, ...item.skipped_step_guids, ...item.condition_skipped_step_guids]
     const base = { type: 'input_set', work_item_id: moved.id, ...at, step_guid: stepGuid, name: 'audience', by: 'agent' }
     await ports.store.append(project, { id: 'old_input_1', at: later(await lastAt()), ...base, value: 'internal', explanation: 'only the team reads the export' } as DrillmasterEvent)
@@ -407,15 +413,7 @@ export async function fullLog(): Promise<FullLog> {
     marks.inputSet = 'old_input_1'
     marks.inputSetGoesBack = 'old_input_2'
   }
-  await gate('sD', moved.token, '1.2', ['test 1.1'])
-  ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  const updated = await gate('sD', moved.token, '1.3', ['test 1.1', 'pr 1.1'])
-  if (updated.update?.to_version !== '2.0.0') throw new Error(`fullLog: #5 was to update to 2.0.0: ${JSON.stringify(updated)}`)
-  await mark('renumberingUpdate', (event) => event.type === 'work_item_updated' && event.work_item_id === moved.id)
-  // Every step of stage 1 moved, so the item does stage 1 again on 2.0.0: the plan, then "run the
-  // tests" as 1.3 ("reproduce the bug", 1.2, is skipped by its condition), then 1.4.
-  await gate('sD', moved.token, '1.1', [])
-  await gate('sD', moved.token, '1.3', ['test 1.1'])
+  // Every step of stage 1 moved: "say what the PR changes" is 1.4 on 2.0.0, and the item is there.
   ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
   await gate('sD', moved.token, '1.4', ['test 1.1', 'pr 1.1'])
   await ownerGate('sD', moved.token, '2.1')

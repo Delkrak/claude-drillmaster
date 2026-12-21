@@ -158,7 +158,8 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     }
     if (event.type === 'work_item_updated') {
       const updated = items.get(event.work_item_id)
-      if (updated) updated.workflowVersion = event.to_version
+      // An update to a version that is not newer changes nothing (round 33, D4).
+      if (updated && compareVersions(toSemver(event.to_version), updated.workflowVersion) > 0) updated.workflowVersion = toSemver(event.to_version)
       continue
     }
     if (event.type === 'work_item_edited') {

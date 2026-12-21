@@ -161,7 +161,7 @@ export async function stageAndApply(
   app: ToolCaller & Parameters<typeof ownerDecides>[0],
   reviewer: Pick<ScriptedReviewer, 'enqueue'>,
   dir: string,
-  changes: { change: string; purpose?: string; ops: unknown[]; open_items?: 'redo' | 'go_through' }[],
+  changes: { change: string; purpose?: string; ops: unknown[] }[],
   options: { measure?: string; sessionId?: string } = {},
 ) {
   const call = async (args: Record<string, unknown>) => {
@@ -172,7 +172,7 @@ export async function stageAndApply(
   // A yes stages one change: Owner asks for each.
   for (const change of changes) {
     await ownerAsksToStage(app, dir, options.sessionId)
-    await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops, open_items: change.open_items ?? 'redo' })
+    await call({ action: 'add', change: change.change, purpose: change.purpose ?? 'p', ops: change.ops })
   }
   reviewer.enqueue('stage_review', reviewOf(options.measure))
   await call({ action: 'hand_in' })

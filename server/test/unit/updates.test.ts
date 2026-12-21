@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { applyWorkflowOps } from '../../src/core/retro.js'
-import { describeWorkflowChange, levelBetween, stepUnchanged } from '../../src/core/updates.js'
+import { describeWorkflowChange, stepUnchanged } from '../../src/core/updates.js'
 import { migrateWorkflow } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const guidOf = (stage: number, step: number) => WORKFLOW_3.stages[stage - 1]!.steps[step - 1]!.guid
 
 describe('what an update compares', () => {
-  it('names the highest part of the version that changed', () => {
-    expect(levelBetween('3.0.0', '4.0.0')).toBe('major')
-    expect(levelBetween('3.0.0', '3.2.0')).toBe('minor')
-    expect(levelBetween('3.0.0', '3.0.1')).toBe('patch')
-    expect(levelBetween('3.0.0', '3.0.0')).toBeNull()
+  it('reads no step setting update: two old versions that differ only in it have the same step (round 33, D20)', () => {
+    const withUpdate = (update: string, version: string) => {
+      const workflow = structuredClone(WORKFLOW_3) as unknown as { version: string; stages: { steps: Record<string, unknown>[] }[] }
+      workflow.version = version
+      workflow.stages[0]!.steps[0]!.update = update
+      return migrateWorkflow(workflow)
+    }
+    const minor = withUpdate('minor', '3.0.0')
+    expect(minor.stages[0]!.steps[0]).not.toHaveProperty('update')
+    expect(stepUnchanged(minor, withUpdate('none', '3.1.0'), guidOf(1, 1))).toBe(true)
   })
 
   it('counts a change to the step, its stage or the policy of its rules as a change, and nothing else', () => {

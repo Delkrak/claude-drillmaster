@@ -59,7 +59,7 @@ describe('records of the full log', () => {
     const onOne = moved.filter((record) => record.version === '1.0.0').map((record) => record.step)
     const onTwo = moved.filter((record) => record.version === '2.0.0').map((record) => record.step)
     expect(onOne).toContain('1.2 run the tests')
-    expect(onTwo).toContain('1.3 run the tests')
+    expect(onTwo).toContain('1.4 say what the PR changes')
   })
 
   it('an event with numbers alone is named by its numbers', () => {

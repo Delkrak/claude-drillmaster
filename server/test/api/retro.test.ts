@@ -130,15 +130,15 @@ describe('the improvement loop', () => {
 
   it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
-    const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE], open_items: 'redo' })
-    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major', open_items: 'redo' }], staged_on: '0.0.0', after_version: '1.0.0' })
+    const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE] })
+    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major' }], staged_on: '0.0.0', after_version: '1.0.0' })
     // Staged right after a retrospective, it names none: the two flows keep no link (issue #64).
     expect(build.value).not.toHaveProperty('retrospectives')
     // A yes stages one change: Owner asks for each.
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
-    await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }], open_items: 'go_through' })
+    await tool('workflow_stage', { action: 'add', change: 'measure time too', purpose: 'see speed', ops: [{ op: 'set_objective', measures: ['owner friction', 'minutes_per_item'] }] })
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
-    expect((await tool('workflow_stage', { action: 'add', change: 'broken', purpose: 'x', ops: [{ op: 'remove_stage', stage: '9' }], open_items: 'redo' })).value).toMatch(/Change 3 \("broken"\) doesn't apply: There is no stage 9/)
+    expect((await tool('workflow_stage', { action: 'add', change: 'broken', purpose: 'x', ops: [{ op: 'remove_stage', stage: '9' }] })).value).toMatch(/Change 3 \("broken"\) doesn't apply: There is no stage 9/)
     expect((await tool('workflow_stage', { action: 'show' })).value.changes.map((change: any) => change.change)).toEqual(['add a build stage whose first step runs the tests', 'measure time too'])
   })
 
@@ -153,7 +153,8 @@ describe('the improvement loop', () => {
       expect.objectContaining({ header: 'Workflow 1.0.0', question: expect.stringMatching(/^Hand-in 1 of the staged change, which makes workflow 1\.0\.0: 2 changes.*Does Owner approve workflow 1\.0\.0 \(hand-in 1\)\?/) }),
     ])
     const reviewPrompt = reviewer.requests.find((r) => r.kind === 'stage_review')!.prompt
-    expect(reviewPrompt).toContain('measure time too (go through)')
+    expect(reviewPrompt).toContain('2. measure time too: see speed')
+    expect(reviewPrompt).not.toMatch(/go through|redo/)
     // The stage review sees the changes on their own, not a retrospective's findings (issue #64).
     expect(reviewPrompt).not.toMatch(/retrospective findings|outside a retrospective/)
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/has not approved workflow 1\.0\.0 \(hand-in 1\)/)
@@ -175,7 +176,7 @@ describe('the improvement loop', () => {
       hand_in: 2,
       workflow_version: '1.0.0',
       level: 'major',
-      changes: [{ change: 'add a build stage whose first step runs the tests', open_items: 'redo' }],
+      changes: [{ change: 'add a build stage whose first step runs the tests' }],
       version_note: 'Owner stops asking for the tests',
     })
     expect(applied.value).not.toHaveProperty('experiment')

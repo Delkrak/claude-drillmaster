@@ -52,7 +52,8 @@ describe("D25: Owner's questions name their work item", () => {
 
   it('an abandon reading names the abandoned item; a reading over two items names both and no step', () => {
     const abandon = run({ kinds: ['owner_question'], items: [log.items.abandoned.key] }).records
-    expect(abandon.map((record) => record.id)).toContain('ev_267')
+    const abandonReading = log.events.find((event) => event.type === 'owner_words_judged' && event.judged.some((judged) => judged.question.startsWith('item_abandon ')))!
+    expect(abandon.map((record) => record.id)).toContain(abandonReading.id)
     const two = run({ kinds: ['owner_question'], ids: ['ev_104'] }).records[0]!
     expect(two.items.sort()).toEqual([`${log.items.gated.key} (${log.items.gated.id})`, `${log.items.skipped.key} (${log.items.skipped.id})`].sort())
     expect(two.step).toBeUndefined()
@@ -243,10 +244,10 @@ describe('D32: a text search says where it matched', () => {
     const [hidden] = run({ kinds: ['change_staged'], text: 'Write' }).records
     expect(hidden!.matched_in).toContain('ops')
     expect(hidden).not.toHaveProperty('ops')
-    const [shown] = run({ kinds: ['change_staged'], text: 'redo' }).records
-    expect(shown!.matched_in).toEqual(['open_items'])
-    const [both] = run({ kinds: ['change_staged'], text: 'redo Write' }).records
-    expect(both!.matched_in).toEqual(expect.arrayContaining(['open_items', 'ops']))
+    const [shown] = run({ kinds: ['change_staged'], text: 'Owner sent' }).records
+    expect(shown!.matched_in).toEqual(['purpose'])
+    const [both] = run({ kinds: ['change_staged'], text: 'Owner Write' }).records
+    expect(both!.matched_in).toEqual(expect.arrayContaining(['purpose', 'ops']))
   })
 
   it('names a field by the name the record shows, and is absent without text', () => {

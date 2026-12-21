@@ -36,11 +36,13 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, handInName, handInVersion, namesVersion, stagedAskEffect } from './core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion, stagedAskEffect } from './core/stage.js'
+import { upgradeEventsOf } from './core/placement.js'
+import { legacyOpsHoldUpdate, legacyRefusalOfRemovedSetting } from './core/legacy/workflowSettings.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
 import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
-import { InvalidReference, parseRef, refOfGuid, resolveRef, stepPosition } from './core/refs.js'
+import { InvalidReference, parseRef, refOfGuid, resolveRef, stepGuidAt, stepPosition } from './core/refs.js'
 import * as render from './core/render.js'
 import {
   buildGatePrompt,
@@ -218,17 +220,16 @@ const RetroArgs = z
   .refine((args) => (args.analysis === undefined) === (args.proposals === undefined), 'Record a retrospective with both analysis and proposals: workflow_retrospective({retro_id, analysis, proposals}).')
   .refine((args) => args.retro_id !== undefined || args.analysis === undefined, 'Name the retrospective you record: workflow_retrospective({retro_id, analysis, proposals}).')
 
-const OpenItemsArg = z.enum(['redo', 'go_through'])
 const ChangeNumber = z.number().int().positive()
 const OpsArg = z.array(z.unknown()).min(1)
-const PATCHED_FIELDS = ['change', 'purpose', 'ops', 'open_items'] as const
+const PATCHED_FIELDS = ['change', 'purpose', 'ops'] as const
 /** What a patch of one staged change changes: only the fields it gives. */
 const PatchArg = z
-  .object({ change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional(), open_items: OpenItemsArg.optional() })
+  .object({ change: z.string().min(1).optional(), purpose: z.string().min(1).optional(), ops: OpsArg.optional() })
   .strict()
   .refine((patch) => Object.keys(patch).length > 0, `A patch changes at least one of ${PATCHED_FIELDS.slice(0, -1).join(', ')} and ${PATCHED_FIELDS.at(-1)}.`)
 const StageArgs = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg, open_items: OpenItemsArg }).strict(),
+  z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg }).strict(),
   z.object({ action: z.literal('patch'), n: ChangeNumber, patch: PatchArg }).strict(),
   z.object({ action: z.literal('remove'), n: ChangeNumber }).strict(),
   z.object({ action: z.literal('show') }).strict(),
@@ -240,7 +241,7 @@ const StageArgs = z.discriminatedUnion('action', [
 ])
 type StageArgs = z.infer<typeof StageArgs>
 
-const PATCH_CALL = 'workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?, open_items?}})'
+const PATCH_CALL = 'workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?}})'
 
 /**
  * Why a call the tools took before 0.15 is refused, giving the call to make now (issue #39): no
@@ -490,12 +491,12 @@ export const TOOLS: ToolDefinition[] = [
     description: [
       "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
-      '- add {change, purpose, ops, open_items}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), its workflow operations, and what it means for open work items: "redo" (they go back through the steps it touched, at a step that allows the update) or "go_through" (they take it at their next step and keep the steps they passed). Ask Owner which, when it is not clear.',
+      '- add {change, purpose, ops}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), and its workflow operations. Once the version applies, each open work item moves to it at once, on its step.',
       "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
-      '- patch {n, patch: {change?, purpose?, ops?, open_items?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
+      '- patch {n, patch: {change?, purpose?, ops?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. An edit that makes a later change point at another stage, step or rule than before is refused, naming the changes to fix.',
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
-      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing, the open work items it makes wait). Show Owner the changes, the note and the review. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
+      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, the note and the review. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
       '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
       '- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note.',
       "- note {text}: the version's note: what Owner expects from it, or what to watch, in Owner's words. Set it only when Owner gives one; \"\" removes it. It withdraws a hand-in, as an edit does.",
@@ -513,7 +514,6 @@ export const TOOLS: ToolDefinition[] = [
         change: { type: 'string', description: 'add: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
         purpose: { type: 'string', description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
         ops: { type: 'array', items: { type: 'object' }, description: 'add: the workflow operations that make the change, in order.' },
-        open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'add: what the change means for open work items.' },
         patch: {
           type: 'object',
           description: 'patch: what changes in change n, at least one field; the fields it leaves out stay as they are.',
@@ -521,7 +521,6 @@ export const TOOLS: ToolDefinition[] = [
             change: { type: 'string', description: 'The change in one line, in Owner\'s words where you can. Markdown, one line.' },
             purpose: { type: 'string', description: `The impediment it removes or the better way it delivers. ${MARKDOWN}` },
             ops: { type: 'array', items: { type: 'object' }, description: 'All the workflow operations that make the change, in order: they replace its operations.' },
-            open_items: { type: 'string', enum: ['redo', 'go_through'], description: 'What the change means for open work items.' },
           },
         },
         changes: {
@@ -557,7 +556,7 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'work_item_resume',
     description:
-      'Takes up an open work item in a later session, where it was left: by its key, or by its work item id (exactly one of them). Returns a new agent_token, which voids the earlier one, and the step to do in full. If the step allows an update and the workflow changed since, the work item moves to the latest version first. target_stage: the last stage this session works on, as Owner asked, named in the version the work item is on once resumed: when it moves to the latest version, as workflow_get lists them.',
+      'Takes up an open work item in a later session, where it was left: by its key, or by its work item id (exactly one of them). Returns a new agent_token, which voids the earlier one, and the step to do in full. It is on the latest workflow version: each open work item moves to it once it applies. target_stage: the last stage this session works on, as Owner asked, named in the latest version, as workflow_get lists them.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -948,6 +947,8 @@ export class Drillmaster {
       if (!log.loaded) return
       this.knownVersionsByProject.delete(project.key)
       this.tellStored(project.key)
+      // After a load, each open work item moves to the newest version (round 33, D1): a turn of the lock does it.
+      await this.withLockOn(project, async () => {})
       if ((await log.bufferEvents()).length || (await this.ports.artifacts.list(project.key)).length) this.publishInBackground(project)
     })
   }
@@ -975,9 +976,31 @@ export class Drillmaster {
 
   private withLockOn<T>(project: ProjectRef, criticalSection: (projectId: string, project: ProjectRef) => Promise<T>): Promise<T> {
     const previousRun = this.lockByProject.get(project.key) ?? Promise.resolve()
-    const thisRun = previousRun.then(() => criticalSection(project.key, project))
+    // Each turn of the lock starts with every open work item on the newest workflow version (round 33, D1).
+    const thisRun = previousRun.then(async () => {
+      await this.bringUpToDate(project)
+      return criticalSection(project.key, project)
+    })
     this.lockByProject.set(project.key, thisRun.catch(() => {}))
     return thisRun
+  }
+
+  /**
+   * Moves each open work item on an older workflow version to the newest (round 33, D1): one
+   * work_item_updated each. Runs inside the project lock: at the start of each turn, so before each
+   * work item call and each hook, after a workflow change, and after an import that brought events.
+   * A log not loaded yet is left alone. Returns the work item ids it moved.
+   */
+  private async bringUpToDate(project: ProjectRef): Promise<string[]> {
+    const log = this.logOf(project.key)
+    if (!log.loaded) return []
+    const updates = upgradeEventsOf(await log.state())
+    if (!updates.length) return []
+    for (const update of updates) await this.appendEvent(project, update)
+    // Later events are made under the item's version as the fold has it (D4).
+    const known = await this.versionsOf(project.key)
+    for (const item of Object.values((await log.state()).workItems)) known.items.set(item.work_item_id, item.workflow_version)
+    return updates.flatMap((update) => (update.type === 'work_item_updated' ? [update.work_item_id] : []))
   }
 
   /** The versions events of a project are made under, kept as events are appended. */
@@ -1339,6 +1362,8 @@ export class Drillmaster {
       if (unseen.length) {
         this.knownVersionsByProject.delete(projectId)
         this.tellStored(projectId)
+        // An import can bring a newer workflow version, or items on an older one (round 33, D1).
+        await this.bringUpToDate(project)
       }
     })
   }
@@ -1604,12 +1629,16 @@ export class Drillmaster {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs)
       if (oldCall) throw new UserError(oldCall)
+      const removedSetting = toolName === 'workflow_stage' ? legacyRefusalOfRemovedSetting(toolArgs) : undefined
+      if (removedSetting) throw new UserError(removedSetting)
       // A log that couldn't read the repository answers nothing from a partial state (issue #68).
       const project = this.resolve(projectDir)
       if (project) {
         const log = this.logOf(project.key)
         await log.events()
         if (!log.loaded) throw new UserError(log.notLoadedMessage(), 503)
+        // A work item call, also one that only reads, finds each open item on the newest version (round 33, D1).
+        if (toolName.startsWith('work_item_')) await this.withLockOn(project, async () => {})
       }
       switch (toolName) {
         case 'workflow_get':
@@ -1785,9 +1814,9 @@ export class Drillmaster {
       const workflow = work.workflowOfWorkItem(state, item)
       const canMoveOn = item.status === 'active' && !item.pending_gate && !item.pending_skip && item.stage !== null
       const moved = canMoveOn ? work.moveOn(state, { ...item, target_stage_guid: null, stage_guids: null }, workflow, { next: { stage: item.stage, step: item.step }, done: item.gates_done }) : undefined
-      // The target is named as workflow_get lists the stages: in the version the work item is on once
-      // this resume has moved it, where it then stands.
-      const targetWorkflow = moved?.update?.to ?? findVersion(state, item.workflow_version)!
+      // The target is named as workflow_get lists the stages: in the version the work item is on, the
+      // newest (round 33, D1), where it stands once this resume has moved it past steps that don't apply.
+      const targetWorkflow = findVersion(state, item.workflow_version)!
       const standsAt = moved ? moved.next.stage : item.stage
       const target = args.target_stage === undefined ? undefined : targetStageOf(targetWorkflow, args.target_stage)
       if (target && standsAt !== null && target.n < standsAt) {
@@ -1797,7 +1826,6 @@ export class Drillmaster {
       const agentToken = this.ports.ids.secret()
       await this.appendEvent(project, { type: 'work_item_resumed', work_item_id: item.work_item_id, token_hash: hashToken(agentToken), ...session, ...(takenOverFrom ? { took_over_from: takenOverFrom } : {}) })
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
-      const update = moved?.update
       const after = foldState(await this.logOf(projectId).events())
       const current = after.workItems[item.work_item_id]!
       const currentWorkflow = work.workflowOfWorkItem(after, current)
@@ -1816,7 +1844,6 @@ export class Drillmaster {
         sessionStages: work.sessionStagesOf(currentWorkflow, current),
         inSession: work.inSession(currentWorkflow, current),
         outsideSession: work.outsideSessionStages(currentWorkflow, current, current),
-        update: update && work.describeUpdate(update),
         move,
       })
       const takeOver = takenOverFrom ? `${work.heldNameOf(current)} was held by another session, last active ${lastActiveOf(events, takenOverFrom) ?? 'at an unknown time'}; its token is now void.` : undefined
@@ -1862,7 +1889,8 @@ export class Drillmaster {
       return {
         ...this.plannedOfItem(state, events, item, patch, {}),
         store: async (project: ProjectRef) => {
-          for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
+          const stored: DrillmasterEvent[] = []
+          for (const planned of withSubmissionsLinked(decision.events, () => stored)) stored.push(await this.appendEvent(project, planned()))
           return { answer: decision.answer as unknown as render.SkipOutcome, workItemId: item.work_item_id }
         },
       }
@@ -1892,7 +1920,11 @@ export class Drillmaster {
     return this.withProjectLock(projectDir, async (projectId, project) => {
       const current = foldState(await this.logOf(projectId).events())
       const currentItem = current.workItems[workItemId]!
-      if (currentItem.pending_skip?.decided_by !== 'drillmaster') return { skip: 'pending', stage: request.stage, step: request.step, note: 'The skip was decided while Drillmaster judged it. Check work_item_status.' }
+      // The very skip it judged must still wait (round 33, D18).
+      if (currentItem.pending_skip?.decided_by !== 'drillmaster' || currentItem.pending_skip.event !== request.id) {
+        const withdrawn = currentItem.withdrawn?.event === request.id && currentItem.withdrawn.why === 'update'
+        return { skip: 'pending', stage: request.stage, step: request.step, note: withdrawn ? `The work item moved to workflow ${currentItem.workflow_version} while Drillmaster judged the skip, so it was withdrawn. Check work_item_status.` : 'The skip was decided while Drillmaster judged it. Check work_item_status.' }
+      }
       const decision = work.decideSkip(current, currentItem, { ...verdict, by: 'drillmaster' })
       for (const newEvent of decision.events) await this.appendEvent(project, newEvent)
       return decision.answer as unknown as render.SkipOutcome
@@ -1905,7 +1937,8 @@ export class Drillmaster {
    */
   private async storeEvents(project: ProjectRef, projectId: string, workItemId: string, events: readonly NewEvent[], artifacts: readonly WorkFolderFile[]) {
     const stored: DrillmasterEvent[] = []
-    for (const newEvent of events) {
+    for (const planned of withSubmissionsLinked(events, () => stored)) {
+      const newEvent = planned()
       if (artifacts.length && (newEvent.type === 'work_reported' || newEvent.type === 'gate_submitted')) {
         // Nothing is saved for an event the log would refuse, and a refused one leaves no file (issue #68).
         const log = this.logOf(projectId)
@@ -1949,7 +1982,12 @@ export class Drillmaster {
       const workflow = work.workflowOfWorkItem(state, item)
       const at = stepOfRef(workflow, args.step)
       const patch = work.changedLabels(item.labels, work.patchOfLabels([workflow, state.workflow], args.labels ?? {}))
-      const captureTraces = workTracesOf(events, item.work_item_id, at).filter((trace) => trace.captures?.length).map((trace) => trace.id)
+      // The traces at the step since the item last got to it, by its GUID (round 33, D18).
+      const guid = stepGuidAt(workflow, at.stage, at.step)
+      const since = item.positions.findLast((position) => (guid ? position.step_guid === guid : position.stage === at.stage && position.step === at.step))?.at ?? ''
+      const captureTraces = workTracesOf(events, item.work_item_id, { ...at, ...(guid ? { step_guid: guid } : {}) })
+        .filter((trace) => trace.at >= since && trace.captures?.length)
+        .map((trace) => trace.id)
       const decision = work.handInGate(state, item, { ...at, self_check: args.self_check_report, text: args.text }, captureTraces, patch)
       return {
         ...this.plannedOfItem(state, events, item, patch, { handIn: args.text }),
@@ -2384,7 +2422,7 @@ export class Drillmaster {
     }
     const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
     return {
-      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, open_items: change.open_items, level: levelOf(change.ops), ops: change.ops })),
+      changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
       ...(moved
@@ -2445,12 +2483,12 @@ export class Drillmaster {
       // An added change takes its GUIDs from its own event, which doesn't exist yet; it comes last, so nothing is checked after it.
       const after =
         args.action === 'add'
-          ? [...changes, { change: args.change, purpose: args.purpose, ops: args.ops, open_items: args.open_items, added_by: 'new' }]
+          ? [...changes, { change: args.change, purpose: args.purpose, ops: args.ops, added_by: 'new' }]
           : args.action === 'remove'
             ? changes.filter((_change, index) => index !== args.n - 1)
             : changes.map((change, index) =>
                 index === args.n - 1
-                  ? { ...change, ...(args.change ? { change: args.change } : {}), ...(args.purpose ? { purpose: args.purpose } : {}), ...(args.ops ? { ops: args.ops } : {}), ...(args.open_items ? { open_items: args.open_items } : {}) }
+                  ? { ...change, ...(args.change ? { change: args.change } : {}), ...(args.purpose ? { purpose: args.purpose } : {}), ...(args.ops ? { ops: args.ops } : {}) }
                   : change,
               )
       checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
@@ -2563,7 +2601,6 @@ export class Drillmaster {
       const after = applyStagedChanges(workflow, staged.changes)
       const title = stagedTitle(staged.changes)
       const next = after.workflow
-      const goThrough = goThroughSteps(staged.changes, after.effects)
       await this.pushWorkflowFirst(project, workflow, next, [`workflow ${next.version}: ${title}`, ...(staged.changes.length > 1 ? ['', ...staged.changes.map((change) => `- ${change.change}`)] : [])].join('\n'))
       await this.appendEvent(project, {
         type: 'workflow_changed',
@@ -2574,19 +2611,22 @@ export class Drillmaster {
           hand_in: handIn.n,
           // Kept for older machines that import this event (issue #64); nothing reads it now.
           retro_ids: [],
-          changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
+          changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose })),
           ...(staged.note ? { note: staged.note } : {}),
         },
-        ...(goThrough.length ? { go_through: goThrough } : {}),
       })
-      const openItems = Object.values(state.workItems).filter((item) => item.status === 'active').map((item) => item.work_item_id)
+      // Each open work item moves to the new version at once, in this turn of the lock (round 33, D1).
+      const moved = await this.bringUpToDate(project)
+      // A change staged before 0.29.0 can hold the step setting `update`: it applied without it (D6).
+      const dropped = staged.changes.filter((change) => legacyOpsHoldUpdate(change.ops)).map((change) => change.change)
       return {
         hand_in: handIn.n,
         workflow_version: next.version,
         level: after.level,
-        changes: staged.changes.map((change) => ({ change: change.change, open_items: change.open_items })),
+        changes: staged.changes.map((change) => ({ change: change.change })),
         ...(staged.note ? { version_note: staged.note } : {}),
-        ...(openItems.length ? { note: `Open work items (${openItems.join(', ')}) stay on their workflow version until their next step that allows the update; go-through changes reach them at their next step.` } : {}),
+        ...(moved.length ? { note: `Open work items (${moved.join(', ')}) moved to workflow ${next.version}, each on its step.` } : {}),
+        ...(dropped.length ? { dropped_settings: `The step setting \`update\` was removed in Drillmaster 0.29.0; it was dropped from ${dropped.map((change) => `"${change}"`).join(', ')}.` } : {}),
       }
     })
   }
@@ -2734,12 +2774,18 @@ export class Drillmaster {
     }
 
     return this.withProjectLock(projectDir, async (projectId, project) => {
-      const currentItem = foldState(await this.logOf(projectId).events()).workItems[item.work_item_id]
-      const stillPending =
-        currentItem?.pending_gate?.gate === 'drillmaster' && currentItem.pending_gate.stage === submission.stage && currentItem.pending_gate.step === submission.step
+      const current = foldState(await this.logOf(projectId).events())
+      const currentItem = current.workItems[item.work_item_id]
+      // The very hand-in it judged must still wait: a hand-in of the same step after an upgrade is another one (round 33, D18).
+      const stillPending = currentItem?.pending_gate?.gate === 'drillmaster' && currentItem.pending_gate.event === submission.id
       if (currentItem?.status === 'abandoned') return { verdict: 'superseded', note: 'The work item was abandoned while Drillmaster was judging this gate.' }
-      if (!stillPending) return { verdict: 'superseded', note: 'This gate was decided while Drillmaster was judging it. Check work_item_status.' }
-      const gatePosition = { work_item_id: item.work_item_id, ...work.atStep(workflow, submission.stage, submission.step) }
+      if (!stillPending) {
+        const withdrawn = currentItem?.withdrawn?.event === submission.id && currentItem.withdrawn.why === 'update'
+        return { verdict: 'superseded', note: withdrawn ? `The work item moved to workflow ${currentItem.workflow_version} while Drillmaster was judging this gate, so the hand-in was withdrawn. Hand the step in again (work_item_status shows it).` : 'This gate was decided while Drillmaster was judging it. Check work_item_status.' }
+      }
+      // After the lock, the workflow is the one the item is on now.
+      const currentWorkflow = work.workflowOfWorkItem(current, currentItem)
+      const gatePosition = { work_item_id: item.work_item_id, ...work.atStep(currentWorkflow, submission.stage, submission.step) }
       if ('error' in judgement) {
         await this.appendEvent(project, { type: 'review_failed', ...gatePosition, error: judgement.error })
         return {
@@ -2749,10 +2795,10 @@ export class Drillmaster {
           note: `Drillmaster could not judge this gate (${judgement.error}). Hand the gate in again, or report the impediment.`,
         }
       }
-      const { verdict } = judgement
-      await this.appendEvent(project, { type: 'gate_verdict', ...gatePosition, by: 'drillmaster', ...verdict })
+      const verdict = { ...judgement.verdict, ...(judgement.verdict.accepted ? work.nextPosition(currentWorkflow, submission.stage, submission.step) : {}) }
+      await this.appendEvent(project, { type: 'gate_verdict', ...gatePosition, by: 'drillmaster', ...verdict, submitted_event: submission.id })
       const afterVerdict = foldState(await this.logOf(projectId).events())
-      const moved = verdict.accepted ? work.moveOn(afterVerdict, afterVerdict.workItems[item.work_item_id]!, workflow, verdict, { doneNow: [gatePosition.step_guid!] }) : undefined
+      const moved = verdict.accepted ? work.moveOn(afterVerdict, afterVerdict.workItems[item.work_item_id]!, currentWorkflow, verdict, { doneNow: [gatePosition.step_guid!] }) : undefined
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project, movedEvent)
       return {
         verdict: verdict.accepted ? 'accepted' : 'rejected',
@@ -2799,7 +2845,8 @@ export class Drillmaster {
       passed_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.passed_step_guids),
       skipped_steps: stepNamesOf(work.workflowOfWorkItem(state, item), item.skipped_step_guids),
       pending_skip: item.pending_skip,
-      last_update: item.last_update,
+      // A hand-in or skip withdrawn before it was decided (round 33, D3): hand the step in again.
+      ...(item.withdrawn ? { withdrawn: item.withdrawn } : {}),
       session_stages: work.sessionStagesOf(work.workflowOfWorkItem(state, item), item),
       // Round 31 (D23): its working time, and time, tokens and cost per stage and step.
       ...workItemStepsOf(events, item.work_item_id),
@@ -2810,7 +2857,10 @@ export class Drillmaster {
     const ownerQuestions = pendingOwnerQuestions(state).filter((question) => question.kind !== 'staged_edit' && (!('work_item_id' in question) || question.work_item_id === item.work_item_id))
     if (ownerQuestions.length) status.waiting_for_owner = waitingForOwner(state, ownerQuestions)
     if (args.stage !== undefined || args.step !== undefined) {
-      const atStep = args.step !== undefined ? stepPosition(parseRef(args.step, 'step').name) ?? {} : { stage: Number(parseRef(args.stage!, 'stage').name) }
+      const position = args.step !== undefined ? stepPosition(parseRef(args.step, 'step').name) : undefined
+      // A step by its GUID in the item's version, so a report made under another number still shows (round 33, D18).
+      const guid = position ? stepGuidAt(work.workflowOfWorkItem(state, item), position.stage, position.step) : undefined
+      const atStep = args.step !== undefined ? { ...(position ?? {}), ...(guid ? { step_guid: guid } : {}) } : { stage: Number(parseRef(args.stage!, 'stage').name) }
       status.captured = {
         reports: workReportsOf(events, item.work_item_id, atStep),
         traces: workTracesOf(events, item.work_item_id, atStep).map(({ raw: _raw, ...trace }) => trace),
@@ -3081,6 +3131,19 @@ function parseToolArgs<T>(schema: z.ZodType<T>, toolArgs: unknown): T {
 }
 
 /** A staged change's version level, or '?' for operations this version can't read. */
+/**
+ * A call's events, each made as it is stored: Agent's own verdict or skip decision names the hand-in
+ * or skip stored before it in the same call (round 33, D4), whose id is known only then.
+ */
+function withSubmissionsLinked(events: readonly NewEvent[], stored: () => readonly DrillmasterEvent[]): (() => NewEvent)[] {
+  return events.map((event) => () => {
+    if ((event.type !== 'gate_verdict' && event.type !== 'step_skip_decided') || event.submitted_event || event.by === 'condition') return event
+    const submittedType = event.type === 'gate_verdict' ? 'gate_submitted' : 'step_skip_requested'
+    const submitted = stored().findLast((candidate) => candidate.type === submittedType)
+    return submitted ? { ...event, submitted_event: submitted.id } : event
+  })
+}
+
 function levelOf(ops: unknown[]) {
   const parsed = z.array(WorkflowOp).safeParse(ops)
   return parsed.success ? levelOfOps(parsed.data) : '?'

@@ -24,7 +24,8 @@ const hook = (event: string, payload: Record<string, unknown>) => post(`/hooks/$
 beforeAll(async () => {
   const ports = testPorts({
     gate: [
-      // 1st review: Drillmaster rejects and sends the work back to 1.1.
+      // 1st review: Drillmaster rejects; the work item stays at the judged step (round 33). An old
+      // back_to in the answer is not read.
       { accepted: false, rule: 'pr 1.1', why: 'The traces show no PR description was written.', back_to: { stage: 1, step: 1 } },
       // 2nd review: an unreadable answer. 3rd: accepted, as text with prose around it.
       'I am not sure.',
@@ -54,13 +55,13 @@ describe('a work item through a Drillmaster gate and an Owner gate', () => {
   })
 
   it("Drillmaster rejects with Agent's reports and the work traces in hand", async () => {
-    expect(await gate12()).toMatchObject({ verdict: 'rejected', by: 'drillmaster', rule: 'pr 1.1', next: { stage: 1, step: 1 } })
+    expect(await gate12()).toMatchObject({ verdict: 'rejected', by: 'drillmaster', rule: 'pr 1.1', next: { stage: 1, step: 2 } })
+    expect(reviewer.requests[0]!.prompt).not.toContain('back_to')
     expect(reviewer.requests[0]!.prompt).toContain('PostToolUse Bash {"command":"npm test"}')
     expect(reviewer.requests[0]!.prompt).toContain('PR #40 body')
   })
 
   it('keeps the gate pending when Drillmaster cannot judge, and lets Agent hand it in again', async () => {
-    expect(await gate11()).toMatchObject({ verdict: 'accepted' })
     expect(await gate12()).toMatchObject({ verdict: 'pending', gate: 'drillmaster' })
     expect((await tool('work_item_status', { token })).pending_gate).toMatchObject({ gate: 'drillmaster', review_failed: expect.stringMatching(/not a verdict/) })
     expect(await gate12()).toMatchObject({ verdict: 'accepted', by: 'drillmaster', next: { stage: 2, step: 1 } })

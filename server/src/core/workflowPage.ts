@@ -31,7 +31,6 @@ export interface StepProcess {
   gate: WorkStep['gate']
   report: string[]
   skippable: WorkStep['skippable'] | null
-  update: WorkStep['update'] | null
   when: string | null
   /** The labels its stage's and its own `if` name, which tell whether it applies. */
   labels: { name: string; description: string }[]
@@ -107,7 +106,7 @@ export interface StagedBand {
   level: string | null
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
-  changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  changes: { n: number; change: string; purpose: string; level: string }[]
   /** version: the workflow version Owner approves the hand-in by naming (issue #64); null when it can't be told. */
   hand_in: { n: number; version: string | null; review: string; decided: 'approved' | 'declined' | null; waiting_for_owner: boolean } | null
   /** What Owner expects from the version, or what to watch (issue #66). */
@@ -199,7 +198,6 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
     gate: step.gate,
     report: step.report,
     skippable: step.skippable ?? null,
-    update: step.update ?? null,
     when: conditionTextInWords(step.if),
     labels: [...new Set([stage.if, step.if].flatMap((condition) => (condition ? labelsOf(parseCondition(condition)) : [])))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? '' })),
     rules: step.rules.map((ref) => {
@@ -335,7 +333,6 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
         n: index + 1,
         change: change.change,
         purpose: change.purpose,
-        open_items: change.open_items,
         level: (() => {
           const ops = z.array(WorkflowOp).safeParse(change.ops)
           return ops.success ? levelOfOps(ops.data) : '?'
