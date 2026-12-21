@@ -326,7 +326,7 @@ A sub-item is part of the item above it. It has the same status square.
   - A step that a new version removes leaves the queue with the upgrade. This is also true for the
     head. Then the next queued step is the head. Only a removed own step moves the item (D2).
   - A goto, and a new version that removes the own step, clear the whole queue (Q16).
-- 🟧 **D14. A step text can require a redo**, for example "If Owner asks for a change, redo step
+- 🟩 **D14. A step text can require a redo**, for example "If Owner asks for a change, redo step
   3.2". The text stays plain text.
   - When a step text mentions a redo, the step that Agent gets also shows the `work_item_redo`
     call. The `work` skill and the reference for workflow operations tell how to write it.
@@ -361,7 +361,7 @@ A sub-item is part of the item above it. It has the same status square.
 
 ### Measures, log and viewer
 
-- 🟧 **D16. Measures** (Q7).
+- 🟩 **D16. Measures** (Q7).
   - All redo work counts on the own step that called the redo: time, cost, hand-ins and
     rejections.
   - That step shows a list of parts of the redo part, for each redone step. The item page and the
@@ -372,7 +372,7 @@ A sub-item is part of the item above it. It has the same status square.
   - An item counts on the version that it is delivered on, as today.
   - The prompt that judges the measures tells: a redo is planned work, a goto is Owner's
     permission. Neither is an occurrence alone.
-- 🟧 **D17. Log and viewer.**
+- 🟩 **D17. Log and viewer.**
   - `redo_queued`, `work_item_goto` and `work_item_update_told` are item events. `redo_queued`
     and `work_item_goto` are publish moments. `query_logs` gets the kinds `redo_queued` and `goto`
     (group `item`), and `redo` on verdicts and skips.
@@ -398,7 +398,7 @@ A sub-item is part of the item above it. It has the same status square.
   - the stage purpose that `buildGatePrompt` reads;
   - the assumptions that an Owner rejection drops, `summaryOf`, the reports and traces of a step in
     `work_item_status`, and the gate calls on the item page (`workItemPage.ts`).
-- 🟧 **D19. Texts.** The `work`, `stage-workflow-change`, `commit-workflow-changes` and `concept`
+- 🟩 **D19. Texts.** The `work`, `stage-workflow-change`, `commit-workflow-changes` and `concept`
   skills, the README and the tool descriptions tell all this. The part "When the workflow changes
   under you" in the `work` skill is written again.
 
@@ -538,7 +538,7 @@ We write each test before the code that it checks.
   session; words used two times; the item changed while Drillmaster read the words; no reviewer.
 - 🟩 **T12. Upgrade advice**: set with `advice`, shown to Owner before the approval, stored, and
   given in the notice; no steps are queued; the stage review prompt does not ask about open items.
-- 🟧 **T13. Measures and pages**: the redo work counts on the calling step, with the list of parts;
+- 🟩 **T13. Measures and pages**: the redo work counts on the calling step, with the list of parts;
   time, cost, summary, rejections, `query_logs`, the item page, the timeline and the viewer screens.
 
 ## Build order
@@ -548,9 +548,9 @@ Each phase ends with the checks of `CLAUDE.md`. All checks must pass.
 1. 🟩 PR #82 is merged. The branch is at `origin/main` (0.28.2).
 2. 🟩 Forced upgrade: D1 to D4, D6, D18 and D20, with T1 to T3, T5 and T6.
 3. 🟩 Upgrade notice and advice: D5 and D7, with T4 and T12.
-4. 🟧 Redo: D8 to D14, with T7 to T10.
+4. 🟩 Redo: D8 to D14, with T7 to T10.
 5. 🟩 Goto: D15, with T11.
-6. 🟧 Measures, log, viewer and texts: D16, D17 and D19, with T13.
+6. 🟩 Measures, log, viewer and texts: D16, D17 and D19, with T13.
 7. 🟧 Version 0.29.0, the bundle, this plan in green, and the PR that closes #93.
 
 ## Verification

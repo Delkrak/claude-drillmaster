@@ -3,7 +3,13 @@ import { Drillmaster } from '../../src/app.js'
 import { lastMoveOf } from '../../src/core/closing.js'
 import { stepGuidAt } from '../../src/core/refs.js'
 import { GATE_REVIEW_KIND, SKIP_REVIEW_KIND } from '../../src/core/review.js'
+import { measureDeliveredItems } from '../../src/core/measures.js'
+import { buildMeasuresPrompt, WORKFLOW_OP_REFERENCE } from '../../src/core/retro.js'
+import { partsOfReplies, tokensByItem } from '../../src/core/tokenBooking.js'
+import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
+import { workItemPageView } from '../../src/core/workItemPage.js'
 import { workingTimeOf } from '../../src/core/workingTime.js'
+import type { ReviewRequest } from '../../src/ports.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helpers.js'
 
@@ -430,5 +436,142 @@ describe('a step text requires a redo (round 33, D14, T10)', () => {
     const { pendingOwnerQuestions } = await import('../../src/core/questions.js')
     const question = pendingOwnerQuestions(await app.state(dir)).find((candidate) => candidate.kind === 'owner_gate')!
     expect(question.decides_on).toMatch(/## Steps redone since the work item got to this step\n- 1\.1 "run the tests"/)
+  })
+})
+
+describe('measures, log and pages of a redo (round 33, D16, D17, T13)', () => {
+  const REVIEW_USAGE: UsageBucket = { model: 'claude-opus-5-5', speed: 'standard', ...zeroTokens(), input: 1000, output: 200, replies: 1 }
+
+  it('counts all redo work on the own step that called it, with a part per redone step: time, cost, hand-ins and rejections', async () => {
+    const dir = '/projects/redo-measures'
+    const { app, ports, id, call, redo, gate, item, events, status, passUntil, dmAnswers } = await project(dir)
+    // Drillmaster's reviews cost tokens here, so the redo's cost shows.
+    const review = ports.reviewer.review.bind(ports.reviewer)
+    ports.reviewer.review = async (request: ReviewRequest) => ({ ...(await review(request)), usage: [REVIEW_USAGE] })
+    await passUntil('2.3')
+    await redo({ steps: ['1.2'] })
+
+    // While the queue has steps: the item page's band, work_item_status, work_item_find and the session's brief show it.
+    expect(workItemPageView(await events(), id)!.redo).toEqual({ left: [{ step: '1.2', name: 'say what the pull request changes', by: 'agent', why: 'Owner asked for a change', gate: 'drillmaster', now: true }], done: [] })
+    expect(await status()).toMatchObject({ workflow_version: '3.0.0', stage: 2, step: 3, working_step: '1.2', redo_queue: [{ step: '1.2', by: 'agent', now: true }] })
+    const found = (await app.callTool(dir, 'work_item_find', {})).structuredContent as { items: Record<string, unknown>[] }
+    expect(found.items[0]).toMatchObject({ workflow_version: '3.0.0', at: '2.3', redo_queue: ['1.2'], working_step: '1.2' })
+    const brief = (await app.hook(dir, 'SessionStart', { session_id: 's1', source: 'resume' })) as { output: { hookSpecificOutput: { additionalContext: string } } }
+    expect(brief.output.hookSpecificOutput.additionalContext).toContain('at work step 2.3, on workflow version 3.0.0. Its redo queue: 1.2 (now); then back to its own step 2.3 "merge".')
+
+    // Agent's replies while it redoes 1.2 are booked on 2.3, as a part of 1.2.
+    const redoAt = (await item()).positions.at(-1)!.at
+    const parts = partsOfReplies(await app.state(dir), 's1', [{ message_id: 'm1', at: redoAt, model: 'claude-opus-5-5', speed: 'standard', usage: { ...zeroTokens(), output: 50 } }])
+    expect(parts).toEqual([expect.objectContaining({ work_item_id: id, step_guid: guid('2.3'), redo_step_guid: guid('1.2') })])
+
+    // A rejected redo, then an accepted one; both hand-ins and the rejection count on 2.3.
+    dmAnswers({ accepted: false, why: 'The PR text is stale.', rule: 'pr 1.1' })
+    await gate('1.2')
+    dmAnswers({ accepted: true, why: 'Fine now.', rule: null })
+    await gate('1.2')
+    expect((await events()).filter((event) => event.type === 'gate_submitted' && event.redo)).toEqual([expect.objectContaining({ for_step: guid('2.3') }), expect.objectContaining({ for_step: guid('2.3') })])
+    expect((await events()).filter((event) => event.type === 'reviewer_used' && event.kind === GATE_REVIEW_KIND).slice(-2)).toEqual([
+      expect.objectContaining({ step_guid: guid('1.2'), for_step: guid('2.3') }),
+      expect.objectContaining({ step_guid: guid('1.2'), for_step: guid('2.3') }),
+    ])
+    const booked = tokensByItem(await events()).get(id)!
+    expect([...booked.atRedo.get(guid('2.3'))!.keys()]).toEqual([guid('1.2')])
+
+    // Ready to deliver, Agent redoes 1.1: it counts on the last step, 2.3.
+    await gate('2.3')
+    await redo({ steps: ['1.1'] })
+    await gate('1.1')
+    const delivered = await call('work_item_deliver', { post_mortem: EMPTY_POST_MORTEM })
+    expect(delivered.isError).toBeFalsy()
+    // The summary is the last accepted hand-in that is not a redo.
+    expect((await item()).summary).toBe('did 2.3')
+
+    const all = await events()
+    const time = workingTimeOf(all, id)
+    expect([...time.redoBySteps.get(guid('2.3'))!.keys()].sort()).toEqual([guid('1.1'), guid('1.2')].sort())
+
+    // The measures: a redo Agent queued is no rejection; the rejected redo counts on 2.3, with its parts.
+    const row = measureDeliveredItems(all).find((measured) => measured.work_item_id === id)!
+    expect(row.values.gate_rejections_per_item).toBe(1)
+    expect(row.rejections_by_step).toEqual({ [guid('2.3')]: 1 })
+    expect(row.redo_parts).toEqual({
+      [guid('2.3')]: [
+        { step_guid: guid('1.2'), hand_ins: 2, rejections: 1 },
+        { step_guid: guid('1.1'), hand_ins: 1, rejections: 0 },
+      ],
+    })
+
+    // The item page: 2.3 lists the parts, in the order of the workflow; the redone step's verdicts say redo.
+    const page = workItemPageView(all, id)!
+    const step = (ref: string) => page.stages.flatMap((stage) => stage.steps.map((each) => ({ ref: `${stage.n}.${each.n}`, ...each }))).find((each) => each.ref === ref)!
+    expect(page.redo).toBeNull()
+    expect(step('2.3').redo_parts).toEqual([
+      expect.objectContaining({ step: '1.1', name: 'run the tests', hand_ins: 1, rejections: 0, tokens: 0 }),
+      expect.objectContaining({ step: '1.2', name: 'say what the pull request changes', hand_ins: 2, rejections: 1, tokens: 2400, cost: expect.any(Number) }),
+    ])
+    expect(step('2.3').cost).toBeGreaterThanOrEqual(step('2.3').redo_parts[1]!.cost!)
+    expect(step('1.2').redo_parts).toEqual([])
+    expect(step('1.2').happened.verdicts.map((verdict) => [verdict.accepted, verdict.redo === true])).toEqual([
+      [true, false],
+      [false, true],
+      [true, true],
+    ])
+
+    // work_item_status lists the parts with the step's time and cost, and in its measures.
+    const told = await status()
+    expect(told.steps.find((entry: { step?: string }) => entry.step === '2.3')).toMatchObject({ redo_parts: [{ step: '1.1' }, { step: '1.2', hand_ins: 2, rejections: 1 }] })
+    expect(Object.values(told.measures.redo_parts as Record<string, unknown[]>)[0]).toEqual([
+      { step: expect.stringMatching(/^1\.2/), hand_ins: 2, rejections: 1 },
+      { step: expect.stringMatching(/^1\.1/), hand_ins: 1, rejections: 0 },
+    ])
+  })
+
+  it('query_logs: the kinds redo_queued (group item), and redo on hand-ins, verdicts and skips; the measures view lists the parts', async () => {
+    const dir = '/projects/redo-logs'
+    const { app, call, redo, gate, skip, passUntil } = await project(dir)
+    await passUntil('2.3')
+    await redo({ steps: ['1.1', '1.2'] })
+    await gate('1.1')
+    await skip('1.2', 'the PR text did not change')
+    await gate('2.3')
+    await call('work_item_deliver', { post_mortem: EMPTY_POST_MORTEM })
+    const logs = async (args: Record<string, unknown>) => (await app.callTool(dir, 'query_logs', args)).structuredContent as { records: Record<string, any>[]; rows: Record<string, any>[] }
+    expect((await logs({ kinds: ['redo_queued'] })).records).toEqual([expect.objectContaining({ kind: 'redo_queued', steps: ['1.1', '1.2'], by: 'agent', gate: null, why: 'Owner asked for a change' })])
+    expect((await logs({ kinds: ['item'] })).records.map((row) => row.kind)).toContain('redo_queued')
+    const verdicts = (await logs({ kinds: ['gate_verdict'] })).records
+    expect(verdicts.filter((row) => row.redo)).toEqual([expect.objectContaining({ step: expect.stringMatching(/^1\.1/), accepted: true })])
+    expect((await logs({ kinds: ['gate_submitted'] })).records.filter((row) => row.redo)).toHaveLength(1)
+    expect((await logs({ kinds: ['skip_decided'] })).records).toEqual([expect.objectContaining({ redo: true, by: 'agent' })])
+    const measures = (await logs({ view: 'measures' })).rows
+    expect(Object.values(measures[0]!.redo_parts)).toEqual([[{ step: expect.stringMatching(/^1\.1/), hand_ins: 1, rejections: 0 }]])
+  })
+
+  it('a gate that rejects with a redo counts as a rejection of its step', async () => {
+    const dir = '/projects/redo-gate-rejection'
+    const { id, call, gate, pass, events, passUntil, dmAnswers } = await project(dir)
+    await passUntil('1.2')
+    dmAnswers({ accepted: false, why: 'The tests did not run on the new code.', rule: 'pr 1.1', redo: ['1.1'] })
+    await gate('1.2')
+    await gate('1.1')
+    dmAnswers({ accepted: true, why: 'Fine now.', rule: null })
+    await gate('1.2')
+    for (const step of ['1.3', '2.1', '2.2', '2.3']) await pass(step)
+    expect((await call('work_item_deliver', { post_mortem: EMPTY_POST_MORTEM })).isError).toBeFalsy()
+    const row = measureDeliveredItems(await events()).find((measured) => measured.work_item_id === id)!
+    expect(row.values.gate_rejections_per_item).toBe(1)
+    expect(row.rejections_by_step).toEqual({ [guid('1.2')]: 1 })
+    // The redo it asked for is a part of 1.2.
+    expect(row.redo_parts).toEqual({ [guid('1.2')]: [{ step_guid: guid('1.1'), hand_ins: 1, rejections: 0 }] })
+  })
+
+  it('tells the judge of the measures that a redo is planned work and a goto is Owner\'s permission', async () => {
+    const dir = '/projects/redo-measures-prompt'
+    const { app, id, events } = await project(dir)
+    const state = await app.state(dir)
+    const prompt = buildMeasuresPrompt(state.workItems[id]!, state.workflow!, await events())
+    expect(prompt).toMatch(/a redo .* is planned work/)
+    expect(prompt).toMatch(/A goto \(work_item_goto\) is a move Owner allowed/)
+    expect(prompt).toMatch(/Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction/)
+    expect(WORKFLOW_OP_REFERENCE).toMatch(/can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo step 1\.1\."/)
   })
 })

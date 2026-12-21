@@ -2,13 +2,14 @@ import { conditionInWords, describeLabelsOf, parseCondition } from './conditions
 import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDecided, WorkItemDelivered, WorkReported, WorkTrace } from './events.js'
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
-import { measureJudgementEventsOf } from './measures.js'
-import { tokensByItem } from './tokenBooking.js'
-import { itemTokensView, projectTokens, stepTokensOf, tokensOfSteps, type ItemTokensView } from './tokenViews.js'
-import { keyOfWorkflowStep, secondsOfStep, workingTimeOf } from './workingTime.js'
+import { measureJudgementEventsOf, redoPartOf, type RedoPartCounts } from './measures.js'
+import { refOfGuid } from './refs.js'
+import { tokensByItem, type ItemTokens } from './tokenBooking.js'
+import { itemTokensView, projectTokens, stepTokensOf, tokensOfSteps, totalsOf, type ItemTokensView } from './tokenViews.js'
+import { keyOfWorkflowStep, secondsOfStep, workingTimeOf, type WorkingTime } from './workingTime.js'
 import { foldState, labelNameOf, namedLabelsOf, stepKeyOf, type ProjectState, type WorkItemState } from './state.js'
 import { FINISHED_CALL_HOOKS, GATE_TOOL_NAME, shortened, shownToolName, whatCallDid } from './toolCalls.js'
-import { firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
+import { firstApplyingPosition, gateOfQueued, labelValuesOf, queueOf, workflowOfWorkItem } from './work.js'
 import type { WorkflowDocument, WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
 
@@ -26,7 +27,13 @@ export interface WorkItemPageStep {
   status: 'passed' | 'skipped' | 'here' | 'ahead'
   happened: {
     skip: { by: string; why: string } | null
-    verdicts: { at: string; by: string; accepted: boolean; why: string }[]
+    /**
+     * Why a step before the item that it never did is not done (round 33, D17): "passed over by goto",
+     * "added in 26.0.0" or "moved before the item in 26.0.0". Its status is "skipped".
+     */
+    not_done: string | null
+    /** `redo`: the verdict of a redo of the step (round 33, D10); `redo_steps`: a rejection that asked for a redo (D11). */
+    verdicts: { at: string; by: string; accepted: boolean; why: string; redo?: true; redo_steps?: string[] }[]
     reports: { kind: string; text: string; artifacts: Artifact[] }[]
     submitted: string | null
     /** The files handed in with the last hand-in. */
@@ -46,6 +53,31 @@ export interface WorkItemPageStep {
   /** Every kind of token spent at this step (Agent's replies, Drillmaster's reviews of it), and their list-price cost; null when not known. */
   cost: number | null
   tokens: number | null
+  /**
+   * The parts of the redo work this step called (round 33, D16): a part per redone step, whose time,
+   * tokens and cost are in this step's own figures. Empty when it called no redo.
+   */
+  redo_parts: RedoPart[]
+}
+
+/** One redone step's part of the redo work of the step that called it (round 33, D16). */
+export interface RedoPart {
+  /** The redone step as the item's version numbers it; null for a step it no longer has. */
+  step: string | null
+  name: string
+  working_seconds: number
+  tokens: number | null
+  cost: number | null
+  hand_ins: number
+  rejections: number
+}
+
+/** The redo queue of an open work item, as its page shows it in a band (round 33, D17). */
+export interface RedoBand {
+  /** The steps still to redo, in the order of the workflow: who asked, why, the gate, and the one it redoes now. */
+  left: { step: string; name: string; by: 'agent' | 'drillmaster' | 'owner'; why: string; gate: WorkStep['gate']; now: boolean }[]
+  /** The steps it redid since it reached its own step. */
+  done: { step: string | null; name: string; at: string }[]
 }
 
 /** A stage of the work item's route; its time, tokens and cost are its steps' summed (round 31, D22). */
@@ -78,6 +110,8 @@ export interface WorkItemPage {
   description: string
   status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
+  /** The redo queue (round 33, D17): null when it has no steps. */
+  redo: RedoBand | null
   stages: WorkItemPageStage[]
   /** `artifacts`: an old delivery's (before 0.15); new ones go with reports and hand-ins. */
   delivered: { at: string; summary: string | null; artifacts: Artifact[]; added_steps: { at: string; text: string; why: string }[]; post_mortems: { author: string; keep: string[]; change: string[] }[] } | null
@@ -139,6 +173,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   const workingTime = workingTimeOf(eventsUntilAt, workItemId, state)
   const tokensOfItems = tokensByItem(eventsUntilAt)
   const stepTokens = stepTokensOf(eventsUntilAt, workItemId, workingTime.lastStep, tokensOfItems)
+  const redoParts = redoPartsOf(workflow, itemEvents, workingTime, tokensOfItems.get(workItemId))
 
   const stages = workflow.stages.map((stage): WorkItemPageStage => {
     const steps = stage.steps.map((step): WorkItemPageStep => {
@@ -163,6 +198,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       // A step before where the item stands that it did not pass, it went past on its condition; the skip is recorded a moment later.
       const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || (stage.n === currentPosition.stage && step.n < currentPosition.step))
       const passedOver = !skipped && !passed && isBeforeCurrent
+      const notDone = passedOver ? (item.not_done[step.guid] ?? null) : null
       const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeLabelsOf(parseCondition(step.if), labelValues)}` : ''
       const keptTraceIds = new Map(submissions.flatMap((submission) => submission.capture_traces ?? []).map((id) => [id, true]))
       return {
@@ -175,8 +211,16 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         alternative: alternativeOf(workflow, step.if),
         status: skipped || passedOver ? 'skipped' : isHere ? 'here' : passed ? 'passed' : 'ahead',
         happened: {
-          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === 'condition' ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: 'condition', why: conditionSkipWhy } : null,
-          verdicts: verdicts.map((verdict) => ({ at: verdict.at, by: verdict.by, accepted: verdict.accepted, why: verdict.why })),
+          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === 'condition' ? conditionSkipWhy : skipDecision.why } : skipped || (passedOver && !notDone) ? { by: 'condition', why: conditionSkipWhy } : null,
+          not_done: notDone,
+          verdicts: verdicts.map((verdict) => ({
+            at: verdict.at,
+            by: verdict.by,
+            accepted: verdict.accepted,
+            why: verdict.why,
+            ...(verdict.redo ? { redo: true as const } : {}),
+            ...(verdict.redo_steps?.length ? { redo_steps: verdict.redo_steps.map((redone) => `${redone.stage}.${redone.step}`) } : {}),
+          })),
           reports: itemEvents.filter((event): event is WorkReported => event.type === 'work_reported' && isAtStep(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
           submitted: lastSubmission?.text ?? null,
           submitted_artifacts: lastSubmission?.artifacts ?? [],
@@ -192,6 +236,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark),
         working_seconds: secondsOfStep(workingTime, stage.n, step),
         ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]),
+        redo_parts: redoParts.get(keyOfWorkflowStep(stage.n, step)) ?? [],
       }
     })
     return {
@@ -217,6 +262,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     description: item.description,
     status: item.status,
     workflow_version: item.workflow_version,
+    redo: redoBandOf(workflow, item, eventsUntilAt),
     stages,
     delivered: delivery
       ? {
@@ -249,7 +295,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
 }
 
 /** One entry of `workItemStepsOf`: a stage, then each step of it the item went through. */
-export type WorkStepEntry = ({ stage: string } | { step: string }) & { name: string; working_seconds: number; tokens: number | null; cost: number | null }
+export type WorkStepEntry = ({ stage: string } | { step: string; redo_parts?: RedoPart[] }) & { name: string; working_seconds: number; tokens: number | null; cost: number | null }
 
 /**
  * A work item's working time, and its time, tokens and cost per stage and step, for Agent in
@@ -261,10 +307,13 @@ export function workItemStepsOf(events: readonly DrillmasterEvent[], workItemId:
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const workingTime = workingTimeOf(events, workItemId, state)
-  const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep)
+  const tokensOfItems = tokensByItem(events)
+  const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep, tokensOfItems)
+  const workflow = workflowOfWorkItem(state, item)
+  const redoParts = redoPartsOf(workflow, events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId), workingTime, tokensOfItems.get(workItemId))
   // A redo position is no visit of the redone step (round 33, D9).
   const wasAt = new Set(item.positions.filter((position) => !position.for_step).map(stepKeyOf))
-  const steps = workflowOfWorkItem(state, item).stages.flatMap((stage): WorkStepEntry[] => {
+  const steps = workflow.stages.flatMap((stage): WorkStepEntry[] => {
     const throughSteps = stage.steps.filter((step) => {
       const key = keyOfWorkflowStep(stage.n, step)
       return wasAt.has(key) || workingTime.bySteps.has(key) || stepTokens.buckets?.has(key)
@@ -273,10 +322,76 @@ export function workItemStepsOf(events: readonly DrillmasterEvent[], workItemId:
     const keys = throughSteps.map((step) => keyOfWorkflowStep(stage.n, step))
     return [
       { stage: String(stage.n), name: stage.name, working_seconds: keys.reduce((sum, key) => sum + (workingTime.bySteps.get(key) ?? 0), 0), ...tokensOfSteps(stepTokens, keys) },
-      ...throughSteps.map((step) => ({ step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]) })),
+      ...throughSteps.map((step) => {
+        const parts = redoParts.get(keyOfWorkflowStep(stage.n, step))
+        return { step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]), ...(parts?.length ? { redo_parts: parts } : {}) }
+      }),
     ]
   })
   return { working_seconds: workingTime.seconds, steps }
+}
+
+/**
+ * The parts of the redo work of each own step that called a redo (round 33, D16), by its key: a part per
+ * redone step, with its time, tokens and cost (also in the own step's figures), hand-ins and rejections.
+ */
+export function redoPartsOf(workflow: WorkflowDocument, itemEvents: readonly DrillmasterEvent[], workingTime: WorkingTime, tokens: ItemTokens | undefined): Map<string, RedoPart[]> {
+  const counts: Record<string, RedoPartCounts[]> = {}
+  for (const event of itemEvents) {
+    if (event.type === 'gate_submitted' && event.redo && event.for_step && event.step_guid) redoPartOf(counts, event.for_step, event.step_guid).hand_ins++
+    if (event.type === 'gate_verdict' && event.redo && event.for_step && event.step_guid && !event.accepted) redoPartOf(counts, event.for_step, event.step_guid).rejections++
+  }
+  const ownKeys = new Set([...Object.keys(counts), ...workingTime.redoBySteps.keys(), ...(tokens?.atRedo.keys() ?? [])])
+  const known = tokens ? !tokens.stepsUnknown : true
+  const parts = new Map<string, RedoPart[]>()
+  for (const own of ownKeys) {
+    const seconds = workingTime.redoBySteps.get(own)
+    const usage = tokens?.atRedo.get(own)
+    const redone = new Set([...(counts[own] ?? []).map((part) => part.step_guid), ...(seconds?.keys() ?? []), ...(usage?.keys() ?? [])])
+    const order = workflow.stages.flatMap((stage) => stage.steps.map((step) => keyOfWorkflowStep(stage.n, step)))
+    const list = [...redone]
+      .sort((a, b) => (order.indexOf(a) < 0 ? Infinity : order.indexOf(a)) - (order.indexOf(b) < 0 ? Infinity : order.indexOf(b)))
+      .map((guid): RedoPart => {
+        const ref = refOfGuid(workflow, guid)
+        const count = (counts[own] ?? []).find((part) => part.step_guid === guid)
+        const totals = known ? totalsOf(usage?.get(guid) ?? []) : undefined
+        return {
+          step: ref?.kind === 'step' ? ref.name : null,
+          name: ref?.kind === 'step' ? (ref.title ?? '') : 'a step the workflow no longer has',
+          working_seconds: seconds?.get(guid) ?? 0,
+          tokens: totals ? totals.tokens : null,
+          cost: totals ? totals.cost : null,
+          hand_ins: count?.hand_ins ?? 0,
+          rejections: count?.rejections ?? 0,
+        }
+      })
+    parts.set(own, list)
+  }
+  return parts
+}
+
+/** The redo queue of an open work item, for the band of its page (round 33, D17): null when it has no steps. */
+function redoBandOf(workflow: WorkflowDocument, item: WorkItemState, events: readonly DrillmasterEvent[]): RedoBand | null {
+  if (item.status !== 'active') return null
+  const queue = queueOf(workflow, item)
+  if (!queue.length) return null
+  const reachedAt = item.reached_event ? (events.find((event) => event.id === item.reached_event)?.at ?? '') : ''
+  return {
+    left: queue.map((queued) => ({
+      step: `${queued.stage}.${queued.step}`,
+      name: workflow.stages.find((stage) => stage.n === queued.stage)?.steps.find((step) => step.n === queued.step)?.name ?? '',
+      by: queued.entry.by,
+      why: queued.entry.why,
+      gate: gateOfQueued(workflow, queued),
+      now: queued.guid === item.redo_head,
+    })),
+    done: item.redone
+      .filter((redone) => redone.at >= reachedAt)
+      .map((redone) => {
+        const ref = refOfGuid(workflow, redone.step_guid)
+        return { step: ref?.kind === 'step' ? ref.name : null, name: ref?.title ?? '', at: redone.at }
+      }),
+  }
 }
 
 const stepOf = (at: { stage: number | null; step: number | null }) => (at.stage === null ? null : `${at.stage}.${at.step}`)

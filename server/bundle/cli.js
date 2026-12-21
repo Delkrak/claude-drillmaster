@@ -86,6 +86,7 @@ import {
   firstApplyingPosition,
   firstClosingOf,
   foldState,
+  forStepField,
   gateOfQueued,
   gitBlobId,
   gotoSnapshotOf,
@@ -164,6 +165,7 @@ import {
   preprocess,
   questionKeyOf,
   queueConditionSkipsOf,
+  queueLine,
   queueOf,
   queuedByGateOf,
   readArtifactFromWorkFolder,
@@ -175,6 +177,7 @@ import {
   record,
   recordReport,
   redoHeadOf,
+  redoPartOf,
   redoStepsOf,
   redoneSince,
   refOfGuid,
@@ -231,7 +234,7 @@ import {
   workingStepOf,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-WVZMW7HT.js";
+} from "./chunk-FPBFGGX2.js";
 import {
   VERSION,
   __commonJS,
@@ -7697,6 +7700,7 @@ function workingTimeOf(events, workItemId, state = foldState(events)) {
   const positions = item?.positions ?? [];
   const lastStep = item ? lastStepOf(item) : null;
   const bySteps = /* @__PURE__ */ new Map();
+  const redoBySteps = /* @__PURE__ */ new Map();
   let seconds = 0;
   const activity = item ? activityOf(events, workItemId) : void 0;
   for (const [from, to] of holdings.flatMap((holding) => countedSpansOf(holding, activity))) {
@@ -7708,9 +7712,15 @@ function workingTimeOf(events, workItemId, state = foldState(events)) {
       if (end <= start) return;
       const key = position.for_step ?? stepKeyOf(position) ?? lastStep;
       if (key !== null) bySteps.set(key, (bySteps.get(key) ?? 0) + (end - start));
+      const redone = position.for_step ? stepKeyOf(position) : null;
+      if (position.for_step && redone !== null) {
+        const parts = redoBySteps.get(position.for_step) ?? /* @__PURE__ */ new Map();
+        parts.set(redone, (parts.get(redone) ?? 0) + (end - start));
+        redoBySteps.set(position.for_step, parts);
+      }
     });
   }
-  return { seconds, bySteps, holdings, lastStep };
+  return { seconds, bySteps, redoBySteps, holdings, lastStep };
 }
 var timeEventsCache = /* @__PURE__ */ new WeakMap();
 function timeEventsOf(events, workItemId) {
@@ -8505,6 +8515,7 @@ var WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: instruction,
 {"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), if ("" removes it))
 A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
+A step's instruction can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo step 1.1." or "If the fix changes the API, redo stage 1." Name the steps by their numbers. Agent then gets the work_item_redo call with the step, and Drillmaster's gate rejects a hand-in when the text required a redo that was not done. Renumbering does not change the text: name the steps again after you move them.
 {"op":"remove_step","step":"1.2"}
 {"op":"add_policy","name":"pr","rules":[{"id":"1.1","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
 {"op":"add_rule","policy":"pr","rule":{"id":"1.2","rule":"...","verified_by":"..."}}
@@ -8578,6 +8589,8 @@ function buildMeasuresPrompt(item, workflow, events) {
     ...itemEvents.map(eventLine).slice(-MAX_EVENTS_IN_MEASURES_PROMPT),
     ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
     "",
+    ...REDO_AND_GOTO_LINES,
+    "",
     `The steps of the workflow it ran on (version ${workflow.version}):`,
     ...stepLines.length ? stepLines : ["- none"],
     "",
@@ -8587,6 +8600,9 @@ function buildMeasuresPrompt(item, workflow, events) {
     `{${MEASURED_ANSWER_EXAMPLE}}`
   ].join("\n");
 }
+var REDO_AND_GOTO_LINES = [
+  `Redo and goto: a redo (redo_queued, or a hand-in, verdict or skip with "redo": true) is planned work: the work item does earlier steps again before it leaves its own step, and that work counts on the step that called the redo. A goto (work_item_goto) is a move Owner allowed in Owner's own words. Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction. A gate that rejects with a redo (a verdict with redo_steps) is a rejection, as each rejection is. What Owner said that made the redo or the goto needed is judged as Owner's words always are.`
+];
 function readMeasuresAnswer(answer, workflow, itemEventIds) {
   const parsed = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
   const measured = readMeasuredAnswer(workflow, itemEventIds, parsed?.measured);
@@ -9071,7 +9087,7 @@ function decideOwnerQuestion(state, question, chat) {
               rule: rules.length ? rules.join(", ") : null,
               ...passed,
               ...item.pending_gate ? { submitted_event: item.pending_gate.event } : {},
-              ...redo ? { redo: true } : {},
+              ...redo ? { redo: true, ...forStepField(item) } : {},
               ...redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {}
             }
           ],
@@ -9540,6 +9556,7 @@ function workItemPageView(events, workItemId, at) {
   const workingTime = workingTimeOf(eventsUntilAt, workItemId, state);
   const tokensOfItems = tokensByItem(eventsUntilAt);
   const stepTokens = stepTokensOf(eventsUntilAt, workItemId, workingTime.lastStep, tokensOfItems);
+  const redoParts = redoPartsOf(workflow, itemEvents, workingTime, tokensOfItems.get(workItemId));
   const stages = workflow.stages.map((stage) => {
     const steps = stage.steps.map((step) => {
       const stepRef2 = `${stage.n}.${step.n}`;
@@ -9557,6 +9574,7 @@ function workItemPageView(events, workItemId, at) {
       const isHere = currentPosition !== null && currentPosition.stage === stage.n && currentPosition.step === step.n;
       const isBeforeCurrent = currentPosition !== null && currentPosition.stage !== null && currentPosition.step !== null && (stage.n < currentPosition.stage || stage.n === currentPosition.stage && step.n < currentPosition.step);
       const passedOver = !skipped && !passed && isBeforeCurrent;
+      const notDone = passedOver ? item.not_done[step.guid] ?? null : null;
       const conditionSkipWhy = step.if ? `only when ${conditionInWords(parseCondition(step.if))}; ${describeLabelsOf(parseCondition(step.if), labelValues)}` : "";
       const keptTraceIds = new Map(submissions.flatMap((submission) => submission.capture_traces ?? []).map((id) => [id, true]));
       return {
@@ -9569,8 +9587,16 @@ function workItemPageView(events, workItemId, at) {
         alternative: alternativeOf(workflow, step.if),
         status: skipped || passedOver ? "skipped" : isHere ? "here" : passed ? "passed" : "ahead",
         happened: {
-          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === "condition" ? conditionSkipWhy : skipDecision.why } : skipped || passedOver ? { by: "condition", why: conditionSkipWhy } : null,
-          verdicts: verdicts.map((verdict) => ({ at: verdict.at, by: verdict.by, accepted: verdict.accepted, why: verdict.why })),
+          skip: skipped && skipDecision ? { by: skipDecision.by, why: skipDecision.by === "condition" ? conditionSkipWhy : skipDecision.why } : skipped || passedOver && !notDone ? { by: "condition", why: conditionSkipWhy } : null,
+          not_done: notDone,
+          verdicts: verdicts.map((verdict) => ({
+            at: verdict.at,
+            by: verdict.by,
+            accepted: verdict.accepted,
+            why: verdict.why,
+            ...verdict.redo ? { redo: true } : {},
+            ...verdict.redo_steps?.length ? { redo_steps: verdict.redo_steps.map((redone) => `${redone.stage}.${redone.step}`) } : {}
+          })),
           reports: itemEvents.filter((event) => event.type === "work_reported" && isAtStep(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
           submitted: lastSubmission?.text ?? null,
           submitted_artifacts: lastSubmission?.artifacts ?? [],
@@ -9583,7 +9609,8 @@ function workItemPageView(events, workItemId, at) {
         calls: calls.map((call) => ({ at: call.at, tool: shownToolName(call.tool ?? ""), did: whatCallDid(call.input, projectDir), failed: call.error === true || call.hook === "PostToolUseFailure", session: call.session_id })),
         marks: marks.filter((mark) => mark.step_guid === step.guid).map(itemMark),
         working_seconds: secondsOfStep(workingTime, stage.n, step),
-        ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)])
+        ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]),
+        redo_parts: redoParts.get(keyOfWorkflowStep(stage.n, step)) ?? []
       };
     });
     return {
@@ -9608,6 +9635,7 @@ function workItemPageView(events, workItemId, at) {
     description: item.description,
     status: item.status,
     workflow_version: item.workflow_version,
+    redo: redoBandOf(workflow, item, eventsUntilAt),
     stages,
     delivered: delivery ? {
       at: delivery.at,
@@ -9637,9 +9665,12 @@ function workItemStepsOf(events, workItemId) {
   const item = state.workItems[workItemId];
   if (!item) return void 0;
   const workingTime = workingTimeOf(events, workItemId, state);
-  const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep);
+  const tokensOfItems = tokensByItem(events);
+  const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep, tokensOfItems);
+  const workflow = workflowOfWorkItem(state, item);
+  const redoParts = redoPartsOf(workflow, events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId), workingTime, tokensOfItems.get(workItemId));
   const wasAt = new Set(item.positions.filter((position) => !position.for_step).map(stepKeyOf));
-  const steps = workflowOfWorkItem(state, item).stages.flatMap((stage) => {
+  const steps = workflow.stages.flatMap((stage) => {
     const throughSteps = stage.steps.filter((step) => {
       const key = keyOfWorkflowStep(stage.n, step);
       return wasAt.has(key) || workingTime.bySteps.has(key) || stepTokens.buckets?.has(key);
@@ -9648,10 +9679,65 @@ function workItemStepsOf(events, workItemId) {
     const keys = throughSteps.map((step) => keyOfWorkflowStep(stage.n, step));
     return [
       { stage: String(stage.n), name: stage.name, working_seconds: keys.reduce((sum, key) => sum + (workingTime.bySteps.get(key) ?? 0), 0), ...tokensOfSteps(stepTokens, keys) },
-      ...throughSteps.map((step) => ({ step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]) }))
+      ...throughSteps.map((step) => {
+        const parts = redoParts.get(keyOfWorkflowStep(stage.n, step));
+        return { step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]), ...parts?.length ? { redo_parts: parts } : {} };
+      })
     ];
   });
   return { working_seconds: workingTime.seconds, steps };
+}
+function redoPartsOf(workflow, itemEvents, workingTime, tokens) {
+  const counts = {};
+  for (const event of itemEvents) {
+    if (event.type === "gate_submitted" && event.redo && event.for_step && event.step_guid) redoPartOf(counts, event.for_step, event.step_guid).hand_ins++;
+    if (event.type === "gate_verdict" && event.redo && event.for_step && event.step_guid && !event.accepted) redoPartOf(counts, event.for_step, event.step_guid).rejections++;
+  }
+  const ownKeys = /* @__PURE__ */ new Set([...Object.keys(counts), ...workingTime.redoBySteps.keys(), ...tokens?.atRedo.keys() ?? []]);
+  const known = tokens ? !tokens.stepsUnknown : true;
+  const parts = /* @__PURE__ */ new Map();
+  for (const own of ownKeys) {
+    const seconds = workingTime.redoBySteps.get(own);
+    const usage = tokens?.atRedo.get(own);
+    const redone = /* @__PURE__ */ new Set([...(counts[own] ?? []).map((part) => part.step_guid), ...seconds?.keys() ?? [], ...usage?.keys() ?? []]);
+    const order = workflow.stages.flatMap((stage) => stage.steps.map((step) => keyOfWorkflowStep(stage.n, step)));
+    const list = [...redone].sort((a, b) => (order.indexOf(a) < 0 ? Infinity : order.indexOf(a)) - (order.indexOf(b) < 0 ? Infinity : order.indexOf(b))).map((guid) => {
+      const ref = refOfGuid(workflow, guid);
+      const count2 = (counts[own] ?? []).find((part) => part.step_guid === guid);
+      const totals = known ? totalsOf(usage?.get(guid) ?? []) : void 0;
+      return {
+        step: ref?.kind === "step" ? ref.name : null,
+        name: ref?.kind === "step" ? ref.title ?? "" : "a step the workflow no longer has",
+        working_seconds: seconds?.get(guid) ?? 0,
+        tokens: totals ? totals.tokens : null,
+        cost: totals ? totals.cost : null,
+        hand_ins: count2?.hand_ins ?? 0,
+        rejections: count2?.rejections ?? 0
+      };
+    });
+    parts.set(own, list);
+  }
+  return parts;
+}
+function redoBandOf(workflow, item, events) {
+  if (item.status !== "active") return null;
+  const queue = queueOf(workflow, item);
+  if (!queue.length) return null;
+  const reachedAt = item.reached_event ? events.find((event) => event.id === item.reached_event)?.at ?? "" : "";
+  return {
+    left: queue.map((queued) => ({
+      step: `${queued.stage}.${queued.step}`,
+      name: workflow.stages.find((stage) => stage.n === queued.stage)?.steps.find((step) => step.n === queued.step)?.name ?? "",
+      by: queued.entry.by,
+      why: queued.entry.why,
+      gate: gateOfQueued(workflow, queued),
+      now: queued.guid === item.redo_head
+    })),
+    done: item.redone.filter((redone) => redone.at >= reachedAt).map((redone) => {
+      const ref = refOfGuid(workflow, redone.step_guid);
+      return { step: ref?.kind === "step" ? ref.name : null, name: ref?.title ?? "", at: redone.at };
+    })
+  };
 }
 var stepOf = (at) => at.stage === null ? null : `${at.stage}.${at.step}`;
 function holdingOfItem(events, workItemId) {
@@ -9784,7 +9870,10 @@ function candidateOf(state, item, activity) {
   let row;
   if (item.status === "active") {
     const shown = position ? named(position.stage, position.step) : { stage: null, step: null };
-    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...labelWaits.length ? { waiting_for_labels: labelWaits } : {}, ...holdingOf(item, activity.sessions), ...tail };
+    const queue = queueOf(workflow, item);
+    const head = redoHeadOf(workflow, item);
+    const redo = queue.length ? { redo_queue: queue.map((queued) => `${queued.stage}.${queued.step}`), ...head ? { working_step: `${head.stage}.${head.step}` } : {} } : {};
+    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...labelWaits.length ? { waiting_for_labels: labelWaits } : {}, ...redo, ...holdingOf(item, activity.sessions), ...tail };
   } else if (item.status === "delivered") {
     row = { ...common, ...waiting ? { waiting } : {}, ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity };
   } else {
@@ -10030,7 +10119,7 @@ function drillmasterPageView(events, toolNames, at) {
 }
 
 // src/core/records.ts
-var ITEM_KINDS = ["item_started", "item_resumed", "item_edited", "item_updated", "item_stopped", "item_abandoned", "item_delivered"];
+var ITEM_KINDS = ["item_started", "item_resumed", "item_edited", "item_updated", "item_update_told", "redo_queued", "goto", "item_stopped", "item_abandoned", "item_delivered"];
 var STAGING_KINDS = ["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised", "stage_asked", "stage_ask_answered"];
 var RECORD_KINDS = [
   ...ITEM_KINDS,
@@ -10072,6 +10161,8 @@ var DERIVED_KINDS = /* @__PURE__ */ new Set(["owner_words", "agent_question", "c
 var STEP_KINDS = [
   "item_started",
   "item_updated",
+  "redo_queued",
+  "goto",
   "item_stopped",
   "item_abandoned",
   "gate_submitted",
@@ -10115,6 +10206,7 @@ var COUNT_BY_KINDS = {
 var FULL_ONLY_FIELDS = /* @__PURE__ */ new Set(["output", "captures", "input", "ops"]);
 var placeOf = (event) => event.step_guid ? { guid: event.step_guid } : typeof event.stage === "number" && typeof event.step === "number" ? { stage: event.stage, step: event.step } : void 0;
 var positionOf2 = (position) => position.stage === null ? null : `${position.stage}.${position.step}`;
+var redoFields = (event) => event.redo ? { redo: true } : {};
 var artifactsOf = (artifacts) => (artifacts ?? []).map((artifact) => ({ name: artifact.name, path: artifact.path, media_type: artifact.media_type, bytes: artifact.bytes }));
 var feedbackOf = (feedback) => feedback.map((entry) => ({ text: entry.text, refs: entry.refs.map((mention) => mention.ref) }));
 var MAX_RECORDED_INPUT = 2e3;
@@ -10137,6 +10229,9 @@ var EVENT_TYPES_OF_KIND = {
   item_resumed: ["work_item_resumed"],
   item_edited: ["work_item_edited"],
   item_updated: ["work_item_updated"],
+  item_update_told: ["work_item_update_told"],
+  redo_queued: ["redo_queued"],
+  goto: ["work_item_goto"],
   item_stopped: ["work_item_stopped"],
   item_abandoned: ["work_item_abandoned"],
   item_delivered: ["work_item_delivered"],
@@ -10194,7 +10289,55 @@ function project(event) {
       return [head("item_edited", { changes: event.changes, why: event.why ?? "" })];
     case "work_item_updated":
       return [
-        head("item_updated", { from_version: event.from_version, to_version: event.to_version, kept_step_guids: event.kept, resumes_at: positionOf2(event.resumes_at), done: event.done }, { version: toSemver(event.to_version), step: placeOf(event.resumes_at) })
+        head(
+          "item_updated",
+          {
+            from_version: event.from_version,
+            to_version: event.to_version,
+            kept_step_guids: event.kept,
+            resumes_at: positionOf2(event.resumes_at),
+            done: event.done,
+            ...event.own_step_removed ? { own_step_removed: true } : {},
+            ...event.skipped_by_condition?.length ? { skipped_by_condition: event.skipped_by_condition.map((skip) => ({ step: `${skip.stage}.${skip.step}`, why: skip.why })) } : {},
+            ...event.withdrawn_gate ? { withdrawn: { kind: "gate", step: `${event.withdrawn_gate.stage}.${event.withdrawn_gate.step}`, gate: event.withdrawn_gate.gate } } : event.withdrawn_skip ? { withdrawn: { kind: "skip", step: `${event.withdrawn_skip.stage}.${event.withdrawn_skip.step}` } } : {}
+          },
+          { version: toSemver(event.to_version), step: placeOf(event.resumes_at) }
+        )
+      ];
+    case "work_item_update_told":
+      return [head("item_update_told", { version: event.version })];
+    case "redo_queued":
+      return [
+        head(
+          "redo_queued",
+          {
+            steps: event.steps.map((step) => `${step.stage}.${step.step}`),
+            gate: event.gate,
+            by: event.by,
+            why: event.why,
+            ...event.not_queued?.length ? { not_queued: event.not_queued } : {},
+            ...event.quote ? { quote: event.quote } : {}
+          },
+          event.own_step_guid ? { step: { guid: event.own_step_guid } } : {}
+        )
+      ];
+    case "work_item_goto":
+      return [
+        head(
+          "goto",
+          {
+            from: positionOf2(event.from),
+            to: `${event.to.stage}.${event.to.step}`,
+            direction: event.direction,
+            again: event.again.map((step) => `${step.stage}.${step.step}`),
+            passed_over: event.passed_over.map((step) => `${step.stage}.${step.step}`),
+            cleared_queue: event.cleared_queue.map((step) => `${step.stage}.${step.step}`),
+            ...event.withdrawn ? { withdrawn: { kind: event.withdrawn.kind, step: `${event.withdrawn.stage}.${event.withdrawn.step}` } } : {},
+            why: event.why,
+            quote: event.quote
+          },
+          { step: { guid: event.to.step_guid } }
+        )
       ];
     case "work_item_stopped":
       return [head("item_stopped", { why: event.why, implicit: event.implicit ?? null }, { step: placeOf(event) })];
@@ -10214,7 +10357,7 @@ function project(event) {
       return [
         head(
           "gate_submitted",
-          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [] },
+          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [], ...redoFields(event) },
           { step: placeOf(event), facets: { rules: event.self_check.map((check) => check.rule) } }
         )
       ];
@@ -10224,7 +10367,18 @@ function project(event) {
       return [
         head(
           "gate_verdict",
-          { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, ...owners ? { step_rules: rules } : { rules }, why: event.why, next: positionOf2(event.next), done: event.done },
+          {
+            accepted: event.accepted,
+            by: event.by,
+            ...event.via ? { via: event.via } : {},
+            ...owners ? { step_rules: rules } : { rules },
+            why: event.why,
+            next: positionOf2(event.next),
+            done: event.done,
+            ...redoFields(event),
+            ...event.redo_steps?.length ? { redo_steps: event.redo_steps.map((step) => `${step.stage}.${step.step}`) } : {},
+            ...event.missing_redo?.length ? { missing_redo: event.missing_redo } : {}
+          },
           { step: placeOf(event), facets: { ...owners ? {} : { rules }, accepted: event.accepted, by: event.by } }
         )
       ];
@@ -10232,10 +10386,10 @@ function project(event) {
     case "review_failed":
       return [head("review_failed", { error: event.error }, { step: placeOf(event) })];
     case "step_skip_requested":
-      return [head("skip_requested", { decided_by: event.decided_by, why: event.why }, { step: placeOf(event) })];
+      return [head("skip_requested", { decided_by: event.decided_by, why: event.why, ...redoFields(event) }, { step: placeOf(event) })];
     case "step_skip_decided":
       return [
-        head("skip_decided", { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, why: event.why, next: positionOf2(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } })
+        head("skip_decided", { accepted: event.accepted, by: event.by, ...event.via ? { via: event.via } : {}, why: event.why, next: positionOf2(event.next), done: event.done, ...redoFields(event) }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } })
       ];
     case "input_set":
       return [
@@ -11196,6 +11350,8 @@ function measureRow(row, context, extra) {
     values: row.values,
     ...extra ?? {},
     rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count2]) => [stepName2(guid), count2])),
+    // The redo work by the own step that called it, a part per redone step (round 33, D16).
+    ...row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName2(guid), parts.map((part) => ({ step: stepName2(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {},
     rejections_by_rule: row.rejections_by_rule,
     ...row.left_out ? { left_out: row.left_out } : {}
   };
@@ -11819,7 +11975,7 @@ function briefSession(state, item, context, sessionId) {
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
     "Every action you take is recorded in the work traces. Load the /drillmaster:concept skill if any Drillmaster term is unclear.",
-    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}.` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
+    item?.status === "abandoned" ? `Your last work item, ${item.work_item_id} (${item.issue}), was abandoned, as Owner said: it is closed. Start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item?.status === "delivered" ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.` : item ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? "no work stage yet" : `work step ${item.stage}.${item.step}`}, on workflow version ${item.workflow_version}.${item.redo.length ? ` ${queueLine(workflowOfWorkItem(state, item), item)}` : ""}` : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
     ...holding ? [holding] : []
   ];
   if (item?.pending_gate) {
@@ -13408,8 +13564,9 @@ var TOOLS = [
       "Rules: an accepted verdict passed every rule of its step, which `workflow_get({version})` lists; Agent's or Drillmaster's verdict names the rule it cites, and `rules` and `count_by: \"rule\"` find those; an Owner verdict judges the whole step and lists its rules as `step_rules`, so it counts under \"no rule\", and the measures' `rejections_by_rule` leaves Owner's rejections out (they count by step); a hand-in's self check is Agent's own check per rule.",
       "Owner's words are the prompts as recorded, so they also hold text Claude Code put into them (task notifications, messages from other sessions, system reminders). `changed_work_after` means a Write, Edit, MultiEdit or NotebookEdit call followed them. Tokens and costs are recorded from Drillmaster 0.26.0, per step from 0.27.0. Working time counts only activity: a gap of over 30 minutes between a session's events counts zero, unless a call runs through it; Owner's waits count the same. Old judgements of measures after delivery (before 0.24) count in no measure.",
       "Cut when recorded, before any query: a tool call keeps its input's first 2,000 characters (`input_cut`), its output's last 20 lines or 2,000 characters (`output_tail`) or, with a capture, only its captured lines (at most 50 of 300 characters; `capture_found_nothing` names a capture that matched nothing; `output_may_be_shortened` when Claude Code may have shortened what the hook got); Agent's message keeps its first 4,000 characters (`message_cut`).",
-      "Elsewhere: work items' start times in work_item_find, and the time spent per step in work_item_status's `steps`.",
-      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure; rejections on work not delivered are in the records and counts views).`,
+      "Elsewhere: work items' start times in work_item_find, and the time spent per step in work_item_status's `steps` (a redo's time, tokens and cost count on the own step that called it; its `redo_parts` split them per redone step).",
+      "Moves and redos of a work item: `item_updated` is a move to a newer workflow version (with the hand-in or skip it withdrew); `item_update_told` is the upgrade notice given to Agent; `redo_queued` is a redo Agent asked for (work_item_redo); `goto` is a move Owner allowed (work_item_goto), with Owner's words. A hand-in, verdict or skip of a redone step has `redo: true`; a verdict that asks for a redo has `redo_steps`, and one for a redo the step text required and that was not done has `missing_redo`.",
+      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; a redo counts on the own step that called it, and \`redo_parts\` lists its hand-ins and rejections per redone step; \`sort_by\` a measure; rejections on work not delivered are in the records and counts views).`,
       `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool input, output, captures and ops, and a workflow version's edits, which are otherwise only \`edit_count\`) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_LIMIT2}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
       "Records show each artifact's name, type and size. `artifact: {item, name}`, alone, reads one artifact's content whole, when the project allows it: `\"read_artifacts\": true` in its committed `.drillmaster`, which Owner decides."
     ].join("\n"),
@@ -14688,7 +14845,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     const workflow = workflowOfWorkItem(state, item);
     let verdict;
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId], step_guid: request.step_guid ?? null });
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId], step_guid: request.step_guid ?? null, ...request.redo ? forStepField(item) : {} });
       verdict = readSkipAnswer(answer);
     } catch (error) {
       verdict = { accepted: false, why: `Drillmaster could not judge the skip (${error instanceof Error ? error.message : String(error)}). Do the step.` };
@@ -15484,7 +15641,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     const workflow = workflowOfWorkItem(state, item);
     let judgement;
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id], step_guid: submission.step_guid ?? null });
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id], step_guid: submission.step_guid ?? null, ...submission.redo ? forStepField(item) : {} });
       judgement = readGateAnswer(workflow, submission, answer);
     } catch (error) {
       judgement = { error: error instanceof Error ? error.message : String(error) };
@@ -15519,7 +15676,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         by: "drillmaster",
         ...verdict,
         submitted_event: submission.id,
-        ...redo ? { redo: true } : {},
+        ...redo ? { redo: true, ...forStepField(currentItem) } : {},
         ...redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {},
         ...missingRedo?.length ? { missing_redo: missingRedo } : {}
       });
@@ -15697,6 +15854,7 @@ function itemHistoryOf(events, state, item) {
       delivered_at: row.delivered_at,
       values: row.values,
       rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count2]) => [guid === STEP_NOT_RECORDED ? guid : stepName2(guid), count2])),
+      ...row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName2(guid), parts.map((part) => ({ step: stepName2(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {},
       rejections_by_rule: row.rejections_by_rule,
       ...row.left_out ? { left_out: row.left_out } : {},
       occurrences: Object.fromEntries(judged.map((judgement) => [judgement.measure, judgement.occurrences.map((occurrence) => ({ step: stepName2(occurrence.step_guid), why: occurrence.why, events: occurrence.events }))]))

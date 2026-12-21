@@ -315,6 +315,8 @@ export interface TokensUsedPart {
    * without it is from before, when the step was not recorded.
    */
   step_guid?: string | null
+  /** Since 0.29.0: replies made while the item redid this step (round 33, D16); `step_guid` is then the own step they count on. */
+  redo_step_guid?: string
   usage: UsageBucket[]
 }
 
@@ -355,6 +357,8 @@ export interface ReviewerUsed extends EventEnvelope {
    * change. Written on every call from 0.27.0; a call without it is from before.
    */
   step_guid?: string | null
+  /** Since 0.29.0: the review of a redone step (round 33, D16): the own step it counts on, by its key. */
+  for_step?: string
 }
 
 export interface WorkItemStarted extends EventEnvelope {
@@ -672,6 +676,8 @@ export interface GateSubmitted extends EventEnvelope {
   artifacts?: Artifact[]
   /** Since 0.29.0: a hand-in of the head of the redo queue (D10); `gate` is the type the redo gave it. */
   redo?: true
+  /** Since 0.29.0: of a redo hand-in, the own step it counts on (D16), by its key (`stepKeyOf`). */
+  for_step?: string
 }
 
 export interface InputAnswer {
@@ -728,6 +734,8 @@ export interface GateVerdict extends EventEnvelope {
   redo_steps?: RedoStep[]
   /** Since 0.29.0: a rejection because the step text required a redo that was not done (D14). */
   missing_redo?: string[]
+  /** Since 0.29.0: of a redo verdict, the own step it counts on (D16), by its key (`stepKeyOf`). */
+  for_step?: string
 }
 
 export interface ReviewFailed extends EventEnvelope {

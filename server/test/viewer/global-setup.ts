@@ -81,7 +81,8 @@ export default async function setup() {
   // A synthetic project through the real app.
   // Owner decides in Owner's own words here too: the test judge reads them.
   const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
-    gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', back_to: { stage: 1, step: 1 } }],
+    // A gate that rejects with a redo (round 33): back_to is gone, the item redoes 1.1 and hands 1.2 in again.
+    gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', redo: ['1.1'] }],
     // Drillmaster's one call on a delivered item judges its measures (issue #66).
     measures: [{ measured: [{ measure: 'missed docs', occurrences: [{ step: '1.2', events: [], why: 'The PR said nothing of CHANGES.md.' }] }] }],
   }))
@@ -186,6 +187,13 @@ export default async function setup() {
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
   await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds JSON export', labels: { docs: true } })
   await call({ token: two.agent_token, action: 'gate', step: '2.1', text: 'look at src/json.js' })
+
+  // Item 4 (round 33; the live session test starts #3): ready to deliver, with a redo of 1.1 that Agent queued: the item page shows the queue.
+  const four = await call({ action: 'start', key: '#4', title: 'XML export', labels: size })
+  await call({ token: four.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+  reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
+  await call({ token: four.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds XML export', labels: { docs: false } })
+  await call({ token: four.agent_token, action: 'redo', steps: ['1.1'], why: 'Owner asked for a header line, so the tests change' })
 
   // A project set up and nothing more: a work item at the built-in step 0.1 "do the work".
   rmSync(STAGELESS_DIR, { recursive: true, force: true })

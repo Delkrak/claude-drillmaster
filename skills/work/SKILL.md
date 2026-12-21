@@ -44,8 +44,8 @@ anything.
 - A key an open work item already has is refused: resume that work item instead.
 - **A later session** goes on with an open work item through `work_item_resume({key})` (or
   `{work_item_id}`), with its `target_stage`. It gives a new token (the earlier one stops working)
-  and the step to do. If that step allows an update and the workflow changed, the work item
-  updates first.
+  and the step to do. The work item is always on the newest workflow version (see "When the
+  workflow changes under you").
 - When the stages of this session are done, the result says so: stop, and tell Owner where the work
   item is. Don't go on into the next stage.
 - **The key, title or description changes** (Owner moved the ticket, or renamed it): call
@@ -122,7 +122,7 @@ known yet.
 | Verdict | What you do |
 |---|---|
 | accepted | The answer shows the next work step. Do it. When every gate has passed, it says to deliver. |
-| rejected | The answer cites the rule and shows the step the work goes back to. Report the impediment, fix it, and hand the gate in again. |
+| rejected | The answer cites the rule. Report the impediment, fix it, and hand the gate in again. A rejection can also ask for a redo of earlier steps: do them first (see "Redo"). |
 | pending | A Drillmaster gate or an Owner gate is waiting. At an Owner gate, `waiting_for_owner` says what Owner decides, and on what (see below). |
 
 ## Asking Owner
@@ -165,7 +165,7 @@ waits for Owner, each with `decides_on`, what Owner decides on.
 
 1. Once every work gate has passed, deliver the work item with your workflow post mortem, in one
    call: `work_item_deliver({token, post_mortem: {keep, change}})`. The work item is closed. Its
-   summary is your last accepted gate hand-in.
+   summary is your last accepted gate hand-in that is not a redo.
    - The post mortem is short: two or three lines in all. It is on the work item as a whole, and
      about the workflow, not the code: what helped (keep) and what got in the way (change).
    - Drillmaster then judges the workflow's measures on the work item, in the background. It
@@ -230,26 +230,71 @@ Ask Owner first, in one line: **"Fix it now, or create a separate issue?"**
 - **Separate issue:** don't touch the code now. Write the issue down for Owner: its title and what
   it must do. It becomes its own work item, with its own ticket's key, when Owner hands it to you.
 
+## Redo: do earlier steps again
+
+Sometimes earlier steps need work again: Owner asks for a change, or a later step shows a mistake.
+Then put those steps in the work item's redo queue. The work item stays at its own step.
+
+- Call `work_item_redo({token, steps, why})`. `steps` names steps or stages before your own step,
+  for example `["1.2"]` or `["stage 1"]`. A work item that is ready to deliver can redo any step.
+- The answer shows the step to redo now, in full. Do it and hand it in with `work_item_gate`, as
+  any step. Each redone step has its own gate and its current text.
+- The queue is done in the order of the workflow. Then the answer shows your own step again.
+- While the queue has steps, you can not hand in or skip your own step, and you can not deliver.
+- `gate` is optional: 1 self, 2 Drillmaster, 3 Owner. It can keep a step's gate or make it lower.
+  Only Owner's words make it higher.
+- A redo Owner asks for in chat is yours: queue it with `work_item_redo`.
+- To take a step out of the queue, call `work_item_skip` with that step. A step you queued leaves
+  at once. A step a gate queued leaves when Owner says so, or else Drillmaster judges it.
+- A redo you queue is planned work. It is no rejection.
+
+**A gate can reject with a redo.** A Drillmaster gate or an Owner gate can reject and name earlier
+steps to redo. The steps go in the queue. Do them, then hand in the rejected step again.
+
+**A step text can require a redo**, for example "If Owner asks for a change, redo step 1.1." The
+step then shows the `work_item_redo` call. Do what the text says. A Drillmaster gate sees the steps
+you redid since you got to the step. It rejects with `missing_redo` when the text required a redo
+that you did not do.
+
+## Goto: Owner moves the work item
+
+`work_item_goto({token, step, why})` moves the work item to another step, back or forward. It is
+for extreme cases. Most changes are a redo.
+
+- Owner decides it. Ask Owner first, and name the step by its number and name. Drillmaster reads
+  Owner's words.
+- **Back:** the work item does that step and each step after it again. Owner approves the Owner
+  gates again.
+- **Forward:** the steps between are passed over. They are not done. Redo them later if they need
+  doing.
+- A waiting hand-in or skip is withdrawn, and the whole redo queue is cleared.
+
 ## When the workflow changes under you
 
-The workflow can change while a work item is open. Each change says what it means for open work
-items:
-- **Redo:** the work item stays on its own version until it reaches a step that allows an update.
-  Then it moves to the latest version, keeps the steps it did that are unchanged, and resumes at the
-  first step that changed or is still to do, which can be an earlier one.
-- **Go through:** it takes the change at its next step, unless that step is marked `update: none`.
-  It keeps the steps it passed, even changed ones, and doesn't go back for a step added behind it.
-  Any redo version since its own makes it wait for a step that allows the update, as above.
+Each open work item is always on the newest workflow version. When a new version is applied, the
+work item moves to it at once.
 
-The result says what changed and what was gone through, and shows the next step in full. Do it.
-An Owner gate Owner already approved is then judged by Drillmaster for Owner: the step says so, and
-you hand it in with one self check per rule, as at any Drillmaster gate. Don't ask Owner. A newer
-version can need a label you haven't reported: the result lists it under `waiting_for_labels`.
+- **It stays at its step.** The step can have a new number. If the new version removed the step,
+  the work item goes back to the last step it did that the new version still has, and does the
+  steps after it again.
+- **The work on the active step starts again.** A waiting hand-in or skip is withdrawn, not
+  rejected. Hand in again with the new text.
+- **You get an upgrade notice one time.** Your next work tool call gives it: the old and the new
+  version, your active step in full, what was withdrawn, and the redo advice of each new version.
+  Until you get it, `work_item_gate`, `work_item_skip`, `work_item_report` and `work_item_deliver`
+  are refused one time, with the notice, and store nothing. Call again after you read it.
+- **Read the redo advice.** It says which earlier steps a work item can need to do again after the
+  change. You decide: if your work item needs it, call `work_item_redo`. Drillmaster queues no step
+  because of it.
+- Steps the new version added before your step are not done. The item page says so. Redo them if
+  your work item needs them.
+- A newer version can need a label you haven't reported: the result lists it under
+  `waiting_for_labels`.
 
 ## When you're lost
 
-`work_item_status({token})` shows the work item's key and title, where it is, any pending gate, its
-labels and the labels it waits for.
+`work_item_status({token})` shows the work item's key and title, its workflow version, where it
+is, the step you do now, the redo queue, any pending gate, its labels and the labels it waits for.
 
 - Add `step` (e.g. "1.2") or `stage` (e.g. "1") for the work reports and work traces captured
   there.

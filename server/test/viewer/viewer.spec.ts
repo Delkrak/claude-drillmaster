@@ -425,7 +425,6 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     change: 'lint first',
     purpose: 'Owner fixed lint by hand',
     ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }],
-    open_items: 'go_through',
   })
   await yes()
   await stage({
@@ -433,7 +432,6 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     change: 'test twice',
     purpose: 'a flaky test slipped through',
     ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }],
-    open_items: 'redo',
   })
   await yes()
   await stage({
@@ -441,7 +439,6 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     change: 'drop describe PR',
     purpose: 'merged into another step',
     ops: [{ op: 'remove_step', step: '1.3' }],
-    open_items: 'go_through',
   })
   // The note on the version (issue #66).
   await stage({ action: 'note', text: 'fewer lint fixes by hand' })
@@ -457,7 +454,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     await expect(band.getByTestId('staged-change')).toHaveCount(0)
     await band.getByRole('button', { name: 'the changes' }).click()
     await expect(band.getByTestId('staged-change')).toHaveCount(3)
-    await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major; open work items go through)')
+    await expect(band.getByTestId('staged-change').first()).toHaveText('lint first: Owner fixed lint by hand (major)')
     await expect(band.getByTestId('staged-note')).toContainText('fewer lint fixes by hand')
     // Changing the workflow keeps no link to a retrospective, so the band names none (issue #64).
     await expect(band).not.toContainText(/retrospective|retro_/)
@@ -505,7 +502,7 @@ test("the process page shows Agent's question to stage a change, in sand, while 
   await openProcess(page)
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
   const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
-  const lintFirst = { action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' }
+  const lintFirst = { action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] }
   // Owner has not asked for it since the last staged edit: it waits as Agent's question.
   await stage(lintFirst)
   try {
@@ -532,7 +529,7 @@ test('the workflow overview stays an overview: no steps in full, and no staged c
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
   const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
   await yes()
-  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] })
   try {
     await page.goto('/')
     await expect(page.getByTestId('workflow-overview')).toBeVisible()
@@ -635,7 +632,7 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
   const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
   await yes()
-  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] })
   try {
     await page.goto('/')
     await expect(page.getByTestId('nav-staged-dot')).toHaveAttribute('data-tone', 'bone')
@@ -749,7 +746,7 @@ test('the process page marks the key pattern when a staged change changes it', a
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
   const yes = () => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt: 'change the workflow so' } } })
   await yes()
-  await stage({ action: 'add', change: 'Linear keys', purpose: 'the tickets moved to Linear', ops: [{ op: 'set_key_pattern', pattern: 'DEMO-[1-9]\\d*' }], open_items: 'go_through' })
+  await stage({ action: 'add', change: 'Linear keys', purpose: 'the tickets moved to Linear', ops: [{ op: 'set_key_pattern', pattern: 'DEMO-[1-9]\\d*' }] })
   try {
     const keyFormat = page.getByTestId('key-format')
     await expect(keyFormat).toHaveText('work item keys match DEMO-[1-9]\\d* changed')
@@ -931,4 +928,24 @@ test('a workflow version since 0.24 shows its scoreboard, not an experiment (iss
   await expect(detail).toContainText('no more refused keys')
   await expect(detail.getByTestId('scoreboard-measure').first()).toBeVisible()
   await expect(detail).not.toContainText('experiment (before 0.24)')
+})
+
+test('shows the redo queue of a work item in a band: which steps, who asked, and why (round 33)', async ({ page }) => {
+  const { project, id } = await demoItem(page, '#4')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  const band = page.getByTestId('redo-band')
+  await expect(band).toContainText('Redo on workflow 1.0.1: 1 step left')
+  await expect(band.getByTestId('redo-left')).toHaveText('now step 1.1 run the tests (self gate), asked by Agent: Owner asked for a header line, so the tests change')
+  await expect(band.getByTestId('redo-done')).toHaveCount(0)
+})
+
+test("lists the redo a gate asked for on the step that called it: its time, hand-ins and rejections (round 33)", async ({ page }) => {
+  const { project, id } = await demoItem(page, '#1')
+  await page.goto(`/#/p/${project}/items/${id}`)
+  await routeStep(page, '1.2 describe the PR').click()
+  const detail = page.getByTestId('step-detail')
+  await expect(detail.getByTestId('redo-parts')).toContainText(/^step 1\.1 run the tests: .*1 hand-in · 0 rejections$/)
+  await page.keyboard.press('Escape')
+  await routeStep(page, '1.1 run the tests').click()
+  await expect(page.getByTestId('step-detail')).toContainText('passed · Agent\'s own check · redo')
 })

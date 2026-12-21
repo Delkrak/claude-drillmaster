@@ -108,6 +108,12 @@ export interface WorkItemState {
   /** The steps the item redid (D14): each accepted gate of a redone step, when and by which verdict. */
   redone: { step_guid: string; at: string; event: string }[]
   /**
+   * Why a step the item never did is not done (round 33, D17), by GUID: a goto passed over it, or an
+   * upgrade added it before the item or moved it there ("added in 26.0.0", "moved before the item in
+   * 26.0.0"). The item page shows it for a step before the item that is neither passed nor skipped.
+   */
+  not_done: Record<string, string>
+  /**
    * The event where the item reached its own step (round 33, D15): its start, a move to another step,
    * or a goto. Owner's words for a goto count since it.
    */
@@ -532,6 +538,7 @@ function foldEvent(state: ProjectState, event: DrillmasterEvent) {
         redo: [],
         redo_head: null,
         redone: [],
+        not_done: {},
         reached_event: null,
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
@@ -1078,8 +1085,16 @@ function foldGoto(state: ProjectState, item: WorkItemState, event: WorkItemGoto)
   if (gate) item.withdrawn = { kind: 'gate', event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: 'goto' }
   else if (skip) item.withdrawn = { kind: 'skip', event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: 'goto' }
   Object.assign(item, { stage: target.stage, step: target.step, gates_done: false, pending_gate: null, pending_skip: null, redo: [], redo_head: null })
+  // A step the goto passes over is not done, and the item page says why (D17).
+  if (targetIndex > ownIndex) for (const guid of order.slice(ownIndex, targetIndex)) if (!item.passed_step_guids.includes(guid) && !item.skipped_step_guids.includes(guid)) item.not_done[guid] = 'passed over by goto'
   moveTo(state, item, event.at, { stage: target.stage, step: target.step, step_guid: event.to.step_guid })
 }
+
+/**
+ * The own step a redo of the item counts on now (round 33, D16), by its key: the `for_step` of the
+ * position it is at, while it redoes a step; undefined when it redoes none.
+ */
+export const redoForStepOf = (item: Pick<WorkItemState, 'positions'>): string | undefined => (item.positions ?? []).at(-1)?.for_step
 
 /** Where the item was at `at`, by its positions (round 31); its first before its start. Undefined for an item with none. */
 export function positionAt(item: Pick<WorkItemState, 'positions'>, at: string): ItemPosition | undefined {
@@ -1206,6 +1221,8 @@ function foldUpdate(state: ProjectState, item: WorkItemState, event: WorkItemUpd
     redo: item.redo.filter((entry) => placed.redo.includes(entry.step_guid)),
   })
   if (!item.redo.some((entry) => entry.step_guid === item.redo_head)) item.redo_head = null
+  // A step the new version adds before the item, or moves there, is not done, and the item page says why (D17).
+  for (const step of placed.not_done_before) item.not_done[step.guid] = step.why === 'added' ? `added in ${to!.version}` : `moved before the item in ${to!.version}`
   setHead(state, item, event.id, event.at)
   moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...(placed.step_guid ? { step_guid: placed.step_guid } : {}) })
 }

@@ -5,6 +5,9 @@ import type { ReviewRequest } from '../../src/ports.js'
 import { pendingOwnerQuestions } from '../../src/core/questions.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
+import { workItemPageView } from '../../src/core/workItemPage.js'
+import type { WorkItemTimelineEvent } from '../../viewer/src/types.js'
+import { buildTimeline } from '../../viewer/src/views/item/timeline.js'
 import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
@@ -214,5 +217,27 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
     release()
     expect((await first).structuredContent).toMatchObject({ verdict: 'superseded' })
     expect((await item()).pending_gate).toMatchObject({ event: 'second_hand_in' })
+  })
+})
+
+describe('an upgrade on the pages (round 33, D17, T13)', () => {
+  it('shows a step the new version added before the item as not done, and the upgrade in the timeline', async () => {
+    const dir = '/projects/upgrade-pages'
+    const { app, workItemId, gate, changeWorkflow } = await project(dir, WORKFLOW_3)
+    await gate('1.1', ['test 1.1'])
+    await gate('1.2', ['pr 1.1'])
+    const { workflow_version: version } = await changeWorkflow([{ op: 'add_step', stage: '1', after: '0', step: emailStep }])
+    const events = await app.events(dir)
+    const page = workItemPageView(events, workItemId)!
+    expect(page.workflow_version).toBe(version)
+    const added = page.stages[0]!.steps[0]!
+    expect([added.name, added.status, added.happened.not_done]).toEqual(['send email to stakeholder', 'skipped', `added in ${version}`])
+    expect(page.stages[0]!.steps.slice(1).map((step) => [step.status, step.happened.not_done])).toEqual([
+      ['passed', null],
+      ['passed', null],
+    ])
+    const itemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId) as unknown as WorkItemTimelineEvent[]
+    const upgrade = buildTimeline(itemEvents).entries.find((entry) => entry.type === 'work_item_updated')!
+    expect(upgrade).toMatchObject({ badge: 'upgraded', category: 'lifecycle', summary: `Moved to workflow v${version} from v3.0.0, at step 2.1` })
   })
 })

@@ -14,7 +14,7 @@ import {
   serverCommandFor,
   stopProjectServer,
   upgradeProject
-} from "./chunk-WVZMW7HT.js";
+} from "./chunk-FPBFGGX2.js";
 import "./chunk-OF7XM7F4.js";
 export {
   CannotServeProject,

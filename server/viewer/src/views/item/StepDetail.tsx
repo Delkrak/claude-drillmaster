@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
 import { timeOfDay } from '../../time'
-import type { ItemMark, ShownMeasure, StepProcess, WorkItemArtifact, WorkItemPage, WorkItemPageStep } from '../../types'
+import type { ItemMark, RedoPart, ShownMeasure, StepProcess, WorkItemArtifact, WorkItemPage, WorkItemPageStep } from '../../types'
 import { ActionRow, ArtifactList, BulletList, CallLine, CallList, DeeperButton, DeeperLink, DetailSection, KeptOutput, Label, Level, MarkCard, Para, PrBadge, ProcessHead, Quote, ReportBox, UnderStep } from '../../ui/item/route'
 import { toneOfMeasure } from '../measures'
 import { StepSpecBody } from '../workflow/StepProcess'
+import { formatCompactCost, formatDuration } from './stepMetrics'
 import { asSentence, hasEvidence, keptOutputName, markLabel, whoDecided } from './words'
 
 export type DetailDepth = 1 | 2 | 3
@@ -45,9 +46,39 @@ function MarkText({ mark, measures, placed }: { mark: ItemMark; measures: readon
 /** Where a work item's artifact is served, by its name. */
 export type ArtifactUrl = (name: string) => string
 
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+
+/** One redone step's part of the redo work counted on this step (round 33): its time, cost, hand-ins and rejections. */
+const redoPartLine = (part: RedoPart) =>
+  [
+    formatDuration(part.working_seconds),
+    formatCompactCost(part.cost),
+    plural(part.hand_ins, 'hand-in', 'hand-ins'),
+    plural(part.rejections, 'rejection', 'rejections'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+/** The redo work this step called (round 33): it counts on this step, a part per redone step. */
+function RedoParts({ parts }: { parts: readonly RedoPart[] }) {
+  return (
+    <DetailSection>
+      <Label>redo work counted on this step</Label>
+      <div data-testid="redo-parts">
+        {parts.map((part, index) => (
+          <Para key={part.step ?? index}>
+            step {part.step ?? '?'} {part.name}: {redoPartLine(part)}
+          </Para>
+        ))}
+      </div>
+    </DetailSection>
+  )
+}
+
 function WhatHappened({ step, measures, artifactUrl }: { step: WorkItemPageStep; measures: readonly ShownMeasure[]; artifactUrl?: ArtifactUrl }) {
   const { happened } = step
-  const nothingHappened = !happened.skip && happened.verdicts.length === 0 && !happened.submitted && happened.reports.length === 0 && step.marks.length === 0
+  const redoParts = step.redo_parts ?? []
+  const nothingHappened = !happened.skip && !happened.not_done && happened.verdicts.length === 0 && !happened.submitted && happened.reports.length === 0 && step.marks.length === 0 && redoParts.length === 0
   return (
     <>
       {step.marks.map((mark, index) => (
@@ -59,14 +90,23 @@ function WhatHappened({ step, measures, artifactUrl }: { step: WorkItemPageStep;
           <Para>{asSentence(happened.skip.why)}</Para>
         </DetailSection>
       )}
+      {happened.not_done && (
+        <DetailSection>
+          <Label>not done</Label>
+          <Para>{asSentence(happened.not_done)}</Para>
+        </DetailSection>
+      )}
       {happened.verdicts.map((verdict) => (
         <DetailSection key={verdict.at}>
           <Label tone={verdict.accepted ? undefined : 'sand'}>
-            {verdict.accepted ? 'passed' : 'sent back'} · {whoDecided(verdict.by)} · {timeOfDay(verdict.at)}
+            {verdict.accepted ? 'passed' : 'sent back'} · {whoDecided(verdict.by)}
+            {verdict.redo ? ' · redo' : ''} · {timeOfDay(verdict.at)}
           </Label>
           {verdict.by !== 'agent' && <Para>{verdict.why}</Para>}
+          {verdict.redo_steps && verdict.redo_steps.length > 0 && <Para>Asked to redo step {verdict.redo_steps.join(', ')}.</Para>}
         </DetailSection>
       ))}
+      {redoParts.length > 0 && <RedoParts parts={redoParts} />}
       {step.status === 'here' && (
         <Label tone="sand">{happened.waiting_for === 'drillmaster' ? "waiting for Drillmaster's review" : happened.waiting_for === 'owner' ? 'waiting for you' : 'Agent is working on this step'}</Label>
       )}
@@ -128,7 +168,7 @@ export function StepRunSection({
     reportsByKind.set(report.kind, list)
   }
   const reportGroups = [...reportsByKind.entries()]
-  const hasSummaryReport = Boolean(step.happened.skip || step.happened.verdicts.length || step.happened.submitted || step.marks.length || step.status === 'here')
+  const hasSummaryReport = Boolean(step.happened.skip || step.happened.not_done || step.happened.verdicts.length || step.happened.submitted || step.marks.length || step.redo_parts?.length || step.status === 'here')
 
   const [showReport, setShowReport] = useState(true)
   const [openKinds, setOpenKinds] = useState<Set<string>>(() => new Set())
@@ -255,7 +295,7 @@ export function StepDetail({
     reportsByKind.set(report.kind, list)
   }
   const reportGroups = [...reportsByKind.entries()]
-  const hasSummaryReport = Boolean(step.happened.skip || step.happened.verdicts.length || step.happened.submitted || step.marks.length || step.status === 'here')
+  const hasSummaryReport = Boolean(step.happened.skip || step.happened.not_done || step.happened.verdicts.length || step.happened.submitted || step.marks.length || step.redo_parts?.length || step.status === 'here')
 
   const [showReport, setShowReport] = useState(true)
   const [openKinds, setOpenKinds] = useState<Set<string>>(() => new Set())

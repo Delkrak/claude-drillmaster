@@ -21282,6 +21282,7 @@ function foldEvent(state, event) {
         redo: [],
         redo_head: null,
         redone: [],
+        not_done: {},
         reached_event: null,
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
@@ -21742,8 +21743,12 @@ function foldGoto(state, item, event) {
   if (gate) item.withdrawn = { kind: "gate", event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: "goto" };
   else if (skip) item.withdrawn = { kind: "skip", event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: "goto" };
   Object.assign(item, { stage: target.stage, step: target.step, gates_done: false, pending_gate: null, pending_skip: null, redo: [], redo_head: null });
+  if (targetIndex > ownIndex) {
+    for (const guid3 of order.slice(ownIndex, targetIndex)) if (!item.passed_step_guids.includes(guid3) && !item.skipped_step_guids.includes(guid3)) item.not_done[guid3] = "passed over by goto";
+  }
   moveTo(state, item, event.at, { stage: target.stage, step: target.step, step_guid: event.to.step_guid });
 }
+var redoForStepOf = (item) => (item.positions ?? []).at(-1)?.for_step;
 function positionAt(item, at) {
   const positions = item.positions ?? [];
   return positions.findLast((position) => position.at <= at) ?? positions[0];
@@ -21813,6 +21818,7 @@ function foldUpdate(state, item, event) {
     redo: item.redo.filter((entry) => placed.redo.includes(entry.step_guid))
   });
   if (!item.redo.some((entry) => entry.step_guid === item.redo_head)) item.redo_head = null;
+  for (const step of placed.not_done_before) item.not_done[step.guid] = step.why === "added" ? `added in ${to.version}` : `moved before the item in ${to.version}`;
   setHead(state, item, event.id, event.at);
   moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...placed.step_guid ? { step_guid: placed.step_guid } : {} });
 }
@@ -22451,6 +22457,10 @@ function workingStepOf(state, item) {
   if (head) return { stage: head.stage, step: head.step, step_guid: head.guid, redo: head.entry };
   return atStep(workflow, item.stage, item.step);
 }
+var forStepField = (item) => {
+  const forStep = redoForStepOf(item);
+  return forStep ? { for_step: forStep } : {};
+};
 var ownPosition = (item) => ({ next: { stage: item.stage, step: item.step }, done: item.gates_done });
 var ownStepWords = (workflow, item) => item.stage === null || item.step === null ? "ready to deliver" : `its own step ${item.stage}.${item.step} "${stepAt(workflow, item.stage, item.step)?.name ?? ""}"`;
 function queueLine(workflow, item) {
@@ -22579,7 +22589,8 @@ function handInRedo(state, workflow, unlabelled, head, args, captureTraces, patc
     self_check: args.self_check,
     text: args.text,
     ...captureTraces.length ? { capture_traces: [...captureTraces] } : {},
-    redo: true
+    redo: true,
+    ...forStepField(item)
   };
   if (gate !== "self") {
     return {
@@ -22597,7 +22608,8 @@ function handInRedo(state, workflow, unlabelled, head, args, captureTraces, patc
     why: failedCheck ? `Self check failed: ${failedCheck.evidence}` : "Self check passed.",
     rule: failedCheck?.rule ?? null,
     ...ownPosition(item),
-    redo: true
+    redo: true,
+    ...forStepField(item)
   };
   return {
     events: [...reported, submitted, verdict],
@@ -23066,9 +23078,10 @@ function partsOfReplies(state, sessionId, replies) {
     const closed = closedAt !== null && reply.at >= closedAt;
     const position = item ? positionAt(item, reply.at) : void 0;
     const stepGuid = position?.for_step ?? (position && position.stage !== null ? position.step_guid : null);
-    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid);
+    const redoStepGuid = position?.for_step && position.step_guid ? position.step_guid : void 0;
+    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid && each.redo_step_guid === redoStepGuid);
     if (!part) {
-      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, usage: [bucketOfReply(reply)] });
+      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, ...redoStepGuid ? { redo_step_guid: redoStepGuid } : {}, usage: [bucketOfReply(reply)] });
       continue;
     }
     if (reply.at < part.first_at) part.first_at = reply.at;
@@ -23077,15 +23090,23 @@ function partsOfReplies(state, sessionId, replies) {
   }
   return parts;
 }
-var emptyItemTokens = () => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false, atSteps: /* @__PURE__ */ new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false });
+var emptyItemTokens = () => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false, atSteps: /* @__PURE__ */ new Map(), atRedo: /* @__PURE__ */ new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false });
 var isNoStepReview = (kind) => kind === OWNER_WORDS_REVIEW_KIND;
 function placeTokens(tokens, placement, usage) {
   if (placement === "none") tokens.atNoStep = addBuckets(tokens.atNoStep, usage);
   else if (placement === "last") tokens.atLastStep = addBuckets(tokens.atLastStep, usage);
-  else tokens.atSteps.set(placement.step, addBuckets(tokens.atSteps.get(placement.step) ?? [], usage));
+  else {
+    tokens.atSteps.set(placement.step, addBuckets(tokens.atSteps.get(placement.step) ?? [], usage));
+    if (placement.redo) {
+      const parts = tokens.atRedo.get(placement.step) ?? /* @__PURE__ */ new Map();
+      parts.set(placement.redo, addBuckets(parts.get(placement.redo) ?? [], usage));
+      tokens.atRedo.set(placement.step, parts);
+    }
+  }
 }
-var placementOfPart = (part) => !part.closed && typeof part.step_guid === "string" ? { step: part.step_guid } : "last";
+var placementOfPart = (part) => !part.closed && typeof part.step_guid === "string" ? { step: part.step_guid, ...part.redo_step_guid ? { redo: part.redo_step_guid } : {} } : "last";
 function placementOfReview(event, joinedStart) {
+  if (event.for_step) return { step: event.for_step, ...typeof event.step_guid === "string" ? { redo: event.step_guid } : {} };
   if (typeof event.step_guid === "string") return { step: event.step_guid };
   if (joinedStart || isNoStepReview(event.kind)) return "none";
   return "last";
@@ -23161,6 +23182,12 @@ var FIRST_VERSION_JUDGING_MEASURES = "0.4.0";
 var OLD_MEASURE_NAMES = { owner_corrections_per_item: OWNER_FRICTION.name };
 var currentMeasureName = (name) => OLD_MEASURE_NAMES[name] ?? name;
 var isOldMeasureName = (name) => name in OLD_MEASURE_NAMES;
+function redoPartOf(parts, forStep, stepGuid) {
+  const list = parts[forStep] ??= [];
+  let part = list.find((candidate) => candidate.step_guid === stepGuid);
+  if (!part) list.push(part = { step_guid: stepGuid, hand_ins: 0, rejections: 0 });
+  return part;
+}
 var STEP_NOT_RECORDED = "step not recorded";
 var zeroCounts = () => ({
   gate_rejections_per_item: 0,
@@ -23185,7 +23212,7 @@ function measureDeliveredItems(events) {
   const closings = firstClosingOf(events);
   for (const event of events) {
     if (event.type === "work_item_started") {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} });
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} });
       continue;
     }
     if (event.type === "work_item_updated") {
@@ -23222,13 +23249,18 @@ function measureDeliveredItems(events) {
         break;
       case "gate_submitted":
         if (event.gate !== "self") item.counts.review_rounds_per_item++;
+        if (event.redo && event.for_step && event.step_guid) redoPartOf(item.redoParts, event.for_step, event.step_guid).hand_ins++;
         break;
-      case "gate_verdict":
-        if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid);
+      case "gate_verdict": {
+        if (event.accepted && event.step_guid && !item.passedSteps.includes(event.step_guid)) item.passedSteps.push(event.step_guid);
         if (!event.accepted) item.counts.gate_rejections_per_item++;
-        if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1;
+        const redoOf = event.redo && event.for_step && event.step_guid ? { forStep: event.for_step, stepGuid: event.step_guid } : void 0;
+        const rejectedAt = redoOf?.forStep ?? event.step_guid ?? STEP_NOT_RECORDED;
+        if (!event.accepted) item.rejectionsByStep[rejectedAt] = (item.rejectionsByStep[rejectedAt] ?? 0) + 1;
+        if (!event.accepted && redoOf) redoPartOf(item.redoParts, redoOf.forStep, redoOf.stepGuid).rejections++;
         if (!event.accepted && event.rule && event.by !== "owner") for (const rule of event.rule.split(", ")) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1;
         break;
+      }
       case "work_item_delivered":
         if (!deliveryCounts(closings, event)) break;
         item.deliveredAt = event.at;
@@ -23256,6 +23288,7 @@ function measureDeliveredItems(events) {
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
       rejections_by_step: item.rejectionsByStep,
+      ...Object.keys(item.redoParts).length ? { redo_parts: item.redoParts } : {},
       ...Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {}
     };
   }).sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));
@@ -25333,6 +25366,8 @@ export {
   queueOf,
   redoHeadOf,
   workingStepOf,
+  forStepField,
+  queueLine,
   redoStepsOf,
   planRedo,
   gateOfQueued,
@@ -25371,6 +25406,7 @@ export {
   COUNTED_MEASURE_NAMES,
   isCountedMeasure,
   currentMeasureName,
+  redoPartOf,
   STEP_NOT_RECORDED,
   writtenBeforeMeasuresWereJudged,
   isTokenRecord,

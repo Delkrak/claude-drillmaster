@@ -60,6 +60,9 @@ function withoutNewFields(state: ProjectState) {
     delete item.redo
     delete item.redo_head
     delete item.redone
+    // No goto or upgrade of 0.29.0 before it (D17): no step is marked not done.
+    expect(item.not_done).toEqual({})
+    delete item.not_done
     // Where the item reached its own step (D15): an event of its own, new in the state.
     expect(item.reached_event).toEqual(expect.any(String))
     delete item.reached_event

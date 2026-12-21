@@ -3,7 +3,7 @@ import type { DrillmasterEvent, GateType, NewEvent, Position, RedoStep, Reported
 import type { Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
 import { refOfGuid, resolveRef, stepGuidAt, stepName, stepPosition } from './refs.js'
-import { findVersion, heldItemOf, type ProjectState, type RedoEntry, type WorkItemState } from './state.js'
+import { findVersion, heldItemOf, redoForStepOf, type ProjectState, type RedoEntry, type WorkItemState } from './state.js'
 import type { WorkflowDocument, WorkStage, WorkStep } from './workflow.js'
 
 export { firstClosingOf, ITEM_MOVES, lastMoveOf } from './closing.js'
@@ -845,6 +845,12 @@ export function workingStepOf(state: ProjectState, item: WorkItemState): { stage
   return atStep(workflow, item.stage, item.step)
 }
 
+/** The own step a redo hand-in or verdict counts on (D16), as its event records it. */
+export const forStepField = (item: WorkItemState) => {
+  const forStep = redoForStepOf(item)
+  return forStep ? { for_step: forStep } : {}
+}
+
 /** Where the item stands on its own step, as a redo's events give it: they move nothing (D10). */
 const ownPosition = (item: WorkItemState) => ({ next: { stage: item.stage, step: item.step }, done: item.gates_done })
 
@@ -1024,6 +1030,7 @@ function handInRedo(state: ProjectState, workflow: WorkflowDocument, unlabelled:
     text: args.text,
     ...(captureTraces.length ? { capture_traces: [...captureTraces] } : {}),
     redo: true,
+    ...forStepField(item),
   }
   if (gate !== 'self') {
     return {
@@ -1042,6 +1049,7 @@ function handInRedo(state: ProjectState, workflow: WorkflowDocument, unlabelled:
     rule: failedCheck?.rule ?? null,
     ...ownPosition(item),
     redo: true,
+    ...forStepField(item),
   }
   return {
     events: [...reported, submitted, verdict],

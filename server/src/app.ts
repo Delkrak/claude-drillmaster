@@ -792,8 +792,9 @@ export const TOOLS: ToolDefinition[] = [
       'Rules: an accepted verdict passed every rule of its step, which `workflow_get({version})` lists; Agent\'s or Drillmaster\'s verdict names the rule it cites, and `rules` and `count_by: "rule"` find those; an Owner verdict judges the whole step and lists its rules as `step_rules`, so it counts under "no rule", and the measures\' `rejections_by_rule` leaves Owner\'s rejections out (they count by step); a hand-in\'s self check is Agent\'s own check per rule.',
       'Owner\'s words are the prompts as recorded, so they also hold text Claude Code put into them (task notifications, messages from other sessions, system reminders). `changed_work_after` means a Write, Edit, MultiEdit or NotebookEdit call followed them. Tokens and costs are recorded from Drillmaster 0.26.0, per step from 0.27.0. Working time counts only activity: a gap of over 30 minutes between a session\'s events counts zero, unless a call runs through it; Owner\'s waits count the same. Old judgements of measures after delivery (before 0.24) count in no measure.',
       'Cut when recorded, before any query: a tool call keeps its input\'s first 2,000 characters (`input_cut`), its output\'s last 20 lines or 2,000 characters (`output_tail`) or, with a capture, only its captured lines (at most 50 of 300 characters; `capture_found_nothing` names a capture that matched nothing; `output_may_be_shortened` when Claude Code may have shortened what the hook got); Agent\'s message keeps its first 4,000 characters (`message_cut`).',
-      'Elsewhere: work items\' start times in work_item_find, and the time spent per step in work_item_status\'s `steps`.',
-      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; \`sort_by\` a measure; rejections on work not delivered are in the records and counts views).`,
+      'Elsewhere: work items\' start times in work_item_find, and the time spent per step in work_item_status\'s `steps` (a redo\'s time, tokens and cost count on the own step that called it; its `redo_parts` split them per redone step).',
+      'Moves and redos of a work item: `item_updated` is a move to a newer workflow version (with the hand-in or skip it withdrew); `item_update_told` is the upgrade notice given to Agent; `redo_queued` is a redo Agent asked for (work_item_redo); `goto` is a move Owner allowed (work_item_goto), with Owner\'s words. A hand-in, verdict or skip of a redone step has `redo: true`; a verdict that asks for a redo has `redo_steps`, and one for a redo the step text required and that was not done has `missing_redo`.',
+      `Views: "records" (default; oldest first, \`newest_first\` turns it), "counts" with \`count_by\` and \`sum\` (no texts), "measures" (a row per delivered work item: every measure's value and its rejections by step and rule; a redo counts on the own step that called it, and \`redo_parts\` lists its hand-ins and rejections per redone step; \`sort_by\` a measure; rejections on work not delivered are in the records and counts views).`,
       `Answers are at most ${ANSWER_LIMIT} characters: texts are cut to 500 characters (\`full: true\`: 8000, plus tool input, output, captures and ops, and a workflow version's edits, which are otherwise only \`edit_count\`) and \`cut\` gives their full length; \`limit\` (default 30, at most ${MAX_QUERY_LIMIT}) and \`next\`, the cursor of the answer before, page through. Every answer starts with \`total\` and, for records, \`counts_by_kind\`.`,
       'Records show each artifact\'s name, type and size. `artifact: {item, name}`, alone, reads one artifact\'s content whole, when the project allows it: `"read_artifacts": true` in its committed `.drillmaster`, which Owner decides.',
     ].join('\n'),
@@ -1439,7 +1440,7 @@ export class Drillmaster {
    * (issue #69). Never call it inside the project's lock. `step_guid`: the step the call judges, null
    * for a call of no step (round 31); written out either way.
    */
-  private async review(project: ProjectRef, request: ReviewRequest, booking: { work_item_ids: string[]; key?: string; step_guid: string | null }): Promise<ReviewResult> {
+  private async review(project: ProjectRef, request: ReviewRequest, booking: { work_item_ids: string[]; key?: string; step_guid: string | null; for_step?: string }): Promise<ReviewResult> {
     let result: ReviewResult | undefined
     let failure: unknown
     try {
@@ -2229,7 +2230,7 @@ export class Drillmaster {
     const workflow = work.workflowOfWorkItem(state, item)
     let verdict: { accepted: boolean; why: string }
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId], step_guid: request.step_guid ?? null })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: SKIP_REVIEW_KIND, prompt: buildSkipPrompt(workflow, item, request, events) }, { work_item_ids: [workItemId], step_guid: request.step_guid ?? null, ...(request.redo ? work.forStepField(item) : {}) })
       verdict = readSkipAnswer(answer)
     } catch (error) {
       verdict = { accepted: false, why: `Drillmaster could not judge the skip (${error instanceof Error ? error.message : String(error)}). Do the step.` }
@@ -3127,7 +3128,7 @@ export class Drillmaster {
 
     let judgement: ReturnType<typeof readGateAnswer> | { error: string }
     try {
-      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id], step_guid: submission.step_guid ?? null })
+      const { answer } = await this.review(this.projectOf(projectDir), { kind: GATE_REVIEW_KIND, prompt: buildGatePrompt(workflow, item, submission, events) }, { work_item_ids: [item.work_item_id], step_guid: submission.step_guid ?? null, ...(submission.redo ? work.forStepField(item) : {}) })
       judgement = readGateAnswer(workflow, submission, answer)
     } catch (error) {
       judgement = { error: error instanceof Error ? error.message : String(error) }
@@ -3167,7 +3168,7 @@ export class Drillmaster {
         by: 'drillmaster',
         ...verdict,
         submitted_event: submission.id,
-        ...(redo ? { redo: true as const } : {}),
+        ...(redo ? { redo: true as const, ...work.forStepField(currentItem) } : {}),
         ...(redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {}),
         ...(missingRedo?.length ? { missing_redo: missingRedo } : {}),
       })
@@ -3360,6 +3361,7 @@ function itemHistoryOf(events: readonly DrillmasterEvent[], state: ProjectState,
       delivered_at: row.delivered_at,
       values: row.values,
       rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count]) => [guid === STEP_NOT_RECORDED ? guid : stepName(guid), count])),
+      ...(row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName(guid), parts.map((part) => ({ step: stepName(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {}),
       rejections_by_rule: row.rejections_by_rule,
       ...(row.left_out ? { left_out: row.left_out } : {}),
       occurrences: Object.fromEntries(judged.map((judgement) => [judgement.measure, judgement.occurrences.map((occurrence) => ({ step: stepName(occurrence.step_guid), why: occurrence.why, events: occurrence.events }))])),

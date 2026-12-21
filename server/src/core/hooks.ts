@@ -6,7 +6,7 @@ import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 import { needsUpgradeNotice, upgradeHookLine } from './upgradeNotice.js'
-import { heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem, workingStepOf } from './work.js'
+import { heldNameOf, ONE_ITEM_PER_SESSION, queueLine, workflowOfWorkItem, workingStepOf } from './work.js'
 
 /** The step a trace records: the working step, without its queue entry. */
 const workingPosition = (state: ProjectState, item: WorkItemState) => {
@@ -360,7 +360,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
       : item?.status === 'delivered'
       ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
-        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`
+        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}, on workflow version ${item.workflow_version}.${item.redo.length ? ` ${queueLine(workflowOfWorkItem(state, item), item)}` : ''}`
         : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
     ...(holding ? [holding] : []),
   ]

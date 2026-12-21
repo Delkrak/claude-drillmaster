@@ -18,7 +18,7 @@ import type { WorkflowDocument } from './workflow.js'
  * out (round 27 Amendment A).
  */
 
-export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
+export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_update_told', 'redo_queued', 'goto', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
 export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered'] as const
 
 export const RECORD_KINDS = [
@@ -70,6 +70,8 @@ export const DERIVED_KINDS: ReadonlySet<RecordKind> = new Set(['owner_words', 'a
 export const STEP_KINDS: readonly RecordKind[] = [
   'item_started',
   'item_updated',
+  'redo_queued',
+  'goto',
   'item_stopped',
   'item_abandoned',
   'gate_submitted',
@@ -175,6 +177,9 @@ const placeOf = (event: { step_guid?: string; stage?: number | null; step?: numb
 
 const positionOf = (position: { stage: number | null; step: number | null }) => (position.stage === null ? null : `${position.stage}.${position.step}`)
 
+/** A redo's hand-in, verdict or skip (round 33, D17): `redo: true`. */
+const redoFields = (event: { redo?: true }) => (event.redo ? { redo: true } : {})
+
 const artifactsOf = (artifacts: readonly Artifact[] | undefined) => (artifacts ?? []).map((artifact) => ({ name: artifact.name, path: artifact.path, media_type: artifact.media_type, bytes: artifact.bytes }))
 
 const feedbackOf = (feedback: readonly Feedback[]) => feedback.map((entry) => ({ text: entry.text, refs: entry.refs.map((mention) => mention.ref) }))
@@ -209,6 +214,9 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   item_resumed: ['work_item_resumed'],
   item_edited: ['work_item_edited'],
   item_updated: ['work_item_updated'],
+  item_update_told: ['work_item_update_told'],
+  redo_queued: ['redo_queued'],
+  goto: ['work_item_goto'],
   item_stopped: ['work_item_stopped'],
   item_abandoned: ['work_item_abandoned'],
   item_delivered: ['work_item_delivered'],
@@ -267,7 +275,55 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('item_edited', { changes: event.changes, why: event.why ?? '' })]
     case 'work_item_updated':
       return [
-        head('item_updated', { from_version: event.from_version, to_version: event.to_version, kept_step_guids: event.kept, resumes_at: positionOf(event.resumes_at), done: event.done }, { version: toSemver(event.to_version), step: placeOf(event.resumes_at) }),
+        head(
+          'item_updated',
+          {
+            from_version: event.from_version,
+            to_version: event.to_version,
+            kept_step_guids: event.kept,
+            resumes_at: positionOf(event.resumes_at),
+            done: event.done,
+            ...(event.own_step_removed ? { own_step_removed: true } : {}),
+            ...(event.skipped_by_condition?.length ? { skipped_by_condition: event.skipped_by_condition.map((skip) => ({ step: `${skip.stage}.${skip.step}`, why: skip.why })) } : {}),
+            ...(event.withdrawn_gate ? { withdrawn: { kind: 'gate', step: `${event.withdrawn_gate.stage}.${event.withdrawn_gate.step}`, gate: event.withdrawn_gate.gate } } : event.withdrawn_skip ? { withdrawn: { kind: 'skip', step: `${event.withdrawn_skip.stage}.${event.withdrawn_skip.step}` } } : {}),
+          },
+          { version: toSemver(event.to_version), step: placeOf(event.resumes_at) },
+        ),
+      ]
+    case 'work_item_update_told':
+      return [head('item_update_told', { version: event.version })]
+    case 'redo_queued':
+      return [
+        head(
+          'redo_queued',
+          {
+            steps: event.steps.map((step) => `${step.stage}.${step.step}`),
+            gate: event.gate,
+            by: event.by,
+            why: event.why,
+            ...(event.not_queued?.length ? { not_queued: event.not_queued } : {}),
+            ...(event.quote ? { quote: event.quote } : {}),
+          },
+          event.own_step_guid ? { step: { guid: event.own_step_guid } } : {},
+        ),
+      ]
+    case 'work_item_goto':
+      return [
+        head(
+          'goto',
+          {
+            from: positionOf(event.from),
+            to: `${event.to.stage}.${event.to.step}`,
+            direction: event.direction,
+            again: event.again.map((step) => `${step.stage}.${step.step}`),
+            passed_over: event.passed_over.map((step) => `${step.stage}.${step.step}`),
+            cleared_queue: event.cleared_queue.map((step) => `${step.stage}.${step.step}`),
+            ...(event.withdrawn ? { withdrawn: { kind: event.withdrawn.kind, step: `${event.withdrawn.stage}.${event.withdrawn.step}` } } : {}),
+            why: event.why,
+            quote: event.quote,
+          },
+          { step: { guid: event.to.step_guid } },
+        ),
       ]
     case 'work_item_stopped':
       return [head('item_stopped', { why: event.why, implicit: event.implicit ?? null }, { step: placeOf(event) })]
@@ -287,7 +343,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head(
           'gate_submitted',
-          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [] },
+          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [], ...redoFields(event) },
           { step: placeOf(event), facets: { rules: event.self_check.map((check) => check.rule) } },
         ),
       ]
@@ -298,7 +354,18 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head(
           'gate_verdict',
-          { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), ...(owners ? { step_rules: rules } : { rules }), why: event.why, next: positionOf(event.next), done: event.done },
+          {
+            accepted: event.accepted,
+            by: event.by,
+            ...(event.via ? { via: event.via } : {}),
+            ...(owners ? { step_rules: rules } : { rules }),
+            why: event.why,
+            next: positionOf(event.next),
+            done: event.done,
+            ...redoFields(event),
+            ...(event.redo_steps?.length ? { redo_steps: event.redo_steps.map((step) => `${step.stage}.${step.step}`) } : {}),
+            ...(event.missing_redo?.length ? { missing_redo: event.missing_redo } : {}),
+          },
           { step: placeOf(event), facets: { ...(owners ? {} : { rules }), accepted: event.accepted, by: event.by } },
         ),
       ]
@@ -306,10 +373,10 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'review_failed':
       return [head('review_failed', { error: event.error }, { step: placeOf(event) })]
     case 'step_skip_requested':
-      return [head('skip_requested', { decided_by: event.decided_by, why: event.why }, { step: placeOf(event) })]
+      return [head('skip_requested', { decided_by: event.decided_by, why: event.why, ...redoFields(event) }, { step: placeOf(event) })]
     case 'step_skip_decided':
       return [
-        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
+        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done, ...redoFields(event) }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
       ]
     case 'input_set':
       return [

@@ -29,11 +29,11 @@ matters. Names, references and values stay plain.
 3. **A hand-in waits for Owner's answer:** ask about that same hand-in again (step 5), with the
    review and the note `show` gives for it. Don't hand in anew.
 4. **No hand-in, or Owner sent it back, or an edit withdrew it:** hand it in:
-   `workflow_stage({action: "hand_in"})`. Drillmaster reviews it (what it sees wrong or missing,
-   and the open work items it makes wait), and reads the note and the current version's
+   `workflow_stage({action: "hand_in"})`. Drillmaster reviews it (what it sees wrong or missing),
+   and reads the note and the current version's
    scoreboard with it. It names the workflow version the hand-in makes.
-5. **Ask Owner:** show every change, the note, and Drillmaster's review, then ask with
-   your own AskUserQuestion, and don't fill in `answers`:
+5. **Ask Owner:** show every change, the note, the redo advice, and Drillmaster's review, then
+   ask with your own AskUserQuestion, and don't fill in `answers`:
    - first option: "Approve workflow x.y.z (hand-in N)", the version and number the hand-in has;
    - second option: "Send it back", with a note on what to change.
 
@@ -47,7 +47,7 @@ matters. Names, references and values stay plain.
    it.
 7. **Report back:**
    - the new workflow version and its level;
-   - which changes open work items redo and which they go through;
+   - that each open work item moved to it and stays at its step, and the redo advice it carries;
    - the note it carries. Its scoreboard fills as work items are delivered on it: the viewer's
      changes page and `workflow_get({})` show it.
 

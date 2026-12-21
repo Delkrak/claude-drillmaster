@@ -4,7 +4,10 @@ import { Drillmaster } from '../../src/app.js'
 import { stepGuidAt } from '../../src/core/refs.js'
 import { GATE_REVIEW_KIND, OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
 import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { workItemPageView } from '../../src/core/workItemPage.js'
 import type { ReviewRequest } from '../../src/ports.js'
+import type { WorkItemTimelineEvent } from '../../viewer/src/types.js'
+import { buildTimeline } from '../../viewer/src/views/item/timeline.js'
 import { OBJECTIVE, seedWorkflow, testPorts } from '../helpers.js'
 
 /** Round 33, D15: work_item_goto moves the item to another step, back or forward, when Owner's words allow it (T11, and T9's goto). */
@@ -280,5 +283,31 @@ describe('work_item_goto (round 33, D15, T11)', () => {
     const past = await session.goto('2.2')
     expect(past.structuredContent).toMatchObject({ goto: 'forward', to: '2.2', session_done: true })
     expect(textOf(past)).toMatch(/after the stages of this session: stop, and tell Owner/)
+  })
+})
+
+describe('a goto in the log and on the pages (round 33, D17, T13)', () => {
+  it("shows the steps a goto passed over on the item page, and the goto with Owner's words in query_logs and the timeline", async () => {
+    const dir = '/projects/goto-pages'
+    const { app, id, goto, events, ownerSays } = await project(dir)
+    await ownerSays('go to 2.1, the build is done elsewhere')
+    expect((await goto('2.1', 'the build is done elsewhere')).isError).toBeFalsy()
+    const page = workItemPageView(await events(), id)!
+    const build = page.stages[0]!.steps
+    expect(build.map((step) => [step.status, step.happened.not_done])).toEqual([
+      ['skipped', 'passed over by goto'],
+      ['skipped', 'passed over by goto'],
+      ['skipped', 'passed over by goto'],
+    ])
+    expect(build[0]!.happened.skip).toBeNull()
+    const logged = (await app.callTool(dir, 'query_logs', { kinds: ['goto'] })).structuredContent as { records: Record<string, unknown>[] }
+    expect(logged.records).toEqual([
+      expect.objectContaining({ kind: 'goto', from: '1.1', to: '2.1', direction: 'forward', passed_over: ['1.1', '1.2', '1.3'], why: 'the build is done elsewhere', quote: 'go to 2.1, the build is done elsewhere' }),
+    ])
+    const itemEvents = (await events()).filter((event) => 'work_item_id' in event && event.work_item_id === id) as unknown as WorkItemTimelineEvent[]
+    const entry = buildTimeline(itemEvents).entries.find((each) => each.type === 'work_item_goto')!
+    expect(entry).toMatchObject({ badge: 'goto · forward', category: 'lifecycle' })
+    expect(entry.summary).toContain('go to 2.1, the build is done elsewhere')
+    expect(entry.blocks).toContainEqual({ kind: 'markdown', label: "Owner's words", text: '“go to 2.1, the build is done elsewhere”' })
   })
 })

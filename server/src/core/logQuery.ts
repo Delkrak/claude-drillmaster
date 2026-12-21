@@ -832,6 +832,8 @@ function measureRow(row: ItemMeasures, context: ReturnType<typeof contextOf>, ex
     values: row.values,
     ...(extra ?? {}),
     rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count]) => [stepName(guid), count])),
+    // The redo work by the own step that called it, a part per redone step (round 33, D16).
+    ...(row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName(guid), parts.map((part) => ({ step: stepName(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {}),
     rejections_by_rule: row.rejections_by_rule,
     ...(row.left_out ? { left_out: row.left_out } : {}),
   }

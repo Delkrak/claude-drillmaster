@@ -3,7 +3,7 @@ import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { handInName, handInVersion } from './stage.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedGoto, type PlannedRedo, type PostMortemArgs } from './work.js'
+import { atStep, decideSkip, forStepField, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedGoto, type PlannedRedo, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
@@ -424,7 +424,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
               rule: rules.length ? rules.join(', ') : null,
               ...passed,
               ...(item.pending_gate ? { submitted_event: item.pending_gate.event } : {}),
-              ...(redo ? { redo: true as const } : {}),
+              ...(redo ? { redo: true as const, ...forStepField(item) } : {}),
               ...(redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {}),
             },
           ],

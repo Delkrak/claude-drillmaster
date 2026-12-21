@@ -199,7 +199,7 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
         labels: page.labels,
         status: step.status,
         testId: 'route-step',
-        statusNote: isHere && note ? { text: note, tone: 'sand' } : isSkipped && note ? { text: 'skipped', tone: 'dim' } : null,
+        statusNote: isHere && note ? { text: note, tone: 'sand' } : isSkipped && note ? { text: step.happened.not_done ?? 'skipped', tone: 'dim' } : null,
         onClick: () => setModalStep({ stage: { n: stage.n, name: stage.name }, step }),
         leftBadges: (
           <>

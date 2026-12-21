@@ -464,6 +464,7 @@ export const WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: ins
 {"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), if ("" removes it))
 A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
+A step's instruction can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo step 1.1." or "If the fix changes the API, redo stage 1." Name the steps by their numbers. Agent then gets the work_item_redo call with the step, and Drillmaster's gate rejects a hand-in when the text required a redo that was not done. Renumbering does not change the text: name the steps again after you move them.
 {"op":"remove_step","step":"1.2"}
 {"op":"add_policy","name":"pr","rules":[{"id":"1.1","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
 {"op":"add_rule","policy":"pr","rule":{"id":"1.2","rule":"...","verified_by":"..."}}
@@ -560,6 +561,8 @@ export function buildMeasuresPrompt(item: WorkItemState, workflow: WorkflowDocum
     ...itemEvents.map(eventLine).slice(-MAX_EVENTS_IN_MEASURES_PROMPT),
     ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
     '',
+    ...REDO_AND_GOTO_LINES,
+    '',
     `The steps of the workflow it ran on (version ${workflow.version}):`,
     ...(stepLines.length ? stepLines : ['- none']),
     '',
@@ -569,6 +572,14 @@ export function buildMeasuresPrompt(item: WorkItemState, workflow: WorkflowDocum
     `{${MEASURED_ANSWER_EXAMPLE}}`,
   ].join('\n')
 }
+
+/**
+ * How the measures count a redo and a goto (round 33, D16): a redo is planned work and a goto is
+ * Owner's permission, neither an occurrence by itself. A gate's rejection stays a rejection.
+ */
+export const REDO_AND_GOTO_LINES = [
+  "Redo and goto: a redo (redo_queued, or a hand-in, verdict or skip with \"redo\": true) is planned work: the work item does earlier steps again before it leaves its own step, and that work counts on the step that called the redo. A goto (work_item_goto) is a move Owner allowed in Owner's own words. Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction. A gate that rejects with a redo (a verdict with redo_steps) is a rejection, as each rejection is. What Owner said that made the redo or the goto needed is judged as Owner's words always are.",
+]
 
 /** Drillmaster's judgement of every measure the workflow defines, from its answer; it throws when the answer holds none. */
 export function readMeasuresAnswer(answer: unknown, workflow: WorkflowDocument, itemEventIds: ReadonlySet<string>): MeasureJudgement[] {
