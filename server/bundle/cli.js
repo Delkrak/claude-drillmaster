@@ -12775,12 +12775,11 @@ var ProjectLog = class {
     return run;
   }
   async snapshot() {
-    const caller = this.check ? new Error("snapshot caller").stack : void 0;
     await this.ready();
     return this.inQueue(async () => {
       await this.sync();
       const snapshot = this.current();
-      if (this.check) await this.compareWithStore(snapshot, caller);
+      if (this.check) await this.compareWithStore(snapshot);
       return snapshot;
     });
   }
@@ -12958,19 +12957,11 @@ var ProjectLog = class {
     }
     return { events, state: this.folded.state, version: this.version };
   }
-  async compareWithStore(snapshot, caller) {
+  async compareWithStore(snapshot) {
     const buffer = (await this.store.read(this.projectId)).map((event) => legacyMigrateEvent(jsonForm(event)));
     const fresh = this.source ? this.sortedByKey([...new Map([...buffer, ...this.fromRepository.values()].map((event) => [event.id, event])).values()]) : buffer;
     const difference = firstDifference(snapshot, fresh);
-    if (difference) {
-      const freshIds = new Set(fresh.map((event) => event.id));
-      const bufferIds = new Set(buffer.map((event) => event.id));
-      const onlyInMemory = snapshot.events.filter((event) => !freshIds.has(event.id)).map((event) => `${event.id}:${event.type}:writer=${event.writer}:repo=${this.fromRepository.has(event.id)}`);
-      const onlyInStore = fresh.filter((event) => !snapshot.events.some((held) => held.id === event.id)).map((event) => `${event.id}:${event.type}:buffer=${bufferIds.has(event.id)}`);
-      console.error(`DIAG log ${this.projectId}: source=${Boolean(this.source)} buffer=${buffer.length} fromRepository=${this.fromRepository.size} loadState=${this.loadState} onlyInMemory=${JSON.stringify(onlyInMemory)} onlyInStore=${JSON.stringify(onlyInStore)}
-DIAG caller ${caller}`);
-      throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`);
-    }
+    if (difference) throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`);
   }
 };
 function firstDifference(snapshot, fresh) {
