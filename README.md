@@ -494,8 +494,8 @@ else is a patch. Every event records the workflow and Drillmaster versions it wa
 applied, every open work item moves to it at once, also a stopped one. It stays at its step (matched
 by GUID; the step can have a new number). The work on its active step starts again: a waiting
 hand-in or skip is withdrawn, not rejected. When the new version removed the step, the work item
-goes back to the last step it did that the new version still has, and does the steps after it
-again. Steps the new version added before the work item are not done; the item page says so.
+keeps all its passes and goes to the first step it has not done after the last step it did that
+the new version still has. Steps the new version added before the work item are not done; the item page says so.
 Agent gets an upgrade notice one time: the old and the new version, the active step in full, what
 was withdrawn, and the redo advice of each new version. Agent decides about a redo; Drillmaster
 queues none.

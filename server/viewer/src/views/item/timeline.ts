@@ -566,8 +566,8 @@ function describeEvent(event: WorkItemTimelineEvent): {
         { key: 'workflow', value: `v${from} → v${to}` },
         { key: 'kept steps', value: String(kept.length) },
       ]
-      if (resumesAt) meta.push({ key: event.own_step_removed === true ? 'goes back to' : 'at step', value: resumesAt, tone: event.own_step_removed === true ? 'sand' : undefined })
-      if (event.own_step_removed === true) meta.push({ key: 'own step', value: 'removed by the new version: the item does the steps from here again', tone: 'sand' })
+      if (resumesAt) meta.push({ key: event.own_step_removed === true ? 'goes on at' : 'at step', value: resumesAt, tone: event.own_step_removed === true ? 'sand' : undefined })
+      if (event.own_step_removed === true) meta.push({ key: 'own step', value: 'removed by the new version: the item goes on at the first step after its last completed step that it has not done', tone: 'sand' })
       const withdrawn = (event.withdrawn_gate ?? event.withdrawn_skip) as { stage?: number; step?: number } | undefined
       const withdrawnAt = formatPosition(withdrawn)
       if (withdrawnAt) meta.push({ key: 'withdrawn', value: `the ${event.withdrawn_gate ? 'hand-in' : 'skip'} of step ${withdrawnAt} (not rejected)` })

@@ -44,9 +44,10 @@ const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) 
 
 /**
  * Where a work item goes when it moves from version `from` to version `to` (D2). It stays on its own
- * step when `to` has it (by GUID). When `to` removed it, the item goes to the last step it completed
- * that both versions have, in the old order, else to the first step, and does that step and every
- * step after it in the order of `to` again; the redo queue is cleared. An item that is ready to
+ * step when `to` has it (by GUID). When `to` removed it, the item keeps every pass and goes to the
+ * first step it has not completed after the last step it completed that both versions have (in the
+ * old order), in the order of `to`; when none is left after it, to the first step it has not
+ * completed, and else it is ready to deliver. The redo queue is cleared. An item that is ready to
  * deliver stays so. From its new place it skips the steps whose `if` is false.
  */
 export function placeItem(fromVersion: WorkflowDocument, toVersion: WorkflowDocument, item: PlacedItem): Placement {
@@ -62,19 +63,17 @@ export function placeItem(fromVersion: WorkflowDocument, toVersion: WorkflowDocu
   const ownStep = ownGuid === undefined ? undefined : toSteps.find((step) => step.guid === ownGuid)
   let place: { stage: number | null; step: number | null }
   let ownStepRemoved = false
-  let redoAgain = new Set<string>()
   if (ownGuid === undefined) place = { stage: null, step: null }
   else if (ownStep) place = ownStep
   else {
     ownStepRemoved = true
-    const completed = new Set([...item.passed_step_guids, ...item.skipped_step_guids])
-    const lastBoth = fromOrder.filter((guid) => guid && completed.has(guid) && inTo.has(guid)).at(-1)
-    const index = Math.max(lastBoth === undefined ? 0 : toSteps.findIndex((step) => step.guid === lastBoth), 0)
-    place = toSteps[index]!
-    redoAgain = new Set(toSteps.slice(index).map((step) => step.guid))
+    const completed = new Set([...passed, ...skipped])
+    const lastBoth = fromOrder.filter((guid) => guid && completed.has(guid)).at(-1)
+    const anchor = lastBoth === undefined ? -1 : toSteps.findIndex((step) => step.guid === lastBoth)
+    const open = (step: (typeof toSteps)[number]) => !completed.has(step.guid)
+    place = toSteps.slice(anchor + 1).find(open) ?? toSteps.find(open) ?? { stage: null, step: null }
   }
-  const keep = (guids: string[]) => guids.filter((guid) => !redoAgain.has(guid))
-  const placed = { passed: keep(passed), skipped: keep(skipped), conditionSkipped: keep(conditionSkipped) }
+  const placed = { passed: [...passed], skipped: [...skipped], conditionSkipped: [...conditionSkipped] }
   const walked = place.stage === null ? undefined : walk(to, { next: place, done: false }, labelValuesOf(to, item.labels))
   const skippedByCondition = (walked?.skipped ?? []).map(({ stage, step, why }) => ({ stage, step, step_guid: stepGuidAt(to, stage, step)!, why }))
   for (const skip of skippedByCondition) {

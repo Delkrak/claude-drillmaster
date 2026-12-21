@@ -275,8 +275,8 @@ Each open work item is always on the newest workflow version. When a new version
 work item moves to it at once.
 
 - **It stays at its step.** The step can have a new number. If the new version removed the step,
-  the work item goes back to the last step it did that the new version still has, and does the
-  steps after it again.
+  the work item keeps all its passes. It goes to the first step it has not done after the last
+  step it did that the new version still has.
 - **The work on the active step starts again.** A waiting hand-in or skip is withdrawn, not
   rejected. Hand in again with the new text.
 - **You get an upgrade notice one time.** Your next work tool call gives it: the old and the new

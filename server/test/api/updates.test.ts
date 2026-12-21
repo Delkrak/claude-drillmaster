@@ -114,11 +114,12 @@ describe('the forced upgrade (round 33, D1 and D2)', () => {
     expect(await item()).toMatchObject({ status: 'active', held_by: null, workflow_version: '3.1.0', stage: 1, step: 1 })
   })
 
-  it('places an item whose own step the new version removes on the last step it completed that both versions have', async () => {
+  it('places an item whose own step the new version removes on the step after the last step it completed that both versions have, and keeps its passes', async () => {
     const { gate, changeWorkflow, item } = await project('/projects/removed', WORKFLOW_3)
     await gate('1.1', ['test 1.1'])
+    const passed = (await item()).passed_step_guids
     await changeWorkflow([{ op: 'remove_step', step: '1.2' }])
-    expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 1, passed_step_guids: [] })
+    expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1, passed_step_guids: passed })
   })
 
   it('refuses a staged change that names open_items or a step setting update, and nothing is stored', async () => {

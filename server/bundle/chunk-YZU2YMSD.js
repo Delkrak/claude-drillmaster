@@ -20954,19 +20954,17 @@ function placeItem(fromVersion, toVersion, item) {
   const ownStep = ownGuid === void 0 ? void 0 : toSteps.find((step) => step.guid === ownGuid);
   let place;
   let ownStepRemoved = false;
-  let redoAgain = /* @__PURE__ */ new Set();
   if (ownGuid === void 0) place = { stage: null, step: null };
   else if (ownStep) place = ownStep;
   else {
     ownStepRemoved = true;
-    const completed = /* @__PURE__ */ new Set([...item.passed_step_guids, ...item.skipped_step_guids]);
-    const lastBoth = fromOrder.filter((guid3) => guid3 && completed.has(guid3) && inTo.has(guid3)).at(-1);
-    const index = Math.max(lastBoth === void 0 ? 0 : toSteps.findIndex((step) => step.guid === lastBoth), 0);
-    place = toSteps[index];
-    redoAgain = new Set(toSteps.slice(index).map((step) => step.guid));
+    const completed = /* @__PURE__ */ new Set([...passed, ...skipped]);
+    const lastBoth = fromOrder.filter((guid3) => guid3 && completed.has(guid3)).at(-1);
+    const anchor2 = lastBoth === void 0 ? -1 : toSteps.findIndex((step) => step.guid === lastBoth);
+    const open4 = (step) => !completed.has(step.guid);
+    place = toSteps.slice(anchor2 + 1).find(open4) ?? toSteps.find(open4) ?? { stage: null, step: null };
   }
-  const keep = (guids) => guids.filter((guid3) => !redoAgain.has(guid3));
-  const placed = { passed: keep(passed), skipped: keep(skipped), conditionSkipped: keep(conditionSkipped) };
+  const placed = { passed: [...passed], skipped: [...skipped], conditionSkipped: [...conditionSkipped] };
   const walked = place.stage === null ? void 0 : walk(to, { next: place, done: false }, labelValuesOf(to, item.labels));
   const skippedByCondition2 = (walked?.skipped ?? []).map(({ stage, step, why }) => ({ stage, step, step_guid: stepGuidAt(to, stage, step), why }));
   for (const skip of skippedByCondition2) {

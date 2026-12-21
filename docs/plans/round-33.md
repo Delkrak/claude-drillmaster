@@ -52,9 +52,10 @@ Owner answered all questions on 2026-12-21.
 - 🟩 **Q4. Question:** A hand-in or a skip waits when a new version comes. What happens to it?
   **Answer:** An upgrade resets the active step only. The logs stay. The waiting hand-in or skip
   is withdrawn. Owner's old yes at the active step stays valid. (D3)
-- 🟩 **Q5. Question:** The new version removes the step of the item. Where does the item go?
-  **Answer:** The item goes back to the last completed step that both versions have. The item does
-  that step again. With no such step, the item goes to the first step. (D2)
+- 🟧 **Q5. Question:** The new version removes the step of the item. Where does the item go?
+  **Answer (changed after a dry run on real data):** The item goes to the step after the last completed
+  step that both versions have. All passes stay. With no such step, the item goes to the first
+  step that it has not completed. (D2)
 - 🟩 **Q6. Question:** After a goto back, does the item do all the steps from the target again?
   **Answer:** Yes. Owner approves the Owner gates again. (D15)
 - 🟩 **Q7. Question:** How does a redo count in the measures?
@@ -68,12 +69,19 @@ Owner answered all questions on 2026-12-21.
   hand-in, so the late verdict has no effect. (D4)
 - 🟩 **Q10. Question:** What happens to `back_to`?
   **Answer:** Remove it. A gate uses a redo instead. (D11)
-- 🟩 **Q11 and Q13. Question:** The new version removes the own step. The item goes back to an
-  earlier step. Which rule applies?
-  **Answer:** The same rule as a goto back. The item does that step and all steps after it again.
-  Owner approves the Owner gates again. (D2)
-- 🟩 **Q12. Question:** After that step, does the item do steps that it passed before?
-  **Answer:** Yes. The item follows the order of the new version, as after a goto. (D2)
+- 🟧 **Q11 and Q13. Question:** The new version removes the own step. Which rule applies?
+  **Answer (changed after a dry run on real data):** It is not a goto back. The item does no completed
+  step again, and Owner does not approve again. (D2)
+- 🟧 **Q12. Question:** After that step, does the item do steps that it passed before?
+  **Answer (changed after a dry run on real data):** No. See Q17. (D2)
+- 🟧 **Q17. Question:** The step after the last completed common step was already completed, or
+  there is no step after it. Where does the item go?
+  **Answer:** A. To the first step after that step that the item has not completed. If no such step
+  is left, to the first step in the whole workflow that the item has not completed. If the item
+  completed all steps, it is ready to deliver. (D2)
+- 🟧 **Q18. Question:** The redo queue has steps when the item moves because its own step was
+  removed. What happens to the queue?
+  **Answer:** The least change: the queue is cleared, as before. (D2)
 - 🟩 **Q15. Question:** The new version removes the own step. Does a step that the item completed in
   a redo count as completed?
   **Answer:** Yes. The redo queue is cleared. (D2)
@@ -124,19 +132,20 @@ A sub-item is part of the item above it. It has the same status square.
     older plugin writes events. Issue #96 makes this a general feature.
   - A call that only reads (for example `work_item_find`) now takes the lock. It can write
     `work_item_updated` events. This is correct.
-- 🟩 **D2. Where the item goes.** One pure function, `placeItem`, calculates this.
+- 🟧 **D2. Where the item goes.** One pure function, `placeItem`, calculates this.
   - The own step is in the new version (same GUID): the item stays on it. The step can have a
     new number.
   - The new version removed the own step: Drillmaster finds the steps that the item completed
     (passed or skipped). It keeps the steps that the new version also has. It takes the last of
-    these, in the old order. The item goes to that step.
+    these, in the old order: the anchor. The item goes to the first step after the anchor, in the
+    order of the new version, that it has not completed (Q17). If no such step is left, it goes to
+    the first step it has not completed. If none is left, it is ready to deliver.
   - A step that the item completed in a redo counts as completed (Q15).
-  - This move is the same as a goto back (D15, Q13). It clears the whole redo queue (Q16). The item
-    does that step and all steps after it, in the order of the new version, again. Their passes and
-    skips are removed. Owner approves the Owner gates again.
-  - No such step: the item goes to the first step of the new version, in the same way.
+  - All passes and skips stay. Owner does not approve again (Q11). The move clears the whole redo
+    queue (Q18).
+  - No anchor: the item goes to the first step of the new version that it has not completed.
   - Example: the old version is 1, 2, (3: here), 4, 5. The new version is 5, 1, 4. The item
-    completed 1 and 2. The new version has 1 only. The item goes to 1.
+    completed 1 and 2. The new version has 1 only. The item goes to 4, the step after 1.
   - An item that is ready to deliver stays ready to deliver. Steps that the new version adds are
     not done. The redo advice (D7) can tell Agent to redo them.
   - The built-in step 0.1 (no stages): an item at 0.1 goes to the first step. A new version with
@@ -477,9 +486,10 @@ We write each test before the code that it checks.
 - 🟩 **T1. The real case.** An item is at 2.3 on version 22. The workflow is at 26. A hand-in was
   rejected. The item moves to 26 immediately, at the same step. The gate judges with the text of
   26.
-- 🟩 **T2. Placement** (unit test of `placeItem`): a step with a new number; a changed step; a
-  removed step, with and without an earlier completed step that both versions have, and Owner
-  approves again after it; old 1, 2, 3 and new 2, 1 (the item does 2 and then 1 again); old 1,
+- 🟧 **T2. Placement** (unit test of `placeItem`): a step with a new number; a changed step; a
+  removed step, with and without an earlier completed step that both versions have (the item
+  goes to the step after it and keeps its passes); old 1, 2, (3) and new 2, 1 (nothing is left,
+  the item is ready to deliver); a completed step after the anchor is passed over; old 1,
   2, (3: here), 4 and new 1, 4, 2, 3 (step 4 shows "moved before the item"); a step first done in
   a redo counts as completed; a new version removes
   the head of the queue; a new version removes the own step while the queue has steps; Owner's

@@ -56,12 +56,12 @@ describe('placeItem (round 33, D2)', () => {
     expect(placeItem(from, to, item(1, 2, ['a']))).toMatchObject({ stage: 1, step: 2, step_guid: 'b', passed_step_guids: ['a'] })
   })
 
-  it('sends the item to its last completed step that both versions have, when the new version removed its own step', () => {
+  it('sends the item to the step after its last completed step that both versions have, when the new version removed its own step', () => {
     const from = workflowOf('1.0.0', [['a', 'b', 'c', 'd']])
     const to = workflowOf('2.0.0', [['a', 'b', 'd']])
     const placed = placeItem(from, to, item(1, 3, ['a', 'b']))
-    // It does b again, and every step after it: b's pass is removed, a's stays.
-    expect(placed).toMatchObject({ stage: 1, step: 2, step_guid: 'b', own_step_removed: true, passed_step_guids: ['a'] })
+    // All passes stay: it does nothing again.
+    expect(placed).toMatchObject({ stage: 1, step: 3, step_guid: 'd', own_step_removed: true, passed_step_guids: ['a', 'b'] })
   })
 
   it('sends the item to the first step when no completed step is in both versions', () => {
@@ -70,17 +70,25 @@ describe('placeItem (round 33, D2)', () => {
     expect(placeItem(from, to, item(1, 2, ['a']))).toMatchObject({ stage: 1, step: 1, step_guid: 'x', own_step_removed: true, passed_step_guids: [] })
   })
 
-  it('follows the order of the new version: old 1, 2, 3 and new 2, 1 does 2 and then 1 again', () => {
+  it('passes over completed steps after the anchor: old 1, 2, (3) and new 2, 1 leaves nothing to do, so the item is ready to deliver', () => {
     const from = workflowOf('1.0.0', [['s1', 's2', 's3']])
     const to = workflowOf('2.0.0', [['s2', 's1']])
     const placed = placeItem(from, to, item(1, 3, ['s1', 's2']))
-    expect(placed).toMatchObject({ stage: 1, step: 1, step_guid: 's2', passed_step_guids: [] })
+    expect(placed).toMatchObject({ stage: null, step: null, done: true, own_step_removed: true, passed_step_guids: ['s1', 's2'] })
   })
 
-  it("does Owner's example: old 1, 2, (3), 4, 5 and new 5, 1, 4 goes to 1", () => {
+  it('goes to the first step not completed in the whole workflow when none is left after the anchor', () => {
+    const from = workflowOf('1.0.0', [['s1', 's2', 's3']])
+    const to = workflowOf('2.0.0', [['s0', 's2', 's1']])
+    expect(placeItem(from, to, item(1, 3, ['s1', 's2']))).toMatchObject({ stage: 1, step: 1, step_guid: 's0', passed_step_guids: ['s1', 's2'] })
+  })
+
+  it("does Owner's example: old 1, 2, (3), 4, 5 and new 5, 1, 4 goes to the step after 1", () => {
     const from = workflowOf('1.0.0', [['s1', 's2', 's3', 's4', 's5']])
     const to = workflowOf('2.0.0', [['s5', 's1', 's4']])
-    expect(placeItem(from, to, item(1, 3, ['s1', 's2']))).toMatchObject({ stage: 1, step: 2, step_guid: 's1', passed_step_guids: [] })
+    const placed = placeItem(from, to, item(1, 3, ['s1', 's2']))
+    expect(placed).toMatchObject({ stage: 1, step: 3, step_guid: 's4', passed_step_guids: ['s1'] })
+    expect(placed.not_done_before).toEqual([{ guid: 's5', why: 'moved' }])
   })
 
   it('shows a step moved before the item: old 1, 2, (3), 4 and new 1, 4, 2, 3', () => {
@@ -95,7 +103,7 @@ describe('placeItem (round 33, D2)', () => {
     // s0 was added by an earlier version and redone: it is in the passed list, though after nothing the item did.
     const from = workflowOf('1.0.0', [['s0', 's1', 's2', 's3']])
     const to = workflowOf('2.0.0', [['s1', 's0', 's3']])
-    expect(placeItem(from, to, item(1, 3, ['s0']))).toMatchObject({ step_guid: 's0', own_step_removed: true })
+    expect(placeItem(from, to, item(1, 3, ['s0']))).toMatchObject({ step_guid: 's3', own_step_removed: true, passed_step_guids: ['s0'] })
   })
 
   it('takes a step the new version removed out of the queue, the head too, and keeps the item where it is', () => {
@@ -107,9 +115,9 @@ describe('placeItem (round 33, D2)', () => {
 
   it('clears the whole queue when the new version removed the own step', () => {
     const from = workflowOf('1.0.0', [['a', 'b', 'c', 'd']])
-    const to = workflowOf('2.0.0', [['a', 'b', 'c']])
+    const to = workflowOf('2.0.0', [['a', 'b', 'c', 'e']])
     const placed = placeItem(from, to, item(1, 4, ['a', 'b', 'c'], { redo: ['a'] }))
-    expect(placed).toMatchObject({ step_guid: 'c', own_step_removed: true, redo: [], passed_step_guids: ['a', 'b'] })
+    expect(placed).toMatchObject({ step_guid: 'e', own_step_removed: true, redo: [], passed_step_guids: ['a', 'b', 'c'] })
   })
 
   it('keeps an item that is ready to deliver ready, with a step added at the end not done', () => {
