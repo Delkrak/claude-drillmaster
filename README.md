@@ -557,7 +557,8 @@ the only report allowed after delivery, and the work item's page in the viewer s
 Each work gate is judged by the level of the chain of command it belongs to:
 - **Self gate:** Agent's own self check decides it at once.
 - **Drillmaster gate:** a headless `claude -p` reviewer judges it. It gets the rules, the new and
-  past work reports, and the work traces. It runs with no tools and no MCP, and needs no API key.
+  past work reports, and the work traces, each finished tool call once. It runs with no tools, no
+  MCP and no prompt caching, and needs no API key.
 - **Owner gate:** it stays pending until Owner decides it in Owner's own words, read by the same
   reviewer: an acceptance passes it, a no sends it back. Agent can't answer for Owner: answers
   Agent fills in to an AskUserQuestion are recorded as Agent's words.

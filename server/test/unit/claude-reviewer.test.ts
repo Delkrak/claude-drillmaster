@@ -27,7 +27,7 @@ process.stdin.on('end', () => {
     const fs = require('node:fs'), marker = process.argv[1] + '.stalled'
     if (!fs.existsSync(marker)) { fs.writeFileSync(marker, '1'); setTimeout(() => {}, 60000); return }
   }
-  console.log(JSON.stringify({ is_error: false, result: JSON.stringify({ prompt: input, args: process.argv.slice(2) }), modelUsage, usage: { output_tokens: 1, speed: 'standard' } }))
+  console.log(JSON.stringify({ is_error: false, result: JSON.stringify({ prompt: input, args: process.argv.slice(2), disableCaching: process.env.DISABLE_PROMPT_CACHING ?? null }), modelUsage, usage: { output_tokens: 1, speed: 'standard' } }))
 })`,
   )
 })
@@ -48,6 +48,18 @@ describe('ClaudeReviewer', () => {
     const echoed = JSON.parse(answer as string) as { prompt: string; args: string[] }
     expect(echoed.prompt).toBe('judge this')
     expect(echoed.args).toEqual(['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'])
+  })
+
+  it("turns prompt caching off for the reviewer's own process only (issue #91)", async () => {
+    const before = process.env.DISABLE_PROMPT_CACHING
+    delete process.env.DISABLE_PROMPT_CACHING
+    try {
+      const { answer } = await reviewer().review({ kind: 'gate', prompt: 'judge this' })
+      expect(JSON.parse(answer as string).disableCaching).toBe('1')
+      expect(process.env.DISABLE_PROMPT_CACHING).toBeUndefined()
+    } finally {
+      if (before !== undefined) process.env.DISABLE_PROMPT_CACHING = before
+    }
   })
 
   it("returns the tokens of the whole run from modelUsage, as Claude Code reported them (issue #69)", async () => {
