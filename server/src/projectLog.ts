@@ -239,11 +239,12 @@ export class ProjectLog {
   }
 
   async snapshot(): Promise<LogSnapshot> {
+    const caller = this.check ? new Error('snapshot caller').stack : undefined // TEMPORARY DIAGNOSTIC (round 33)
     await this.ready()
     return this.inQueue(async () => {
       await this.sync()
       const snapshot = this.current()
-      if (this.check) await this.compareWithStore(snapshot)
+      if (this.check) await this.compareWithStore(snapshot, caller)
       return snapshot
     })
   }
@@ -442,13 +443,21 @@ export class ProjectLog {
     return { events, state: this.folded.state, version: this.version }
   }
 
-  private async compareWithStore(snapshot: LogSnapshot) {
+  private async compareWithStore(snapshot: LogSnapshot, caller?: string) {
     const buffer = (await this.store.read(this.projectId)).map((event) => legacyMigrateEvent(jsonForm(event)))
     // With a source, memory is the repository's events, loaded and imported, plus the buffer's;
     // an event in both is the repository's copy.
     const fresh = this.source ? this.sortedByKey([...new Map([...buffer, ...this.fromRepository.values()].map((event) => [event.id, event])).values()]) : buffer
     const difference = firstDifference(snapshot, fresh)
-    if (difference) throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`)
+    if (difference) {
+      // TEMPORARY DIAGNOSTIC (round 33): which events differ, and who asked. Removed after one CI run.
+      const freshIds = new Set(fresh.map((event) => event.id))
+      const bufferIds = new Set(buffer.map((event) => event.id))
+      const onlyInMemory = snapshot.events.filter((event) => !freshIds.has(event.id)).map((event) => `${event.id}:${event.type}:writer=${event.writer}:repo=${this.fromRepository.has(event.id)}`)
+      const onlyInStore = fresh.filter((event) => !snapshot.events.some((held) => held.id === event.id)).map((event) => `${event.id}:${event.type}:buffer=${bufferIds.has(event.id)}`)
+      console.error(`DIAG log ${this.projectId}: source=${Boolean(this.source)} buffer=${buffer.length} fromRepository=${this.fromRepository.size} loadState=${this.loadState} onlyInMemory=${JSON.stringify(onlyInMemory)} onlyInStore=${JSON.stringify(onlyInStore)}\nDIAG caller ${caller}`)
+      throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`)
+    }
   }
 }
 
