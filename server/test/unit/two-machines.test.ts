@@ -112,6 +112,39 @@ describe('two machines (round 33, T5)', () => {
     expect((await log.snapshot()).state.workItems.wi_1).toMatchObject({ workflow_version: '1.1.0' })
   })
 
+  // Machine A queues a redo of 1.1 while the item waits at 1.2 (a Drillmaster gate); machine B judges the hand-in of 1.2.
+  const redo11 = (second: number) =>
+    ev('redo', second, '1.0.0', { type: 'redo_queued', ...item, steps: [{ stage: 1, step: 1, step_guid: G11, name: 'run the tests' }], gate: null, by: 'agent', why: 'the tests changed', own_step_guid: G12 })
+  const submit12 = (second: number) => ev('sub12', second, '1.0.0', { type: 'gate_submitted', ...item, stage: 1, step: 2, step_guid: G12, gate: 'drillmaster', self_check: [], text: 'pr' })
+  const verdict12 = (second: number, accepted: boolean) =>
+    ev('ver12', second, '1.0.0', { type: 'gate_verdict', ...item, stage: 1, step: 2, step_guid: G12, accepted, by: 'drillmaster', why: 'judged', rule: accepted ? null : 'pr 1.1', next: accepted ? { stage: 2, step: 1 } : { stage: 1, step: 2 }, done: false, submitted_event: 'sub12' })
+
+  it('a redo against a verdict: the redo withdraws the waiting hand-in, so a verdict that sorts after it has no effect, in both orders of import', async () => {
+    const common = [init, start, ...pass11('p', 2, '1.0.0'), submit12(4)]
+    const after = await merged(common, [redo11(5)], [verdict12(6, true)])
+    expect(after).toMatchObject({ stage: 1, step: 2, pending_gate: null, redo_head: G11, withdrawn: { kind: 'gate', event: 'sub12', why: 'redo' } })
+    expect(after.passed_step_guids).toEqual([G11])
+    // The verdict sorts first: it moves the item, and the redo names an own step the item left, so it has no effect.
+    const verdictFirst = await merged(common, [redo11(7)], [verdict12(6, true)])
+    expect(verdictFirst).toMatchObject({ stage: 2, step: 1, redo: [], redo_head: null })
+    expect(replay(byTime([...common, verdict12(6, true), redo11(7)])).ignoredItemEvents.map((ignored) => ignored.event)).toEqual(['redo'])
+  })
+
+  it('a redo verdict after the queue changed on the other machine has no effect, and gives the same state on both', async () => {
+    const common = [init, start, ...pass11('p', 2, '1.0.0'), redo11(4)]
+    const handIn = ev('rsub', 5, '1.0.0', { type: 'gate_submitted', ...item, stage: 1, step: 1, step_guid: G11, gate: 'self', self_check: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green', redo: true })
+    const redoVerdict = ev('rver', 8, '1.0.0', { type: 'gate_verdict', ...item, stage: 1, step: 1, step_guid: G11, accepted: true, by: 'agent', why: 'Self check passed', rule: null, next: { stage: 1, step: 2 }, done: false, submitted_event: 'rsub', redo: true })
+    // Machine B takes 1.1 out of the queue before machine A's verdict of the redo sorts.
+    const leave = [
+      ev('lreq', 6, '1.0.0', { type: 'step_skip_requested', ...item, stage: 1, step: 1, step_guid: G11, why: 'not needed', by: 'agent', redo: true }),
+      ev('ldec', 7, '1.0.0', { type: 'step_skip_decided', ...item, stage: 1, step: 1, step_guid: G11, accepted: true, by: 'agent', why: 'not needed', redo: true, submitted_event: 'lreq', next: { stage: 1, step: 2 } }),
+    ]
+    const after = await merged([...common, handIn], [redoVerdict], leave)
+    expect(after).toMatchObject({ stage: 1, step: 2, redo: [], redo_head: null, pending_gate: null })
+    expect(after.redone).toEqual([])
+    expect(replay(byTime([...common, handIn, ...leave, redoVerdict])).ignoredItemEvents.map((ignored) => ignored.event)).toContain('rver')
+  })
+
   it('places the item on the step with the GUID its hand-in names, whatever the number', () => {
     const state = replay(byTime([init, start, v2(2), update('upd', 3), ...pass11('a', 4, '1.1.0')]))
     expect(state.workItems.wi_1).toMatchObject({ stage: 1, step: 2, positions: expect.arrayContaining([expect.objectContaining({ step_guid: G12 })]) })

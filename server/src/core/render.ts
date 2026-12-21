@@ -1,16 +1,21 @@
-import type { Position } from './events.js'
+import type { GateType, Position } from './events.js'
 import type { WorkItemState } from './state.js'
 import { FEEDBACK_REFS_HELP } from './feedback.js'
 import { stepName } from './refs.js'
-import { DELIVER_LINE, type DescribedWait } from './work.js'
+import { DELIVER_LINE, gateOfQueued, queueOf, redoHeadOf, type DescribedWait } from './work.js'
 import { findRule, type WorkflowDocument, type WorkStage } from './workflow.js'
 
 const quoteBlock = (text: string) => text.split('\n').map((line) => `> ${line}`).join('\n')
 
-export function renderStep(workflow: WorkflowDocument, stageNumber: number, stepNumber: number) {
+/** A step text that mentions a redo (round 33, D14): the step also shows the work_item_redo call. */
+const MENTIONS_REDO = /\bredo(ne|es|ing)?\b|\bdo (it|them|step [\d.]+) again\b/i
+
+/** `gate`: the gate type a redo gave the step (D8, D10); `redo`: the step is done again, in a redo. */
+export function renderStep(workflow: WorkflowDocument, stageNumber: number, stepNumber: number, options: { gate?: GateType; redo?: boolean } = {}) {
   const stage = workflow.stages.find((candidate) => candidate.n === stageNumber)
-  const step = stage?.steps.find((candidate) => candidate.n === stepNumber)
-  if (!stage || !step) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`
+  const found = stage?.steps.find((candidate) => candidate.n === stepNumber)
+  if (!stage || !found) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`
+  const step = { ...found, gate: options.gate ?? found.gate }
   const rules = step.rules.map((ruleRef) => {
     const rule = findRule(workflow, ruleRef)!
     return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`
@@ -27,8 +32,17 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     owner: "Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check",
   }[step.gate]
   const skipWho = { self: 'you decide', drillmaster: 'Drillmaster decides', owner: 'Owner decides' }
+  const redoCall = MENTIONS_REDO.test(step.instruction)
+    ? [
+        '',
+        'When this step requires a redo of earlier steps, put them in the redo queue with `work_item_redo` (`gate` optional: 1 self, 2 Drillmaster, 3 Owner, never higher than the step\'s own gate without Owner):',
+        '```json',
+        JSON.stringify({ token: '<your agent_token>', steps: ['<an earlier step or stage, e.g. 1.2 or stage 1>'], why: '<why they need work again>' }, null, 2),
+        '```',
+      ]
+    : []
   return [
-    `## Work step ${stageNumber}.${stepNumber}: ${step.name}`,
+    `## Work step ${stageNumber}.${stepNumber}: ${step.name}${options.redo ? ' (redo)' : ''}`,
     '',
     `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ''}`,
     '',
@@ -52,6 +66,27 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     '```json',
     JSON.stringify(gateArgs, null, 2),
     '```',
+    ...redoCall,
+  ].join('\n')
+}
+
+/**
+ * The redo queue as Agent reads it (round 33, D9): the redone step in full, then the next queued step,
+ * and at the end the own step again. Without a queue, the own step.
+ */
+export function renderActive(workflow: WorkflowDocument, item: Pick<WorkItemState, 'stage' | 'step' | 'gates_done' | 'redo' | 'redo_head'>) {
+  const head = redoHeadOf(workflow, item)
+  if (!head) return renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done)
+  const rest = queueOf(workflow, item).filter((queued) => queued.guid !== head.guid)
+  const nameOf = (stage: number, step: number) => `${stage}.${step} "${workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)?.name ?? ''}"`
+  const own = item.stage === null || item.step === null ? 'the work item is ready to deliver again' : `back to its own step ${nameOf(item.stage, item.step)}`
+  return [
+    `**Redo:** the work item does step ${head.stage}.${head.step} again now${head.entry.by === 'agent' ? '' : `, as ${head.entry.by === 'owner' ? "Owner's" : "Drillmaster's"} gate asked`} (${head.entry.why.trim().split('\n')[0]}).`,
+    '',
+    renderStep(workflow, head.stage, head.step, { gate: gateOfQueued(workflow, head), redo: true }),
+    '',
+    rest.length ? `**Next in the redo queue:** ${rest.map((queued) => `step ${nameOf(queued.stage, queued.step)}`).join(', then ')}.` : '**Next in the redo queue:** nothing more.',
+    `**Then:** ${own}.`,
   ].join('\n')
 }
 
@@ -318,4 +353,41 @@ export function renderSkipOutcome(workflow: WorkflowDocument, outcome: SkipOutco
     default:
       return `**Skip of ${at} pending.** ${outcome.note ?? ''}`.trim()
   }
+}
+
+/** A gate or skip of a redone step, or a rejection that queued a redo (round 33, D9 to D13). */
+export interface RedoOutcome {
+  verdict?: 'accepted' | 'rejected' | 'pending' | 'superseded'
+  skip?: 'accepted' | 'rejected' | 'pending'
+  no_longer_applies?: string
+  by?: string
+  rule?: string | null
+  why?: string
+  stage?: number
+  step?: number
+  note?: string
+  redo_queued?: string[]
+  missing_redo?: string[]
+}
+
+/** The outcome, then the step the item works on now: the redo queue in full, else its own step. */
+export function renderRedoOutcome(workflow: WorkflowDocument, item: Pick<WorkItemState, 'stage' | 'step' | 'gates_done' | 'redo' | 'redo_head'>, outcome: RedoOutcome) {
+  const at = outcome.stage !== undefined ? `step ${outcome.stage}.${outcome.step}` : 'the step'
+  const head = (() => {
+    if (outcome.no_longer_applies) return `**Step no longer applies.** ${outcome.no_longer_applies} ${outcome.note ?? ''}`.trim()
+    if (outcome.skip === 'accepted') return `**${at[0]!.toUpperCase()}${at.slice(1)} is out of the redo queue** (${outcome.by}): ${outcome.why ?? ''}`.trim()
+    if (outcome.skip === 'rejected') return `**Skip rejected** by ${outcome.by}: ${outcome.why ?? ''} The step stays in the redo queue: do it again.`
+    if (outcome.skip === 'pending') return `**Skip of ${at} pending.** ${outcome.note ?? ''}`.trim()
+    if (outcome.verdict === 'accepted') return `**Gate of the redo accepted** by ${outcome.by} (${at}). ${outcome.why ?? ''}`.trim()
+    if (outcome.verdict === 'rejected') {
+      return [
+        `**Gate rejected** by ${outcome.by} (${at})${outcome.rule ? `, citing \`${outcome.rule}\`` : ''}: ${outcome.why ?? ''}`,
+        ...(outcome.redo_queued?.length ? [`The gate asks to redo step ${outcome.redo_queued.join(', ')}: they are in the redo queue now. Then hand ${at} in again.`] : []),
+        ...(outcome.missing_redo?.length ? [`The step text required a redo of step ${outcome.missing_redo.join(', ')}, which was not done: put them in the queue with work_item_redo.`] : []),
+        'A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment).',
+      ].join('\n')
+    }
+    return `**Gate ${outcome.verdict}** (${at}). ${outcome.note ?? ''}`.trim()
+  })()
+  return [head, '', renderActive(workflow, item)].join('\n')
 }

@@ -262,7 +262,8 @@ export function workItemStepsOf(events: readonly DrillmasterEvent[], workItemId:
   if (!item) return undefined
   const workingTime = workingTimeOf(events, workItemId, state)
   const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep)
-  const wasAt = new Set(item.positions.map(stepKeyOf))
+  // A redo position is no visit of the redone step (round 33, D9).
+  const wasAt = new Set(item.positions.filter((position) => !position.for_step).map(stepKeyOf))
   const steps = workflowOfWorkItem(state, item).stages.flatMap((stage): WorkStepEntry[] => {
     const throughSteps = stage.steps.filter((step) => {
       const key = keyOfWorkflowStep(stage.n, step)

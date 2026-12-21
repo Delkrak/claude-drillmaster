@@ -73,6 +73,7 @@ describe('stdio MCP shim', () => {
       'work_item_resume',
       'work_item_update',
       'work_item_skip',
+      'work_item_redo',
       'work_item_report',
       'work_item_gate',
       'work_item_deliver',

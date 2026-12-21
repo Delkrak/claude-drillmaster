@@ -86,6 +86,7 @@ import {
   firstApplyingPosition,
   firstClosingOf,
   foldState,
+  gateOfQueued,
   gitBlobId,
   guidFromSeed,
   handInGate,
@@ -156,9 +157,13 @@ import {
   pinNotice,
   pinStanding,
   pinnedVersion,
+  planRedo,
   portsFromEnv,
   preprocess,
   questionKeyOf,
+  queueConditionSkipsOf,
+  queueOf,
+  queuedByGateOf,
   readArtifactFromWorkFolder,
   readGateAnswer,
   readLabelsAnswer,
@@ -167,6 +172,9 @@ import {
   readUndecidedReasons,
   record,
   recordReport,
+  redoHeadOf,
+  redoStepsOf,
+  redoneSince,
   refOfGuid,
   refuseIfSessionHolds,
   registerFold,
@@ -218,9 +226,10 @@ import {
   workTracesOf,
   workflowForReading,
   workflowOfWorkItem,
+  workingStepOf,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-3FTUJYBP.js";
+} from "./chunk-NROYSM7D.js";
 import {
   VERSION,
   __commonJS,
@@ -7695,7 +7704,7 @@ function workingTimeOf(events, workItemId, state = foldState(events)) {
       const next = positions[index + 1];
       const end = Math.min(to, next ? secondsAt(next.at) : Infinity);
       if (end <= start) return;
-      const key = stepKeyOf(position) ?? lastStep;
+      const key = position.for_step ?? stepKeyOf(position) ?? lastStep;
       if (key !== null) bySteps.set(key, (bySteps.get(key) ?? 0) + (end - start));
     });
   }
@@ -8847,15 +8856,64 @@ function ownerGateQuestion(state, item) {
   if (gate?.gate !== "owner") return void 0;
   const workflow = workflowOfWorkItem(state, item);
   const step = stepAt(workflow, gate.stage, gate.step);
+  const head = gate.redo ? redoHeadOf(workflow, item) : void 0;
+  const opensAt = head && head.guid === gate.step_guid ? head.entry.opened : void 0;
+  const earlier = workflow.stages.flatMap((stage) => stage.steps.filter((candidate) => stage.n < gate.stage || stage.n === gate.stage && candidate.n < gate.step).map((candidate) => `${stage.n}.${candidate.n}`));
+  const redone = redoneSince(item, gate.step_guid).map((guid) => queueName(workflow, guid));
   return {
     kind: "owner_gate",
     work_item_id: item.work_item_id,
     stage: gate.stage,
     step: gate.step,
     step_guid: gate.step_guid,
-    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ""}": is this what Owner wants?`,
+    ...gate.redo ? { redo: true } : {},
+    ...opensAt ? { opens_at: opensAt } : {},
+    ...earlier.length ? { earlier_steps: earlier } : {},
+    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ""}"${gate.redo ? ", done again in a redo" : ""}: is this what Owner wants?${earlier.length ? " A rejection can name earlier steps to do again." : ""}`,
     header: "Owner gate",
-    decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text)
+    decides_on: [ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text), "", "## Steps redone since the work item got to this step", ...bulletsOr(redone, "none")].join("\n")
+  };
+}
+var queueName = (workflow, guid) => {
+  const step = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid);
+  return step ? `${step.stage.n}.${step.step.n} "${step.step.name}"` : guid;
+};
+function redoGateQuestion(state, args) {
+  const item = state.workItems[args.work_item_id];
+  if (!item || item.status !== "active" || !args.redo.gate) return void 0;
+  const steps = args.redo.steps.map((step) => `${step.stage}.${step.step} "${step.name}"`);
+  const gateWords = { self: "a self gate", drillmaster: "a Drillmaster gate", owner: "an Owner gate" }[args.redo.gate];
+  return {
+    kind: "redo_gate",
+    work_item_id: item.work_item_id,
+    step_guids: args.redo.steps.map((step) => step.step_guid),
+    gate: args.redo.gate,
+    since: args.since,
+    redo: args.redo,
+    question: `Did Owner ask that work item ${item.issue} (${item.work_item_id}) redoes step ${steps.join(", ")} with ${gateWords}, a stricter gate than the workflow gives? Accepted only when Owner asked for, or agreed to, that stricter gate for the redo; a redo without it is not this question.`,
+    header: "Redo gate",
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}, ${whereItemIs(item)}.`, "", `Redo of ${steps.join(", ")}, judged by ${gateWords}.`, "", "Agent's reason:", args.redo.why].join("\n")
+  };
+}
+function redoRemoveQuestion(state, args) {
+  const item = state.workItems[args.work_item_id];
+  if (!item || item.status !== "active") return void 0;
+  const workflow = workflowOfWorkItem(state, item);
+  const queued = queueOf(workflow, item).find((candidate) => candidate.guid === args.step_guid);
+  if (!queued || queued.entry.by === "agent") return void 0;
+  const name = `${queued.stage}.${queued.step} "${stepAt(workflow, queued.stage, queued.step)?.name ?? ""}"`;
+  const who = queued.entry.by === "owner" ? "Owner's gate" : "Drillmaster's gate";
+  return {
+    kind: "redo_remove",
+    work_item_id: item.work_item_id,
+    step_guid: queued.guid,
+    queued_by: queued.entry.event,
+    stage: queued.stage,
+    step: queued.step,
+    why: args.why,
+    question: `${who} asked work item ${item.issue} (${item.work_item_id}) to redo step ${name}. Did Owner say since then that the step need not be done again? Accepted only when Owner said to leave out the redo of that step.`,
+    header: "Redo out",
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ""}: take step ${name} out of the redo queue?`, "", `Why the gate asked for it: ${queued.entry.why}`, "", "Agent's reason to take it out:", args.why].join("\n")
   };
 }
 var MAX_QUOTED_JUSTIFICATION_LENGTH = 200;
@@ -8959,10 +9017,36 @@ function decideOwnerQuestion(state, question, chat) {
     case "owner_gate": {
       const item = state.workItems[question.work_item_id];
       const workflow = workflowOfWorkItem(state, item);
-      const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false };
-      const moved = accepted ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)] }) : void 0;
+      const redo = item.pending_gate?.redo === true;
+      const passed = redo ? { next: { stage: item.stage, step: item.step }, done: item.gates_done } : accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false };
+      const moved = accepted && !redo ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)] }) : void 0;
       const rules = stepAt(workflow, question.stage, question.step)?.rules ?? [];
       const stepLabel3 = `step ${question.stage}.${question.step}`;
+      const redoSteps = !accepted && chat.redo?.length ? redoOfOwner(workflow, item, chat.redo, question) : void 0;
+      if (redo || redoSteps?.steps.length) {
+        const queued = redoSteps?.steps.map((step) => `${step.stage}.${step.step}`) ?? [];
+        return {
+          events: [
+            {
+              type: "gate_verdict",
+              work_item_id: question.work_item_id,
+              ...atStep(workflow, question.stage, question.step),
+              accepted,
+              by: "owner",
+              ...decidedVia(chat),
+              why: chatWhy(chat),
+              rule: rules.length ? rules.join(", ") : null,
+              ...passed,
+              ...item.pending_gate ? { submitted_event: item.pending_gate.event } : {},
+              ...redo ? { redo: true } : {},
+              ...redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {}
+            }
+          ],
+          lines: [
+            accepted ? `Owner approved the Owner gate of the redo of ${stepLabel3}${inChat(chat)}. work_item_status shows what comes next.` : `Owner rejected the Owner gate of ${redo ? "the redo of " : ""}${stepLabel3} in chat: "${quote(chat.quote)}".${queued.length ? ` Owner asks to redo step ${queued.join(", ")}: they are in the redo queue now, and then ${stepLabel3} is handed in again.` : " Do what Owner asks, and hand the gate in again."}`
+          ]
+        };
+      }
       return {
         events: [
           {
@@ -8982,6 +9066,23 @@ function decideOwnerQuestion(state, question, chat) {
         lines: [
           moved ? `Owner approved the Owner gate of ${stepLabel3}${inChat(chat)}. ${nextLine(describeMove(moved), item)}` : `Owner rejected the Owner gate of ${stepLabel3} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`
         ]
+      };
+    }
+    case "redo_gate": {
+      if (!accepted) return { events: [], lines: [] };
+      const steps = question.redo.steps.map((step) => `${step.stage}.${step.step}`).join(", ");
+      return {
+        events: [{ ...question.redo, owner_words: chat.owner_words, quote: chat.quote }],
+        lines: [`Owner allowed the redo of step ${steps} with a ${question.gate} gate${inChat(chat)}. It is in the redo queue.`]
+      };
+    }
+    case "redo_remove": {
+      if (!accepted) return { events: [], lines: [] };
+      const item = state.workItems[question.work_item_id];
+      const workflow = workflowOfWorkItem(state, item);
+      return {
+        events: [{ type: "step_skip_decided", work_item_id: item.work_item_id, ...atStep(workflow, question.stage, question.step), accepted: true, by: "owner", ...decidedVia(chat), why: chatWhy(chat), next: { stage: item.stage, step: item.step }, done: item.gates_done, redo: true }],
+        lines: [`Owner took step ${question.stage}.${question.step} out of the redo queue${inChat(chat)}.`]
       };
     }
     case "staged_change":
@@ -9043,10 +9144,20 @@ function decideOwnerQuestion(state, question, chat) {
     }
   }
 }
+function redoOfOwner(workflow, item, refs, question) {
+  try {
+    return redoStepsOf(workflow, item, refs, { stage: question.stage, step: question.step });
+  } catch (error) {
+    if (error instanceof Refused) return void 0;
+    throw error;
+  }
+}
 var nextLine = (move, item) => move.done ? DELIVER_LINE : move.session_done ? `This session's stages are done: the work item waits at step ${move.next.stage}.${move.next.step}. Stop, and tell Owner. ${resumeLine(item)}` : move.waiting_for_labels ? `Next: step ${move.next.stage}.${move.next.step}, which can't be told without label ${move.waiting_for_labels.map((wait) => wait.label).join(", ")} (${move.waiting_for_labels[0].needed_by} needs it), not reported yet: send it as \`labels\` with work_item_skip when it makes the step not apply, or with the step's gate (work_item_gate) when it makes it apply.` : `Next: step ${move.next.stage}.${move.next.step} (work_item_status shows it).`;
 var wordsKeyOf = (question) => questionKeyOf(question);
 function wordsWindowOf(state, question) {
   if (question.kind === "item_abandon") return { since: "event", event: question.last_move, item: question.work_item_id };
+  if (question.kind === "redo_gate") return { since: "event", event: question.since, item: question.work_item_id };
+  if (question.kind === "redo_remove") return { since: "event", event: question.queued_by, item: question.work_item_id };
   if (question.kind === "staged_change") return { since: "event", event: state.staged.hand_in.event };
   if (question.kind === "staged_drop") return { since: "event", event: question.edit };
   if (question.kind === "staged_edit") return { since: "event", event: state.stagingWordsSince, used: state.stagingWordsUsed };
@@ -9060,7 +9171,8 @@ function wordsWindowOf(state, question) {
     step: question.step,
     ...guid ? { step_guid: guid } : {},
     afterOwnerDecision: true,
-    ...question.kind === "step_skip" ? { inAdvance: true } : {}
+    ...question.kind === "step_skip" ? { inAdvance: true } : {},
+    ...question.kind === "owner_gate" && question.opens_at ? { opensAt: question.opens_at } : {}
   };
 }
 
@@ -9483,7 +9595,7 @@ function workItemStepsOf(events, workItemId) {
   if (!item) return void 0;
   const workingTime = workingTimeOf(events, workItemId, state);
   const stepTokens = stepTokensOf(events, workItemId, workingTime.lastStep);
-  const wasAt = new Set(item.positions.map(stepKeyOf));
+  const wasAt = new Set(item.positions.filter((position) => !position.for_step).map(stepKeyOf));
   const steps = workflowOfWorkItem(state, item).stages.flatMap((stage) => {
     const throughSteps = stage.steps.filter((step) => {
       const key = keyOfWorkflowStep(stage.n, step);
@@ -11109,10 +11221,12 @@ function captureToolOutput(workflow, toolName, toolInput, output, redact) {
 
 // src/core/render.ts
 var quoteBlock = (text) => text.split("\n").map((line) => `> ${line}`).join("\n");
-function renderStep(workflow, stageNumber, stepNumber) {
+var MENTIONS_REDO = /\bredo(ne|es|ing)?\b|\bdo (it|them|step [\d.]+) again\b/i;
+function renderStep(workflow, stageNumber, stepNumber, options = {}) {
   const stage = workflow.stages.find((candidate) => candidate.n === stageNumber);
-  const step = stage?.steps.find((candidate) => candidate.n === stepNumber);
-  if (!stage || !step) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`;
+  const found = stage?.steps.find((candidate) => candidate.n === stepNumber);
+  if (!stage || !found) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`;
+  const step = { ...found, gate: options.gate ?? found.gate };
   const rules = step.rules.map((ruleRef) => {
     const rule = findRule(workflow, ruleRef);
     return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`;
@@ -11129,8 +11243,15 @@ function renderStep(workflow, stageNumber, stepNumber) {
     owner: "Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check"
   }[step.gate];
   const skipWho = { self: "you decide", drillmaster: "Drillmaster decides", owner: "Owner decides" };
+  const redoCall = MENTIONS_REDO.test(step.instruction) ? [
+    "",
+    "When this step requires a redo of earlier steps, put them in the redo queue with `work_item_redo` (`gate` optional: 1 self, 2 Drillmaster, 3 Owner, never higher than the step's own gate without Owner):",
+    "```json",
+    JSON.stringify({ token: "<your agent_token>", steps: ["<an earlier step or stage, e.g. 1.2 or stage 1>"], why: "<why they need work again>" }, null, 2),
+    "```"
+  ] : [];
   return [
-    `## Work step ${stageNumber}.${stepNumber}: ${step.name}`,
+    `## Work step ${stageNumber}.${stepNumber}: ${step.name}${options.redo ? " (redo)" : ""}`,
     "",
     `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ""}`,
     "",
@@ -11149,7 +11270,23 @@ function renderStep(workflow, stageNumber, stepNumber) {
     step.gate === "owner" ? "When the work is done, hand in the gate with `work_item_gate` (add `labels` to report labels, `artifacts` for files that show the result):" : "When the work is done, hand in the gate with `work_item_gate`, one self check per rule (add `labels` to report labels, `artifacts` for files that show the result):",
     "```json",
     JSON.stringify(gateArgs, null, 2),
-    "```"
+    "```",
+    ...redoCall
+  ].join("\n");
+}
+function renderActive(workflow, item) {
+  const head = redoHeadOf(workflow, item);
+  if (!head) return renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done);
+  const rest = queueOf(workflow, item).filter((queued) => queued.guid !== head.guid);
+  const nameOf2 = (stage, step) => `${stage}.${step} "${workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)?.name ?? ""}"`;
+  const own = item.stage === null || item.step === null ? "the work item is ready to deliver again" : `back to its own step ${nameOf2(item.stage, item.step)}`;
+  return [
+    `**Redo:** the work item does step ${head.stage}.${head.step} again now${head.entry.by === "agent" ? "" : `, as ${head.entry.by === "owner" ? "Owner's" : "Drillmaster's"} gate asked`} (${head.entry.why.trim().split("\n")[0]}).`,
+    "",
+    renderStep(workflow, head.stage, head.step, { gate: gateOfQueued(workflow, head), redo: true }),
+    "",
+    rest.length ? `**Next in the redo queue:** ${rest.map((queued) => `step ${nameOf2(queued.stage, queued.step)}`).join(", then ")}.` : "**Next in the redo queue:** nothing more.",
+    `**Then:** ${own}.`
   ].join("\n");
 }
 var goOnLater = (resumeBy) => resumeBy ? `A later session takes it up with \`work_item_resume\`, ${resumeBy.key ? `by key ${resumeBy.key}, or ` : ""}by the work item id ${resumeBy.work_item_id}.` : "A later session takes it up with `work_item_resume`, by its key or its work item id.";
@@ -11327,6 +11464,26 @@ function renderSkipOutcome(workflow, outcome, resumeBy) {
       return `**Skip of ${at} pending.** ${outcome.note ?? ""}`.trim();
   }
 }
+function renderRedoOutcome(workflow, item, outcome) {
+  const at = outcome.stage !== void 0 ? `step ${outcome.stage}.${outcome.step}` : "the step";
+  const head = (() => {
+    if (outcome.no_longer_applies) return `**Step no longer applies.** ${outcome.no_longer_applies} ${outcome.note ?? ""}`.trim();
+    if (outcome.skip === "accepted") return `**${at[0].toUpperCase()}${at.slice(1)} is out of the redo queue** (${outcome.by}): ${outcome.why ?? ""}`.trim();
+    if (outcome.skip === "rejected") return `**Skip rejected** by ${outcome.by}: ${outcome.why ?? ""} The step stays in the redo queue: do it again.`;
+    if (outcome.skip === "pending") return `**Skip of ${at} pending.** ${outcome.note ?? ""}`.trim();
+    if (outcome.verdict === "accepted") return `**Gate of the redo accepted** by ${outcome.by} (${at}). ${outcome.why ?? ""}`.trim();
+    if (outcome.verdict === "rejected") {
+      return [
+        `**Gate rejected** by ${outcome.by} (${at})${outcome.rule ? `, citing \`${outcome.rule}\`` : ""}: ${outcome.why ?? ""}`,
+        ...outcome.redo_queued?.length ? [`The gate asks to redo step ${outcome.redo_queued.join(", ")}: they are in the redo queue now. Then hand ${at} in again.`] : [],
+        ...outcome.missing_redo?.length ? [`The step text required a redo of step ${outcome.missing_redo.join(", ")}, which was not done: put them in the queue with work_item_redo.`] : [],
+        "A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment)."
+      ].join("\n");
+    }
+    return `**Gate ${outcome.verdict}** (${at}). ${outcome.note ?? ""}`.trim();
+  })();
+  return [head, "", renderActive(workflow, item)].join("\n");
+}
 
 // src/core/upgradeNotice.ts
 var needsUpgradeNotice = (item) => item.status === "active" && compareVersions(item.workflow_version, item.told_version) > 0;
@@ -11335,7 +11492,7 @@ function upgradeNoticeOf(state, item) {
   if (!needsUpgradeNotice(item)) return void 0;
   const workflow = workflowOfWorkItem(state, item);
   const advice = state.versions.map((version) => version.version).filter((version) => compareVersions(version, item.told_version) > 0 && compareVersions(version, item.workflow_version) <= 0).sort(compareVersions).flatMap((version) => state.redoAdvice[version] ? [{ version, advice: state.redoAdvice[version] }] : []);
-  const activeStep = renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done);
+  const activeStep = renderActive(workflow, item);
   const withdrawn = item.withdrawn?.why === "update" ? item.withdrawn : void 0;
   return {
     from_version: item.told_version,
@@ -11380,6 +11537,10 @@ function refuseUntilTold(state, item, tool) {
 var upgradeHookLine = (version) => `Drillmaster: The workflow is now ${version}. Call work_item_status.`;
 
 // src/core/hooks.ts
+var workingPosition = (state, item) => {
+  const { redo: _redo, ...position } = workingStepOf(state, item);
+  return position;
+};
 var HOOK_EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd"];
 var TRANSCRIPT_READ_HOOKS = /* @__PURE__ */ new Set(["Stop", "SubagentStop", "SessionEnd"]);
 var MAX_TRANSCRIPT_PATH_LENGTH = 1e3;
@@ -11486,7 +11647,8 @@ function handleHook(state, hookEvent, payload, recordRaw, context = {}) {
     type: "work_trace",
     session_id: sessionId,
     work_item_id: workItemId,
-    ...item ? atStep(workflowOfWorkItem(state, item), item.stage, item.step) : { stage: null, step: null },
+    // A trace is at the step the item works on: the head of its redo queue, else its own step (round 33, D9).
+    ...item ? workingPosition(state, item) : { stage: null, step: null },
     hook: hookEvent
   };
   if (payload.tool_name) {
@@ -12651,6 +12813,7 @@ var WorkItemStartArgs = external_exports.object({ key: external_exports.string()
 var WorkItemResumeArgs = external_exports.object({ key: external_exports.string().optional(), work_item_id: external_exports.string().min(1).optional(), target_stage: StageRefArg.optional() }).strict();
 var WorkItemUpdateArgs = external_exports.object({ token: tokenField, patch: external_exports.object({ key: external_exports.string().optional(), title: external_exports.string().optional(), description: textField.optional() }).strict(), why: external_exports.string().optional() }).strict();
 var WorkItemSkipArgs = external_exports.object({ token: tokenField, step: StepRefArg, why: textField, labels: LabelsArg.optional() }).strict();
+var WorkItemRedoArgs = external_exports.object({ token: tokenField, steps: external_exports.array(external_exports.string().min(1)).min(1), why: textField, gate: external_exports.union([external_exports.literal(1), external_exports.literal(2), external_exports.literal(3)]).optional() }).strict();
 var WorkItemReportArgs = external_exports.object({ token: tokenField, kind: external_exports.enum(REPORT_KINDS), text: textField, step: StepRefArg.optional(), why: external_exports.string().optional(), artifacts: ArtifactsArg.optional() }).strict();
 var WorkItemGateArgs = external_exports.object({
   token: tokenField,
@@ -12714,6 +12877,7 @@ var WORK_CALLS = {
   work_item_resume: "work_item_resume({key} or {work_item_id}, with target_stage? beside it)",
   work_item_update: "work_item_update({token, patch: {key?, title?, description?}, why?})",
   work_item_skip: "work_item_skip({token, step, why, labels?})",
+  work_item_redo: "work_item_redo({token, steps, why, gate?})",
   work_item_report: "work_item_report({token, kind, text, step?, why?, artifacts?})",
   work_item_gate: "work_item_gate({token, step, text, self_check_report?, labels?, artifacts?})",
   work_item_deliver: "work_item_deliver({token, post_mortem: {keep, change}})",
@@ -13009,16 +13173,37 @@ var TOOLS = [
   },
   {
     name: "work_item_skip",
-    description: "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). labels: labels you report with it; when they make the step not apply, it is skipped by its condition, skippable or not, and your why is not kept. Returns the decision and the step to do next. " + MARKDOWN_FIELDS,
+    description: "Skips the work step you are at, when the workflow marks it as skippable and this work item doesn't need it. The step says who decides: you (skipped at once), Drillmaster (judged from your reason and the work traces), or Owner (in Owner's own words, read by Drillmaster). labels: labels you report with it; when they make the step not apply, it is skipped by its condition, skippable or not, and your why is not kept. It also takes a step out of the redo queue (any queued step, not only the one you redo now): a step you put there leaves at once; a step a gate put there leaves when Owner said so, else Drillmaster judges it. While the redo queue has steps, your own step can not be skipped. Returns the decision and the step to do next. " + MARKDOWN_FIELDS,
     inputSchema: {
       type: "object",
       properties: {
         ...tokenProperty,
-        step: { type: "string", description: 'The step you are at, e.g. "2.3".' },
+        step: { type: "string", description: 'The step you are at, e.g. "2.3"; or a step in the redo queue, to take it out.' },
         why: { type: "string", description: `Why this work item doesn't need the step. ${MARKDOWN}` },
         labels: labelsProperty("with the skip")
       },
       required: ["token", "step", "why"]
+    }
+  },
+  {
+    name: "work_item_redo",
+    description: [
+      "Puts earlier steps of your work item in its redo queue: the work item does them again before it leaves its own step. Its stage and step do not change.",
+      'steps: steps or stages before your own step, e.g. ["1.2"] or ["stage 1"] (a stage is its steps before yours); a work item ready to deliver can redo any step, also one it never did. Steps whose `if` is false, and steps already in the queue, are not queued: the answer names them.',
+      "The queue is done in the order of the workflow: work_item_gate hands in the step you redo now, with its own gate and current text. While the queue has steps, your own step can not be handed in or skipped, and the work item can not be delivered. work_item_skip takes a queued step out.",
+      "gate: optional, the gate of the queued steps: 1 self, 2 Drillmaster, 3 Owner. It can keep each step's gate or make it lower; a higher gate needs Owner's words (Drillmaster reads them). A redo Owner asks for in chat is yours to queue.",
+      "A waiting hand-in or skip of your own step is withdrawn (not rejected). Returns the queue and the step to redo now, in full.",
+      MARKDOWN_FIELDS
+    ].join("\n"),
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...tokenProperty,
+        steps: { type: "array", items: { type: "string" }, description: 'The steps or stages to redo, e.g. ["1.2"] or ["stage 1"].' },
+        why: { type: "string", description: `Why they need work again. ${MARKDOWN}` },
+        gate: { type: "integer", enum: [1, 2, 3], description: "The gate of the queued steps: 1 self, 2 Drillmaster, 3 Owner. Left out, each step's own gate." }
+      },
+      required: ["token", "steps", "why"]
     }
   },
   {
@@ -13378,8 +13563,9 @@ var Drillmaster = class {
     const log = this.logOf(project2.key);
     if (!log.loaded) return [];
     const updates = upgradeEventsOf(await log.state());
-    if (!updates.length) return [];
     for (const update of updates) await this.appendEvent(project2, update);
+    for (const skip of queueConditionSkipsOf(await log.state())) await this.appendEvent(project2, skip);
+    if (!updates.length) return [];
     const known = await this.versionsOf(project2.key);
     for (const item of Object.values((await log.state()).workItems)) known.items.set(item.work_item_id, item.workflow_version);
     return updates.flatMap((update) => update.type === "work_item_updated" ? [update.work_item_id] : []);
@@ -14008,6 +14194,8 @@ var Drillmaster = class {
           return await this.updateWorkItem(projectDir, parseToolArgs(WorkItemUpdateArgs, toolArgs));
         case "work_item_skip":
           return await this.skipStep(projectDir, parseToolArgs(WorkItemSkipArgs, toolArgs));
+        case "work_item_redo":
+          return await this.redo(projectDir, parseToolArgs(WorkItemRedoArgs, toolArgs));
         case "work_item_report":
           return await this.reportWork(projectDir, parseToolArgs(WorkItemReportArgs, toolArgs));
         case "work_item_gate":
@@ -14220,6 +14408,8 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     });
   }
   async skipStep(projectDir, args) {
+    const removed = await this.removeQueuedByOwner(projectDir, args);
+    if (removed) return removed;
     const requested = await this.runLabelled(projectDir, (state2, events) => {
       const item2 = findWorkItemByTokenHash(state2, hashToken(args.token));
       if (!item2) throw new UserError(UNKNOWN_TOKEN, 403);
@@ -14240,8 +14430,115 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     const state = await this.state(projectDir);
     const item = state.workItems[requested.workItemId];
     const workflow = workflowOfWorkItem(state, item);
-    const markdown = "no_longer_applies" in answer ? renderNoLongerApplies(workflow, answer, item) : renderSkipOutcome(workflow, answer, item);
+    const markdown = "redo" in answer && answer.redo ? renderRedoOutcome(workflow, item, answer) : "no_longer_applies" in answer ? renderNoLongerApplies(workflow, answer, item) : renderSkipOutcome(workflow, answer, item);
     return this.withOwnerQuestions(projectDir, requested.workItemId, markdown, answer);
+  }
+  /**
+   * A skip of a step that a gate put in the redo queue (round 33, D13): Owner's words can take it out
+   * (`redo_remove`, since the step was queued). Undefined when the skip names no such step, or Owner did
+   * not say it: then Drillmaster judges the skip.
+   */
+  async removeQueuedByOwner(projectDir, args) {
+    const state = await this.state(projectDir);
+    const item = findWorkItemByTokenHash(state, hashToken(args.token));
+    if (!item || item.status !== "active" || item.stopped || needsUpgradeNotice(item) || !item.redo.length || item.pending_skip) return void 0;
+    let queued;
+    try {
+      queued = queuedByGateOf(state, item, stepOfRef(workflowOfWorkItem(state, item), args.step));
+    } catch {
+      return void 0;
+    }
+    if (!queued || item.pending_gate?.step_guid === queued.guid) return void 0;
+    const workItemId = item.work_item_id;
+    const guid = queued.guid;
+    const read = await this.readOwnerWords(
+      projectDir,
+      (question) => question.kind === "redo_remove" && question.work_item_id === workItemId && question.step_guid === guid,
+      (current) => [redoRemoveQuestion(current, { work_item_id: workItemId, step_guid: guid, why: args.why })].filter((question) => question !== void 0)
+    );
+    const after = await this.state(projectDir);
+    const now = after.workItems[workItemId];
+    if (now.redo.some((entry) => entry.step_guid === guid)) return void 0;
+    const workflow = workflowOfWorkItem(after, now);
+    const answer = { skip: "accepted", by: "owner", why: read.lines.join(" "), stage: queued.stage, step: queued.step, redo: true, next: { stage: now.stage, step: now.step }, done: now.gates_done };
+    return this.withOwnerQuestions(projectDir, workItemId, renderRedoOutcome(workflow, now, answer), { ...answer, decided_in_chat: read.lines });
+  }
+  /**
+   * work_item_redo (round 33, D8): earlier steps for the work item's redo queue, stored at once. A gate
+   * higher than a queued step's own needs Owner's words (`redo_gate`), read outside the lock, as an
+   * abandon's are; Owner's yes stores the redo.
+   */
+  async redo(projectDir, args) {
+    const redoArgs = { steps: args.steps, why: args.why, ...args.gate !== void 0 ? { gate: args.gate } : {} };
+    const first = await this.withProjectLock(projectDir, async (projectId, project2) => {
+      const state2 = foldState(await this.logOf(projectId).events());
+      if (!state2.workflow) throw new UserError(NO_WORKFLOW_YET);
+      const item2 = findWorkItemByTokenHash(state2, hashToken(args.token));
+      if (!item2) throw new UserError(UNKNOWN_TOKEN, 403);
+      await this.refuseUntilTold(project2, state2, item2, "work_item_redo");
+      const planned2 = planRedo(state2, item2, redoArgs);
+      if (!planned2.needsOwner) await this.appendEvent(project2, planned2.event);
+      return { workItemId: item2.work_item_id, planned: planned2 };
+    });
+    const { workItemId } = first;
+    let planned = first.planned;
+    let decidedInChat = [];
+    if (planned.needsOwner) {
+      const before = (await this.events(projectDir)).length;
+      const questionNow = (current, currentEvents) => {
+        const item2 = current.workItems[workItemId];
+        const lastMove = lastMoveOf(currentEvents, workItemId);
+        if (!item2 || !lastMove) return void 0;
+        try {
+          const now = planRedo(current, item2, redoArgs);
+          return now.needsOwner ? redoGateQuestion(current, { work_item_id: workItemId, since: lastMove, redo: now.event }) : void 0;
+        } catch {
+          return void 0;
+        }
+      };
+      const read = await this.readOwnerWords(
+        projectDir,
+        (question) => question.kind === "redo_gate" && question.work_item_id === workItemId,
+        (current, currentEvents) => [questionNow(current, currentEvents)].filter((question) => question !== void 0)
+      );
+      const afterEvents = await this.events(projectDir);
+      const stored = afterEvents.slice(before).findLast((event2) => event2.type === "redo_queued" && event2.work_item_id === workItemId);
+      if (stored?.type !== "redo_queued") {
+        const after = foldState(afterEvents);
+        const question = questionNow(after, afterEvents);
+        const undecidedWhy = question ? after.ownerWordsUndecided[wordsKeyOf(question)] : void 0;
+        const reason = this.ports.reviewer instanceof UnavailableReviewer ? "Drillmaster's reviewer is off, so it reads none of Owner's words." : read.error ? `Drillmaster could not read Owner's words: ${read.error}${/[.!?]$/.test(read.error) ? "" : "."}` : read.rejected.length ? "Owner's words say no to it." : undecidedWhy ?? "Drillmaster did not find Owner asking for that gate since the work item's last move. Words Drillmaster already read without finding it don't count twice.";
+        throw new UserError(
+          `Nothing is queued: gate ${args.gate} is higher than the gate of a step you named, and only Owner's words make a gate higher. ${reason} Ask Owner, or call again without \`gate\` (each step uses its own gate), or with a gate that is not higher.`,
+          403
+        );
+      }
+      planned = { ...planned, event: { ...stored } };
+      decidedInChat = read.lines;
+    }
+    const state = await this.state(projectDir);
+    const item = state.workItems[workItemId];
+    const workflow = workflowOfWorkItem(state, item);
+    const event = planned.event;
+    const answer = {
+      queued: event.steps.map((step) => `${step.stage}.${step.step}`),
+      ...event.not_queued ? { not_queued: event.not_queued } : {},
+      gate: event.gate ?? "own",
+      redo_queue: queueOf(workflow, item).map((queued) => `${queued.stage}.${queued.step}`),
+      working_step: redoHeadOf(workflow, item) ? `${redoHeadOf(workflow, item).stage}.${redoHeadOf(workflow, item).step}` : null,
+      stage: item.stage,
+      step: item.step,
+      ...planned.withdraws ? { withdrawn: planned.withdraws } : {},
+      ...decidedInChat.length ? { decided_in_chat: decidedInChat } : {}
+    };
+    const markdown = [
+      `**Redo queued:** step ${answer.queued.join(", ")}${event.gate ? `, each with a ${event.gate} gate` : ""}. The work item stays on ${item.stage === null ? "ready to deliver" : `its own step ${item.stage}.${item.step}`}.`,
+      ...event.not_queued?.length ? ["", "**Not queued:**", ...event.not_queued.map((entry) => `- Step ${entry.step}: ${entry.why}`)] : [],
+      ...planned.withdraws ? ["", `Your waiting ${planned.withdraws.kind === "gate" ? "hand-in" : "skip"} of step ${planned.withdraws.stage}.${planned.withdraws.step} is withdrawn (not rejected): hand it in again after the redo.`] : [],
+      "",
+      renderActive(workflow, item)
+    ].join("\n");
+    return this.withOwnerQuestions(projectDir, workItemId, markdown, answer, false);
   }
   /** Judged outside the project lock, like a Drillmaster gate. */
   async judgeSkip(projectDir, workItemId) {
@@ -14338,7 +14635,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
     const state = await this.state(projectDir);
     const item = state.workItems[outcome.workItemId];
     const workflow = workflowOfWorkItem(state, item);
-    const markdown = "no_longer_applies" in answer ? renderNoLongerApplies(workflow, answer, item) : renderGateOutcome(workflow, answer, item);
+    const markdown = answer.redo || answer.verdict === "rejected" && item.redo.length ? renderRedoOutcome(workflow, item, answer) : "no_longer_applies" in answer ? renderNoLongerApplies(workflow, answer, item) : renderGateOutcome(workflow, answer, item);
     return this.withOwnerQuestions(projectDir, outcome.workItemId, markdown, answer, true);
   }
   /** Delivers the work item with Agent's post mortem, in one call: Drillmaster's post mortem follows. */
@@ -14353,7 +14650,7 @@ ${takeOver}` : markdown, current), answer, workItemId: current.work_item_id };
       const workflow = workflowOfWorkItem(state, item);
       const { keep, change } = postMortemOf(args.post_mortem);
       const postMortem = { keep: resolveFeedback(workflow, keep, TOOL_NAMES, "refuse"), change: resolveFeedback(workflow, change, TOOL_NAMES, "refuse") };
-      const decision = deliverWorkItem(item, { summary: summaryOf(events2, item.work_item_id), postMortem });
+      const decision = deliverWorkItem(item, { summary: summaryOf(events2, item.work_item_id), postMortem }, workflow);
       for (const newEvent of decision.events) await this.appendEvent(project2, newEvent);
       return { answer: decision.answer, workItemId: item.work_item_id };
     });
@@ -14532,7 +14829,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
           undecided[decision.key] = version ? `Owner's yes ("${decision.quote}") did not name workflow ${version} (or hand-in ${question.hand_in}); it counts only when it does ("approve workflow ${version}").` : `Owner's yes ("${decision.quote}") did not name hand-in ${question.hand_in}; it counts only when it does ("yes to hand-in ${question.hand_in}").`;
           continue;
         }
-        if (question.kind === "item_abandon" && decision.decision === "accepted") {
+        if ((question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove") && decision.decision === "accepted") {
           const item = current.workItems[question.work_item_id];
           if (!showsItem(toRead, decision, item)) {
             undecided[decision.key] = `Owner's words ("${decision.quote}") were said in a session not on work item ${item.issue}, and don't show they mean it: Owner names it (${[item.key, item.work_item_id].filter(Boolean).join(" or ")}), or answers your question that names it.`;
@@ -15070,10 +15367,22 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
           note: `Drillmaster could not judge this gate (${judgement.error}). Hand the gate in again, or report the impediment.`
         };
       }
-      const verdict = { ...judgement.verdict, ...judgement.verdict.accepted ? nextPosition(currentWorkflow, submission.stage, submission.step) : {} };
-      await this.appendEvent(project2, { type: "gate_verdict", ...gatePosition, by: "drillmaster", ...verdict, submitted_event: submission.id });
+      const redo = submission.redo === true;
+      const verdict = { ...judgement.verdict, ...redo ? { next: { stage: currentItem.stage, step: currentItem.step }, done: currentItem.gates_done } : judgement.verdict.accepted ? nextPosition(currentWorkflow, submission.stage, submission.step) : {} };
+      const redoSteps = "redo" in judgement && judgement.redo ? redoOfGate(currentWorkflow, currentItem, judgement.redo, submission) : void 0;
+      const missingRedo = "missing_redo" in judgement ? judgement.missing_redo : void 0;
+      await this.appendEvent(project2, {
+        type: "gate_verdict",
+        ...gatePosition,
+        by: "drillmaster",
+        ...verdict,
+        submitted_event: submission.id,
+        ...redo ? { redo: true } : {},
+        ...redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {},
+        ...missingRedo?.length ? { missing_redo: missingRedo } : {}
+      });
       const afterVerdict = foldState(await this.logOf(projectId).events());
-      const moved = verdict.accepted ? moveOn(afterVerdict, afterVerdict.workItems[item.work_item_id], currentWorkflow, verdict, { doneNow: [gatePosition.step_guid] }) : void 0;
+      const moved = verdict.accepted && !redo ? moveOn(afterVerdict, afterVerdict.workItems[item.work_item_id], currentWorkflow, verdict, { doneNow: [gatePosition.step_guid] }) : void 0;
       for (const movedEvent of moved?.events ?? []) await this.appendEvent(project2, movedEvent);
       return {
         verdict: verdict.accepted ? "accepted" : "rejected",
@@ -15082,6 +15391,10 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         why: verdict.why,
         stage: submission.stage,
         step: submission.step,
+        ...redo ? { redo: true } : {},
+        ...redoSteps?.steps.length ? { redo_queued: redoSteps.steps.map((step) => `${step.stage}.${step.step}`) } : {},
+        ...redoSteps?.not_queued.length ? { not_queued: redoSteps.not_queued } : {},
+        ...missingRedo?.length ? { missing_redo: missingRedo } : {},
         ...moved ? describeMove(moved) : { next: verdict.next, done: verdict.done, session_done: false }
       };
     });
@@ -15122,6 +15435,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       // A hand-in or skip withdrawn before it was decided (round 33, D3): hand the step in again.
       ...item.withdrawn ? { withdrawn: item.withdrawn } : {},
       session_stages: sessionStagesOf(workflowOfWorkItem(state, item), item),
+      // The redo queue and the step the item works on now (round 33, D9).
+      ...redoStatusOf(workflowOfWorkItem(state, item), item),
       // Round 31 (D23): its working time, and time, tokens and cost per stage and step.
       ...workItemStepsOf(events, item.work_item_id)
     };
@@ -15205,6 +15520,23 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     }
   }
 };
+function redoStatusOf(workflow, item) {
+  const queue = queueOf(workflow, item);
+  if (!queue.length) return {};
+  const head = redoHeadOf(workflow, item);
+  return {
+    redo_queue: queue.map((queued) => ({ step: `${queued.stage}.${queued.step}`, gate: gateOfQueued(workflow, queued), by: queued.entry.by, why: queued.entry.why, ...queued.guid === item.redo_head ? { now: true } : {} })),
+    working_step: head ? `${head.stage}.${head.step}` : null
+  };
+}
+function redoOfGate(workflow, item, refs, judged) {
+  try {
+    return redoStepsOf(workflow, item, refs, judged);
+  } catch (error) {
+    if (error instanceof Refused || error instanceof InvalidReference) return void 0;
+    throw error;
+  }
+}
 var RASTER_IMAGES = /* @__PURE__ */ new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 function itemHistoryOf(events, state, item) {
   const tokens = itemTokensView(events, item.work_item_id);

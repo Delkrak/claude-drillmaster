@@ -1,7 +1,7 @@
-import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, NotedProposal, PlanChange, PlanExperiment, Proposal, StagedChange, StagingEventOf, WorkItemUpdated, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DrillmasterEvent, GateType, NotedProposal, PlanChange, PlanExperiment, Proposal, RedoStep, StagedChange, StagingEventOf, WorkItemUpdated, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import type { ReadMark } from './transcripts.js'
-import { stepGuidAt } from './refs.js'
+import { refOfGuid, stepGuidAt, stepPosition } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
 import { labelsOfInputSet } from './labels.js'
 import { legacyEvent, legacyQuestionKey, legacyStepGuid, legacyUpdated, legacyVerdictNext, legacyWithdrawsHandIn } from './legacy/fold.js'
@@ -9,10 +9,16 @@ import { placeItem } from './placement.js'
 import { compareVersions, findRule, migrateWorkflow, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string }>) =>
   // An abandon's words are read again once the work item moved (issue #44).
   question.kind === 'item_abandon'
     ? `item_abandon ${question.work_item_id} ${question.last_move}`
+    : // A higher gate for a redo (round 33, D8): the item, its steps, the gate type and where the window starts.
+      question.kind === 'redo_gate'
+      ? `redo_gate ${question.work_item_id} ${(question.step_guids ?? []).join(',')} ${question.gate} ${question.since}`
+      : // A step out of the redo queue by Owner's words (D13): the item, the step and the event that queued it.
+        question.kind === 'redo_remove'
+        ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}`
     : question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
@@ -43,8 +49,11 @@ export interface WorkItemState {
   token_hash: string
   stage: number | null
   step: number | null
-  /** `text` is what Agent reported with the gate; `event` the gate_submitted, which a verdict names (round 33, D4). */
-  pending_gate: { stage: number; step: number; step_guid: string | null; event: string; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string } | null
+  /**
+   * `text` is what Agent reported with the gate; `event` the gate_submitted, which a verdict names (round
+   * 33, D4); `redo` a hand-in of the head of the redo queue (D10), whose `gate` the redo gave it.
+   */
+  pending_gate: { stage: number; step: number; step_guid: string | null; event: string; gate: 'drillmaster' | 'owner'; text: string; review_failed?: string; redo?: true } | null
   gates_done: boolean
   status: 'active' | 'delivered' | 'abandoned'
   /** Owner had it abandoned (issue #44): when, Agent's reason, Owner's words, and the step it stopped at. */
@@ -78,13 +87,23 @@ export interface WorkItemState {
   skipped_step_guids: string[]
   /** Of the skipped steps, those skipped because their `if` wasn't met. */
   condition_skipped_step_guids: string[]
-  pending_skip: { stage: number; step: number; step_guid: string | null; event: string; decided_by: 'drillmaster' | 'owner'; why: string } | null
+  /** `redo`: a skip of a step in the redo queue, which takes it out of the queue (round 33, D13). */
+  pending_skip: { stage: number; step: number; step_guid: string | null; event: string; decided_by: 'drillmaster' | 'owner'; why: string; redo?: true } | null
   /**
    * The last hand-in or skip that was withdrawn before it was decided (round 33, D3): by a move to a
    * newer version, made on an older version than the item's, or, before 0.29.0, waiting for a
    * Drillmaster gate where Owner judges now. The next hand-in or skip clears it.
    */
-  withdrawn: { kind: 'gate' | 'skip'; event: string; at: string; stage: number; step: number; step_guid: string | null; why: 'update' | 'old_version' | 'owner_gate' } | null
+  withdrawn: { kind: 'gate' | 'skip'; event: string; at: string; stage: number; step: number; step_guid: string | null; why: 'update' | 'old_version' | 'owner_gate' | 'redo' } | null
+  /**
+   * The redo queue (round 33, D9): earlier steps the item does again before it leaves its own step, by
+   * GUID, in the order they were queued. `redo_head` is the step the item works on now: it stays the
+   * head until it is done, then the first queued step in the order of the workflow is.
+   */
+  redo: RedoEntry[]
+  redo_head: string | null
+  /** The steps the item redid (D14): each accepted gate of a redone step, when and by which verdict. */
+  redone: { step_guid: string; at: string; event: string }[]
   /** The last stage the current session works on, by GUID; null for every stage, or a session before 0.15. */
   target_stage_guid: string | null
   /** Before 0.15: the stages the current session works on, by GUID; null for every stage. */
@@ -105,13 +124,30 @@ export interface WorkItemState {
 
 /**
  * Where a work item was from `at` on: a step by its GUID in the item's workflow version then, or by
- * its numbers alone for a step without one (the built-in 0.1); `stage` null past its last step.
+ * its numbers alone for a step without one (the built-in 0.1); `stage` null past its last step. A redo
+ * position (round 33, D9) has `for_step`: the key of the own step the redo is for, whose time and cost
+ * it is booked on; for an item ready to deliver, its last step (`lastStepOf`).
  */
 export interface ItemPosition {
   at: string
   stage: number | null
   step: number | null
   step_guid: string | null
+  for_step?: string
+}
+
+/** A step in the redo queue (round 33, D9, D10). */
+export interface RedoEntry {
+  step_guid: string
+  /** The gate type the redo gave it (D8); null: the step's own gate. */
+  gate: GateType | null
+  /** Who asked: Agent (also for Owner in chat), or the gate whose verdict asked for it (D11). */
+  by: 'agent' | 'drillmaster' | 'owner'
+  /** The event that queued it: a redo_queued, or a gate_verdict (D11). */
+  event: string
+  /** Where Owner's words for its Owner gate start counting (D10): its queueing event, or the event that made it the head. */
+  opened: string
+  why: string
 }
 
 export interface SessionState {
@@ -467,6 +503,9 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         condition_skipped_step_guids: [],
         pending_skip: null,
         withdrawn: null,
+        redo: [],
+        redo_head: null,
+        redone: [],
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
         resumed: 0,
@@ -507,14 +546,16 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         item.artifacts.push(...(event.artifacts ?? []))
         const guid = stepGuidOf(state, item, event)
         const old = madeOnOlderVersion(item, event)
-        if (old || (legacyEvent(event) && legacyWithdrawsHandIn(state, item, event))) {
+        // A hand-in of a redone step that left the queue meanwhile, on another machine (D10): withdrawn.
+        const notQueued = event.redo ? whyNotQueued(item, guid) : undefined
+        if (old || notQueued || (legacyEvent(event) && legacyWithdrawsHandIn(state, item, event))) {
           // Withdrawn, never judged: not a rejection (D3, D20).
-          item.withdrawn = { kind: 'gate', event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid ?? null, why: old ? 'old_version' : 'owner_gate' }
-          if (old) ignore(state, event, item, old)
+          item.withdrawn = { kind: 'gate', event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid ?? null, why: old ? 'old_version' : notQueued ? 'redo' : 'owner_gate' }
+          if (old || notQueued) ignore(state, event, item, (old ?? notQueued)!)
           break
         }
         item.withdrawn = null
-        if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, gate: event.gate, text: event.text }
+        if (event.gate !== 'self') item.pending_gate = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, gate: event.gate, text: event.text, ...(event.redo ? { redo: true as const } : {}) }
       }
       break
     }
@@ -523,7 +564,8 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       const guid = item ? stepGuidOf(state, item, event) : event.step_guid
       delete state.ownerComments[questionKeyOf({ kind: 'owner_gate', work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid })]
       if (item) {
-        const ignored = legacyEvent(event) ? undefined : whyNoEffect(item, event, item.pending_gate)
+        // A verdict of a redone step has no effect once the step left the queue, on another machine too (D10).
+        const ignored = legacyEvent(event) ? undefined : (whyNoEffect(item, event, item.pending_gate) ?? (event.redo ? whyNotQueued(item, guid) : undefined))
         if (ignored) {
           ignore(state, event, item, ignored)
           break
@@ -532,6 +574,22 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         if (!event.accepted) item.rejections++
         // What Agent assumed at the step belongs to the version Owner sent back: Agent reports again what still holds.
         if (!event.accepted && event.by === 'owner') item.assumptions = item.assumptions.filter((assumption) => !sameStep(assumption, { ...event, step_guid: guid }))
+        // A gate that rejects with a redo puts the steps in the queue (round 33, D11): the verdict queues them.
+        const queued = !event.accepted && event.redo_steps?.length ? queueSteps(state, item, event.redo_steps, { gate: null, by: event.by === 'agent' ? 'agent' : event.by, event: event.id, why: event.why }) : []
+        if (event.redo) {
+          // A redone step (D10): the stage, the step and gates_done of the item stay.
+          if (event.accepted && guid) {
+            addOnce(item.passed_step_guids, guid)
+            leaveQueue(item, guid)
+            item.redone.push({ step_guid: guid, at: event.at, event: event.id })
+          }
+          setHead(state, item, event.id, event.at, queued)
+          break
+        }
+        if (queued.length) {
+          setHead(state, item, event.id, event.at, queued)
+          break
+        }
         // A rejection keeps the item at its step (round 33, D11); before 0.29.0 it could send it back.
         if (!event.accepted && !legacyEvent(event)) break
         const next = legacyEvent(event) ? legacyVerdictNext(item, event, guid) : event.next
@@ -610,6 +668,28 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       if (item && compareVersions(version, item.told_version) > 0) item.told_version = version
       break
     }
+    case 'redo_queued': {
+      const item = state.workItems[event.work_item_id]
+      if (!item) break
+      const why = whyRedoHasNoEffect(state, item, event)
+      if (why) {
+        ignore(state, event, item, why)
+        break
+      }
+      const wasEmpty = item.redo.length === 0
+      const queued = queueSteps(state, item, event.steps, { gate: event.gate, by: 'agent', event: event.id, why: event.why })
+      // A waiting hand-in or skip of the own step is withdrawn (D8): one hand-in waits at a time.
+      if (wasEmpty && queued.length) {
+        const gate = item.pending_gate
+        const skip = item.pending_skip
+        if (gate) item.withdrawn = { kind: 'gate', event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: 'redo' }
+        else if (skip) item.withdrawn = { kind: 'skip', event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: 'redo' }
+        item.pending_gate = null
+        item.pending_skip = null
+      }
+      setHead(state, item, event.id, event.at)
+      break
+    }
     case 'step_skip_requested': {
       const item = state.workItems[event.work_item_id]
       if (!item) break
@@ -621,7 +701,7 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
         break
       }
       item.withdrawn = null
-      if (event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, decided_by: event.decided_by, why: event.why }
+      if (event.decided_by !== 'self') item.pending_skip = { stage: event.stage, step: event.step, step_guid: guid ?? null, event: event.id, decided_by: event.decided_by, why: event.why, ...(event.redo ? { redo: true as const } : {}) }
       break
     }
     case 'step_skip_decided': {
@@ -629,9 +709,30 @@ export function applyEvent(state: ProjectState, event: DrillmasterEvent) {
       const guid = item ? stepGuidOf(state, item, event) : event.step_guid
       delete state.ownerComments[questionKeyOf({ kind: 'step_skip', work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid })]
       if (item) {
-        const ignored = legacyEvent(event) ? undefined : event.by === 'condition' ? whyConditionSkipHasNoEffect(state, item, event, guid) : whyNoEffect(item, event, item.pending_skip)
+        const ignored = legacyEvent(event)
+          ? undefined
+          : event.by === 'condition'
+            ? whyConditionSkipHasNoEffect(state, item, event, guid)
+            : (whyNoEffect(item, event, item.pending_skip) ?? (event.redo ? whyNotQueued(item, guid) : undefined))
         if (ignored) {
           ignore(state, event, item, ignored)
+          break
+        }
+        if (event.redo) {
+          // A step of the redo queue (D10, D13): it leaves the queue, and the item stays where it is.
+          if (item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid })) item.pending_skip = null
+          if (event.accepted && guid) {
+            if (!item.passed_step_guids.includes(guid)) addOnce(item.skipped_step_guids, guid)
+            if (event.by === 'condition' && !item.passed_step_guids.includes(guid)) addOnce(item.condition_skipped_step_guids, guid)
+            // A hand-in that waits at the step waits for nothing now.
+            if (item.pending_gate && sameStep(item.pending_gate, { ...event, step_guid: guid })) {
+              const gate = item.pending_gate
+              item.withdrawn = { kind: 'gate', event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: 'redo' }
+              item.pending_gate = null
+            }
+            leaveQueue(item, guid)
+            setHead(state, item, event.id, event.at)
+          }
           break
         }
         if (event.by !== 'condition' || legacyEvent(event) || (item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid }))) item.pending_skip = null
@@ -822,9 +923,75 @@ function useStagingWords(state: ProjectState, event: ChangeStaged, change: strin
  */
 function moveTo(state: ProjectState, item: WorkItemState, at: string, position: { stage: number | null; step: number | null; step_guid?: string }) {
   const guid = position.stage === null || position.step === null ? null : position.step_guid || stepGuidOfItem(state, item, position.stage, position.step) || null
+  // While the redo queue has a head, the item is at the head, for its own step (round 33, D9).
+  const head = item.redo_head ? positionOfGuid(state, item, item.redo_head) : undefined
+  const forStep = head ? (stepKeyOf({ stage: position.stage, step: position.step, step_guid: guid }) ?? lastStepOf(item) ?? undefined) : undefined
+  const next: ItemPosition = head ? { at, stage: head.stage, step: head.step, step_guid: item.redo_head, ...(forStep ? { for_step: forStep } : {}) } : { at, stage: position.stage, step: position.step, step_guid: guid }
   const last = item.positions.at(-1)
-  if (last && last.stage === position.stage && last.step === position.step && last.step_guid === guid) return
-  item.positions.push({ at, stage: position.stage, step: position.step, step_guid: guid })
+  if (last && last.stage === next.stage && last.step === next.step && last.step_guid === next.step_guid && last.for_step === next.for_step) return
+  item.positions.push(next)
+}
+
+/** The numbers of the step with this GUID in the item's version, if it has it. */
+function positionOfGuid(state: ProjectState, item: WorkItemState, guid: string): { stage: number; step: number } | undefined {
+  const version = findVersion(state, item.workflow_version)
+  const ref = version ? refOfGuid(version, guid) : undefined
+  return ref?.kind === 'step' ? stepPosition(ref.name) : undefined
+}
+
+/** The GUIDs of the steps of the item's version, in the order of the workflow. */
+function stepOrderOf(state: ProjectState, item: WorkItemState): string[] {
+  return (findVersion(state, item.workflow_version)?.stages ?? []).flatMap((stage) => stage.steps.map((step) => step.guid)).filter(Boolean)
+}
+
+/**
+ * Puts steps in the redo queue (round 33, D8, D11): each step once, only steps of the item's version.
+ * Returns the GUIDs it queued.
+ */
+function queueSteps(state: ProjectState, item: WorkItemState, steps: readonly RedoStep[], entry: Omit<RedoEntry, 'step_guid' | 'opened'>): string[] {
+  const order = stepOrderOf(state, item)
+  const queued: string[] = []
+  for (const step of steps) {
+    if (!order.includes(step.step_guid) || item.redo.some((queuedStep) => queuedStep.step_guid === step.step_guid)) continue
+    item.redo.push({ step_guid: step.step_guid, ...entry, opened: entry.event })
+    queued.push(step.step_guid)
+  }
+  return queued
+}
+
+const leaveQueue = (item: WorkItemState, guid: string) => {
+  item.redo = item.redo.filter((entry) => entry.step_guid !== guid)
+}
+
+/**
+ * Sets the head of the redo queue after `eventId` (round 33, D9): the head stays the head until it is
+ * done; then, or when `first` names newly queued steps that come first (a gate that rejects with a
+ * redo, D11), the first queued step in the order of the workflow. A step that becomes the head opens
+ * its window for Owner's words at this event (D10). Records the active step in `positions`.
+ */
+function setHead(state: ProjectState, item: WorkItemState, eventId: string, at: string, first: readonly string[] = []) {
+  const order = stepOrderOf(state, item)
+  item.redo = item.redo.filter((entry) => order.includes(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid))
+  const firstNew = item.redo.find((entry) => first.includes(entry.step_guid))
+  const head = firstNew ?? item.redo.find((entry) => entry.step_guid === item.redo_head) ?? item.redo[0]
+  if (head && head.step_guid !== item.redo_head && head.event !== eventId) head.opened = eventId
+  item.redo_head = head?.step_guid ?? null
+  moveTo(state, item, at, { stage: item.stage, step: item.step })
+}
+
+/** Why a redo or skip of a redone step has no effect: the step is not in the queue (any more). */
+const whyNotQueued = (item: WorkItemState, guid: string | undefined) => (guid && item.redo.some((entry) => entry.step_guid === guid) ? undefined : 'the step is not in the redo queue')
+
+/**
+ * Why a redo_queued has no effect (D4): the item is closed, it was made on another version, or the own
+ * step it names is not the item's own step in the fold.
+ */
+function whyRedoHasNoEffect(state: ProjectState, item: WorkItemState, event: Extract<DrillmasterEvent, { type: 'redo_queued' }>): string | undefined {
+  if (item.status !== 'active') return `the work item is ${item.status}`
+  const old = madeOnOlderVersion(item, event)
+  if (old) return old
+  const own = item.stage === null || item.step === null ? null : (stepGuidOfItem(state, item, item.stage, item.step) ?? null)
+  return own === event.own_step_guid ? undefined : `made at step ${event.own_step_guid ?? 'ready to deliver'}, but the work item is at ${own ?? 'ready to deliver'}`
 }
 
 /** Where the item was at `at`, by its positions (round 31); its first before its start. Undefined for an item with none. */
@@ -847,7 +1014,8 @@ export const stepKeyOf = (position: Pick<ItemPosition, 'stage' | 'step' | 'step_
  * past the route and after the delivery, counts on it. Null for an item that was never at a step.
  */
 export function lastStepOf(item: Pick<WorkItemState, 'positions'>): string | null {
-  const last = (item.positions ?? []).findLast((position) => position.stage !== null)
+  // A redo position is not a step of the route (round 33, D9).
+  const last = (item.positions ?? []).findLast((position) => position.stage !== null && !position.for_step)
   return last ? stepKeyOf(last) : null
 }
 
@@ -902,6 +1070,8 @@ function whyNoEffect(item: WorkItemState, event: Extract<DrillmasterEvent, { typ
 function whyConditionSkipHasNoEffect(state: ProjectState, item: WorkItemState, event: Extract<DrillmasterEvent, { type: 'step_skip_decided' }>, guid: string | undefined): string | undefined {
   const old = madeOnOlderVersion(item, event)
   if (old) return old
+  // A queued step whose `if` is false leaves the queue (D13): it has an effect while it is in the queue.
+  if (event.redo) return whyNotQueued(item, guid)
   if (item.stage === null || item.step === null) return 'the work item is past its last step'
   const own = stepGuidOfItem(state, item, item.stage, item.step)
   return sameStep({ stage: item.stage, step: item.step, step_guid: own }, { stage: event.stage, step: event.step, step_guid: guid }) ? undefined : `step ${event.stage}.${event.step} is not the step the work item is at`
@@ -929,7 +1099,7 @@ function foldUpdate(state: ProjectState, item: WorkItemState, event: WorkItemUpd
     ignore(state, event, item, why)
     return
   }
-  const placed = placeItem(from!, to!, item)
+  const placed = placeItem(from!, to!, { ...item, redo: item.redo.map((entry) => entry.step_guid) })
   // The waiting hand-in or skip of the active step is withdrawn: not a rejection (D3).
   const gate = item.pending_gate
   const skip = item.pending_skip
@@ -945,7 +1115,11 @@ function foldUpdate(state: ProjectState, item: WorkItemState, event: WorkItemUpd
     passed_step_guids: placed.passed_step_guids,
     skipped_step_guids: placed.skipped_step_guids,
     condition_skipped_step_guids: placed.condition_skipped_step_guids,
+    // A step the new version removed leaves the queue; a removed own step clears it (D13, Q16).
+    redo: item.redo.filter((entry) => placed.redo.includes(entry.step_guid)),
   })
+  if (!item.redo.some((entry) => entry.step_guid === item.redo_head)) item.redo_head = null
+  setHead(state, item, event.id, event.at)
   moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...(placed.step_guid ? { step_guid: placed.step_guid } : {}) })
 }
 

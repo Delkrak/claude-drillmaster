@@ -41,7 +41,11 @@ export type WordsWindow =
    * `inAdvance` (a skip): from the start of the work item instead, still after Owner last decided
    * there; the lines from before the work item last reached the step are marked in advance.
    */
-  | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean; inAdvance?: boolean }
+  /**
+   * `opensAt` (a step of the redo queue, round 33, D10): the window opens after that event (its queueing
+   * event, or the event that made it the head), not at the first trace at the step.
+   */
+  | { since: 'step'; work_item_id: string; stage: number; step: number; step_guid?: string; afterOwnerDecision: boolean; inAdvance?: boolean; opensAt?: string }
   /**
    * Since an event (a hand-in, or the staged change's last edit), in every session; `used` adds the
    * Owner lines an earlier staged edit used, marked, wherever they are; `item` (an abandon, issue
@@ -123,6 +127,13 @@ function windowStart(events: readonly DrillmasterEvent[], window: WordsWindow) {
     if (window.event === null) return 0
     const index = events.findIndex((event) => event.id === window.event)
     return index < 0 ? events.length : index + 1
+  }
+  if (window.opensAt !== undefined) {
+    // A queued step: from its opening event, and after Owner's last decision at the step since (D10).
+    const opened = events.findIndex((event) => event.id === window.opensAt)
+    if (opened < 0) return events.length
+    const decided = window.afterOwnerDecision ? events.findLastIndex((event, index) => index > opened && 'work_item_id' in event && event.work_item_id === window.work_item_id && isOwnerDecisionAt(event, window)) : -1
+    return Math.max(opened, decided) + 1
   }
   let start = events.length
   let wasAtStep = false

@@ -154,7 +154,8 @@ export function workingTimeOf(events: readonly DrillmasterEvent[], workItemId: s
       const next = positions[index + 1]
       const end = Math.min(to, next ? secondsAt(next.at) : Infinity)
       if (end <= start) return
-      const key = stepKeyOf(position) ?? lastStep
+      // A redo position counts on the own step it is for (round 33, D9).
+      const key = position.for_step ?? stepKeyOf(position) ?? lastStep
       if (key !== null) bySteps.set(key, (bySteps.get(key) ?? 0) + (end - start))
     })
   }

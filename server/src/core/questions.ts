@@ -1,9 +1,9 @@
-import type { AskedEdit, NewEvent } from './events.js'
+import type { AskedEdit, GateType, NewEvent } from './events.js'
 import { resolveRef, stepGuidAt, stepPosition } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
 import { handInName, handInVersion } from './stage.js'
 import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
-import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PostMortemArgs } from './work.js'
+import { atStep, decideSkip, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedRedo, type PostMortemArgs } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 const MAX_HEADER_LENGTH = 12
@@ -23,7 +23,15 @@ export type OwnerQuestion = {
   header: string
   decides_on: string
 } & (
-  | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number; step_guid: string | null }
+  /**
+   * `redo`: the gate of a step of the redo queue (round 33, D10), whose window opens at `opens_at`.
+   * `earlier_steps`: the steps a rejection can ask to redo (D11), as "1.2".
+   */
+  | { kind: 'owner_gate'; work_item_id: string; stage: number; step: number; step_guid: string | null; redo?: true; opens_at?: string; earlier_steps?: string[] }
+  /** Whether Owner allows a redo with a higher gate than its steps have (D8): read only when Agent calls work_item_redo. */
+  | { kind: 'redo_gate'; work_item_id: string; step_guids: string[]; gate: GateType; since: string; redo: PlannedRedo['event'] }
+  /** Whether Owner said to take a step a gate queued out of the redo queue (D13): read when Agent skips it. */
+  | { kind: 'redo_remove'; work_item_id: string; step_guid: string; queued_by: string; stage: number; step: number; why: string }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
   /**
@@ -134,15 +142,71 @@ function ownerGateQuestion(state: ProjectState, item: WorkItemState): OwnerQuest
   if (gate?.gate !== 'owner') return undefined
   const workflow = workflowOfWorkItem(state, item)
   const step = stepAt(workflow, gate.stage, gate.step)
+  // A redone step's window opens where it was queued or became the head, not at the first trace (D10).
+  const head = gate.redo ? redoHeadOf(workflow, item) : undefined
+  const opensAt = head && head.guid === gate.step_guid ? head.entry.opened : undefined
+  const earlier = workflow.stages.flatMap((stage) => stage.steps.filter((candidate) => stage.n < gate.stage || (stage.n === gate.stage && candidate.n < gate.step)).map((candidate) => `${stage.n}.${candidate.n}`))
+  const redone = redoneSince(item, gate.step_guid).map((guid) => queueName(workflow, guid))
   return {
     kind: 'owner_gate',
     work_item_id: item.work_item_id,
     stage: gate.stage,
     step: gate.step,
     step_guid: gate.step_guid,
-    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ''}": is this what Owner wants?`,
+    ...(gate.redo ? { redo: true as const } : {}),
+    ...(opensAt ? { opens_at: opensAt } : {}),
+    ...(earlier.length ? { earlier_steps: earlier } : {}),
+    question: `Owner gate of ${item.work_item_id} (${item.issue}), step ${gate.stage}.${gate.step} "${step?.name ?? ''}"${gate.redo ? ', done again in a redo' : ''}: is this what Owner wants?${earlier.length ? ' A rejection can name earlier steps to do again.' : ''}`,
     header: 'Owner gate',
-    decides_on: ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text),
+    decides_on: [ownerGatePreview(workflow, item, gate.stage, gate.step, gate.text), '', '## Steps redone since the work item got to this step', ...bulletsOr(redone, 'none')].join('\n'),
+  }
+}
+
+/** A step by its GUID as texts name it: `1.2 "name"`. */
+const queueName = (workflow: WorkflowDocument, guid: string) => {
+  const step = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid)
+  return step ? `${step.stage.n}.${step.step.n} "${step.step.name}"` : guid
+}
+
+/** Whether Owner allows a redo with a gate higher than its steps have (D8), read since the item's last move. */
+export function redoGateQuestion(state: ProjectState, args: { work_item_id: string; since: string; redo: PlannedRedo['event'] }): OwnerQuestion | undefined {
+  const item = state.workItems[args.work_item_id]
+  if (!item || item.status !== 'active' || !args.redo.gate) return undefined
+  const steps = args.redo.steps.map((step) => `${step.stage}.${step.step} "${step.name}"`)
+  const gateWords = { self: 'a self gate', drillmaster: 'a Drillmaster gate', owner: 'an Owner gate' }[args.redo.gate]
+  return {
+    kind: 'redo_gate',
+    work_item_id: item.work_item_id,
+    step_guids: args.redo.steps.map((step) => step.step_guid),
+    gate: args.redo.gate,
+    since: args.since,
+    redo: args.redo,
+    question: `Did Owner ask that work item ${item.issue} (${item.work_item_id}) redoes step ${steps.join(', ')} with ${gateWords}, a stricter gate than the workflow gives? Accepted only when Owner asked for, or agreed to, that stricter gate for the redo; a redo without it is not this question.`,
+    header: 'Redo gate',
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ''}, ${whereItemIs(item)}.`, '', `Redo of ${steps.join(', ')}, judged by ${gateWords}.`, '', "Agent's reason:", args.redo.why].join('\n'),
+  }
+}
+
+/** Whether Owner said to take a step a gate put in the redo queue out of it (D13), read since it was queued. */
+export function redoRemoveQuestion(state: ProjectState, args: { work_item_id: string; step_guid: string; why: string }): OwnerQuestion | undefined {
+  const item = state.workItems[args.work_item_id]
+  if (!item || item.status !== 'active') return undefined
+  const workflow = workflowOfWorkItem(state, item)
+  const queued = queueOf(workflow, item).find((candidate) => candidate.guid === args.step_guid)
+  if (!queued || queued.entry.by === 'agent') return undefined
+  const name = `${queued.stage}.${queued.step} "${stepAt(workflow, queued.stage, queued.step)?.name ?? ''}"`
+  const who = queued.entry.by === 'owner' ? "Owner's gate" : "Drillmaster's gate"
+  return {
+    kind: 'redo_remove',
+    work_item_id: item.work_item_id,
+    step_guid: queued.guid,
+    queued_by: queued.entry.event,
+    stage: queued.stage,
+    step: queued.step,
+    why: args.why,
+    question: `${who} asked work item ${item.issue} (${item.work_item_id}) to redo step ${name}. Did Owner say since then that the step need not be done again? Accepted only when Owner said to leave out the redo of that step.`,
+    header: 'Redo out',
+    decides_on: [`Work item ${item.work_item_id}${item.key ? ` ${item.key}` : ''}: take step ${name} out of the redo queue?`, '', `Why the gate asked for it: ${queued.entry.why}`, '', "Agent's reason to take it out:", args.why].join('\n'),
   }
 }
 
@@ -270,6 +334,8 @@ export interface ChatDecision {
   /** For a staged edit: where the quote starts in Owner's line, and Owner's lines read for it, which it uses up. */
   quote_at?: number
   words_used?: string[]
+  /** For an Owner gate that Owner rejected: the earlier steps Owner named to do again (round 33, D11). */
+  redo?: string[]
 }
 
 export interface AnswerOutcome {
@@ -292,10 +358,40 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
     case 'owner_gate': {
       const item = state.workItems[question.work_item_id]!
       const workflow = workflowOfWorkItem(state, item)
-      const passed = accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false }
-      const moved = accepted ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)!] }) : undefined
+      const redo = item.pending_gate?.redo === true
+      // A redone step moves nothing (D10): the item stays on its own step.
+      const passed = redo ? { next: { stage: item.stage, step: item.step }, done: item.gates_done } : accepted ? nextPosition(workflow, question.stage, question.step) : { next: { stage: question.stage, step: question.step }, done: false }
+      const moved = accepted && !redo ? moveOn(state, item, workflow, passed, { doneNow: [stepGuidAt(workflow, question.stage, question.step)!] }) : undefined
       const rules = stepAt(workflow, question.stage, question.step)?.rules ?? []
       const stepLabel = `step ${question.stage}.${question.step}`
+      // Owner's rejection that names earlier steps is a gate redo (D11), with D8's rules.
+      const redoSteps = !accepted && chat.redo?.length ? redoOfOwner(workflow, item, chat.redo, question) : undefined
+      if (redo || redoSteps?.steps.length) {
+        const queued = redoSteps?.steps.map((step) => `${step.stage}.${step.step}`) ?? []
+        return {
+          events: [
+            {
+              type: 'gate_verdict',
+              work_item_id: question.work_item_id,
+              ...atStep(workflow, question.stage, question.step),
+              accepted,
+              by: 'owner',
+              ...decidedVia(chat),
+              why: chatWhy(chat),
+              rule: rules.length ? rules.join(', ') : null,
+              ...passed,
+              ...(item.pending_gate ? { submitted_event: item.pending_gate.event } : {}),
+              ...(redo ? { redo: true as const } : {}),
+              ...(redoSteps?.steps.length ? { redo_steps: redoSteps.steps } : {}),
+            },
+          ],
+          lines: [
+            accepted
+              ? `Owner approved the Owner gate of the redo of ${stepLabel}${inChat(chat)}. work_item_status shows what comes next.`
+              : `Owner rejected the Owner gate of ${redo ? 'the redo of ' : ''}${stepLabel} in chat: "${quote(chat.quote)}".${queued.length ? ` Owner asks to redo step ${queued.join(', ')}: they are in the redo queue now, and then ${stepLabel} is handed in again.` : ' Do what Owner asks, and hand the gate in again.'}`,
+          ],
+        }
+      }
       return {
         events: [
           {
@@ -317,6 +413,23 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
             ? `Owner approved the Owner gate of ${stepLabel}${inChat(chat)}. ${nextLine(describeMove(moved), item)}`
             : `Owner rejected the Owner gate of ${stepLabel} in chat: "${quote(chat.quote)}". Do what Owner asks, and hand the gate in again.`,
         ],
+      }
+    }
+    case 'redo_gate': {
+      if (!accepted) return { events: [], lines: [] }
+      const steps = question.redo.steps.map((step) => `${step.stage}.${step.step}`).join(', ')
+      return {
+        events: [{ ...question.redo, owner_words: chat.owner_words, quote: chat.quote }],
+        lines: [`Owner allowed the redo of step ${steps} with a ${question.gate} gate${inChat(chat)}. It is in the redo queue.`],
+      }
+    }
+    case 'redo_remove': {
+      if (!accepted) return { events: [], lines: [] }
+      const item = state.workItems[question.work_item_id]!
+      const workflow = workflowOfWorkItem(state, item)
+      return {
+        events: [{ type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, question.stage, question.step), accepted: true, by: 'owner', ...decidedVia(chat), why: chatWhy(chat), next: { stage: item.stage, step: item.step }, done: item.gates_done, redo: true }],
+        lines: [`Owner took step ${question.stage}.${question.step} out of the redo queue${inChat(chat)}.`],
       }
     }
     case 'staged_change':
@@ -387,6 +500,16 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
   }
 }
 
+/** The steps Owner named to redo at an Owner gate (D11): before the judged step, with D8's rules; none when they name nothing. */
+function redoOfOwner(workflow: WorkflowDocument, item: WorkItemState, refs: readonly string[], question: { stage: number; step: number }) {
+  try {
+    return redoStepsOf(workflow, item, refs, { stage: question.stage, step: question.step })
+  } catch (error) {
+    if (error instanceof Refused) return undefined
+    throw error
+  }
+}
+
 type MoveAnswer = ReturnType<typeof describeMove>
 
 const nextLine = (move: Pick<MoveAnswer, 'next' | 'done' | 'session_done' | 'waiting_for_labels'>, item: Pick<WorkItemState, 'key' | 'work_item_id'>) =>
@@ -412,6 +535,9 @@ export const wordsKeyOf = (question: OwnerQuestion) => questionKeyOf(question)
  */
 export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): WordsWindow {
   if (question.kind === 'item_abandon') return { since: 'event', event: question.last_move, item: question.work_item_id }
+  // A higher redo gate counts since the item's last move; a step out of the queue since it was queued (D8, D13).
+  if (question.kind === 'redo_gate') return { since: 'event', event: question.since, item: question.work_item_id }
+  if (question.kind === 'redo_remove') return { since: 'event', event: question.queued_by, item: question.work_item_id }
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }
@@ -427,5 +553,6 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
     ...(guid ? { step_guid: guid } : {}),
     afterOwnerDecision: true,
     ...(question.kind === 'step_skip' ? { inAdvance: true } : {}),
+    ...(question.kind === 'owner_gate' && question.opens_at ? { opensAt: question.opens_at } : {}),
   }
 }

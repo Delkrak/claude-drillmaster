@@ -1,5 +1,5 @@
 import type { NewEvent } from './events.js'
-import { renderNext } from './render.js'
+import { renderActive } from './render.js'
 import type { ProjectState, WorkItemState } from './state.js'
 import { Refused, workflowOfWorkItem } from './work.js'
 import { compareVersions } from './workflow.js'
@@ -11,10 +11,10 @@ import { compareVersions } from './workflow.js'
  */
 
 /**
- * The calls that are refused once, with the notice, before Agent knows the new version. Redo (D8)
- * and goto (D15) add their tools here when they are built.
+ * The calls that are refused once, with the notice, before Agent knows the new version. Goto (D15)
+ * adds its tool here when it is built.
  */
-export const REFUSED_BEFORE_TOLD = ['work_item_gate', 'work_item_skip', 'work_item_report', 'work_item_deliver'] as const
+export const REFUSED_BEFORE_TOLD = ['work_item_gate', 'work_item_skip', 'work_item_report', 'work_item_deliver', 'work_item_redo'] as const
 export type RefusedBeforeTold = (typeof REFUSED_BEFORE_TOLD)[number]
 
 export interface UpgradeNotice {
@@ -44,8 +44,8 @@ export function upgradeNoticeOf(state: ProjectState, item: WorkItemState): Upgra
     .filter((version) => compareVersions(version, item.told_version) > 0 && compareVersions(version, item.workflow_version) <= 0)
     .sort(compareVersions)
     .flatMap((version) => (state.redoAdvice[version] ? [{ version, advice: state.redoAdvice[version]! }] : []))
-  // The active step is the own step of the item; the head of the redo queue when redo is built (D9).
-  const activeStep = renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done)
+  // The active step: the head of the redo queue, else the own step of the item (D3, D9).
+  const activeStep = renderActive(workflow, item)
   const withdrawn = item.withdrawn?.why === 'update' ? item.withdrawn : undefined
   return {
     from_version: item.told_version,

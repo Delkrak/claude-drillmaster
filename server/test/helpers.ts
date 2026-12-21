@@ -27,7 +27,7 @@ export function testPorts(script: Record<string, unknown[]> = {}): Ports & { rev
 }
 
 /** What Owner says in a test to decide a question: `decide <key>: accepted|rejected[ value=<option>][, because <words>]`. */
-const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?:, because (.*))?$/
+const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?: redo=(\S+))?(?:, because (.*))?$/
 
 /** What Owner says in a test to have a change to the workflow staged, or not: it decides every edit of the staged change. */
 export const OWNER_ASKS_TO_STAGE = 'change the workflow so'
@@ -74,7 +74,7 @@ function judgeOwnerWordsInTests(prompt: string) {
         (JSON.parse(line[2]!) as string).split('\n').flatMap((words) => {
           if (key.startsWith('staged_edit ') && STAGES.test(words)) return [{ event: line[1]!, decision: words === OWNER_ASKS_TO_STAGE ? 'accepted' : 'rejected', value: undefined, quote: words }]
           const match = DECIDES.exec(words)
-          return match && match[1] === key ? [{ event: line[1]!, decision: match[2]!, value: match[3], quote: match[4] ?? words }] : []
+          return match && match[1] === key ? [{ event: line[1]!, decision: match[2]!, value: match[3], ...(match[4] ? { redo: match[4].split(',') } : {}), quote: match[5] ?? words }] : []
         }),
       )
       const latest = lines.at(-1)

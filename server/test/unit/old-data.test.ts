@@ -55,6 +55,11 @@ function withoutNewFields(state: ProjectState) {
     // Before 0.29.0 the answer of each move told Agent the version: no notice waits (D5).
     expect(item.told_version).toBe(item.workflow_version)
     delete item.told_version
+    // No redo before 0.29.0 (D9): every queue is empty.
+    expect([item.redo, item.redo_head, item.redone]).toEqual([[], null, []])
+    delete item.redo
+    delete item.redo_head
+    delete item.redone
     for (const assumption of item.assumptions) delete assumption.step_guid
   }
   return now

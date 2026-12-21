@@ -1,9 +1,9 @@
 import { describeLabelsOf, evaluateCondition, parseCondition, type LabelValues } from './conditions.js'
-import type { DrillmasterEvent, NewEvent, Position, ReportedLabel, ReportKind, SelfCheck } from './events.js'
+import type { DrillmasterEvent, GateType, NewEvent, Position, RedoStep, ReportedLabel, ReportKind, SelfCheck } from './events.js'
 import type { Feedback } from './feedback.js'
 import { parseKey, sameKey } from './issueKey.js'
-import { stepGuidAt, stepName } from './refs.js'
-import { findVersion, heldItemOf, type ProjectState, type WorkItemState } from './state.js'
+import { refOfGuid, resolveRef, stepGuidAt, stepName, stepPosition } from './refs.js'
+import { findVersion, heldItemOf, type ProjectState, type RedoEntry, type WorkItemState } from './state.js'
 import type { WorkflowDocument, WorkStage, WorkStep } from './workflow.js'
 
 export { firstClosingOf, ITEM_MOVES, lastMoveOf } from './closing.js'
@@ -499,7 +499,8 @@ export function recordReport(workflow: WorkflowDocument, item: WorkItemState, ar
 export function handInGate(state: ProjectState, unlabelled: WorkItemState, args: GateArgs, captureTraces: readonly string[] = [], patch: readonly ReportedLabel[] = []): Decision {
   refuseIfClosed(unlabelled)
   const workflow = workflowOfWorkItem(state, unlabelled)
-  if (unlabelled.stage === null) {
+  const head = redoHeadOf(workflow, unlabelled)
+  if (unlabelled.stage === null && !head) {
     throw new Refused(
       DELIVER_LINE,
     )
@@ -508,7 +509,18 @@ export function handInGate(state: ProjectState, unlabelled: WorkItemState, args:
     throw new Refused(`Your skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} waits for ${unlabelled.pending_skip.decided_by === 'owner' ? "Owner's" : "Drillmaster's"} decision (work_item_status).`)
   }
   if (unlabelled.pending_gate && !(unlabelled.pending_gate.gate === 'drillmaster' && unlabelled.pending_gate.review_failed)) {
-    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending. Wait for its verdict (work_item_status).`)
+    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of work step ${unlabelled.pending_gate.stage}.${unlabelled.pending_gate.step} is pending. Wait for its verdict (work_item_status).`)
+  }
+  if (head) {
+    if (args.stage === head.stage && args.step === head.step) return handInRedo(state, workflow, unlabelled, head, args, captureTraces, patch)
+    // The own step can't be handed in while the queue has steps (D12); its `if` that turned false still moves the item.
+    if (args.stage === unlabelled.stage && args.step === unlabelled.step) {
+      const item = withLabels(unlabelled, patch)
+      const current = judgeCurrentStep(state, workflow, item, 'gate')
+      if (!current.applies) return noLongerApplies(workflow, item, current, patch.length ? [labelsReportedEvent(workflow, item.work_item_id, item, patch)] : [], `the hand-in was not kept${patch.length ? '; the labels are' : ''}. The redo queue stays.`)
+      throw new Refused(queueRefusal(workflow, unlabelled, 'hand in the gate of'))
+    }
+    throw new Refused(`The work item redoes step ${head.stage}.${head.step} now, the head of its redo queue, not ${args.stage}.${args.step}. ${queueLine(workflow, unlabelled)}`)
   }
   if (args.stage !== unlabelled.stage || args.step !== unlabelled.step) {
     throw new Refused(`The work item is at ${describePosition(unlabelled)}, not ${args.stage}.${args.step}. Work steps are carried out in order.`)
@@ -595,6 +607,17 @@ export type SkipArgs = { stage: number; step: number; why: string }
  */
 export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args: SkipArgs, patch: readonly ReportedLabel[] = []): Decision {
   refuseIfClosed(unlabelled)
+  const queuedWorkflow = workflowOfWorkItem(state, unlabelled)
+  const queued = queuedStepOf(queuedWorkflow, unlabelled, args)
+  // A skip names a step of the redo queue: it takes it out of the queue (D13).
+  if (queued) return skipQueuedStep(state, queuedWorkflow, unlabelled, queued, args, patch)
+  if (unlabelled.redo.length && args.stage === unlabelled.stage && args.step === unlabelled.step && !unlabelled.pending_gate && !unlabelled.pending_skip) {
+    // The own step can't be skipped while the queue has steps (D12); its `if` that turned false still moves the item.
+    const item = withLabels(unlabelled, patch)
+    const current = judgeCurrentStep(state, queuedWorkflow, item, 'skip')
+    if (!current.applies) return noLongerApplies(queuedWorkflow, item, current, patch.length ? [labelsReportedEvent(queuedWorkflow, item.work_item_id, item, patch)] : [], `your why was not kept${patch.length ? '; the labels are' : ''}. The redo queue stays.`)
+    throw new Refused(queueRefusal(queuedWorkflow, unlabelled, 'skip'))
+  }
   if (unlabelled.pending_gate) {
     throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? ' Send labels that make the step not apply with work_item_gate (`labels`) when you hand it in again.' : ''}`)
   }
@@ -625,6 +648,14 @@ export function requestSkip(state: ProjectState, unlabelled: WorkItemState, args
 /** The decision on a skip: an accepted one moves the work item past the step. */
 export function decideSkip(state: ProjectState, item: WorkItemState, verdict: { accepted: boolean; by: 'agent' | 'drillmaster' | 'owner'; why: string; via?: 'question' | 'chat'; owner_words?: string }): Decision {
   const workflow = workflowOfWorkItem(state, item)
+  const waiting = item.pending_skip
+  if (waiting?.redo) {
+    // A skip of a queued step (D13): it leaves the queue, and the item stays where it is.
+    return {
+      events: [{ type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, waiting.stage, waiting.step), ...verdict, ...ownPosition(item), submitted_event: waiting.event, redo: true }],
+      answer: { skip: verdict.accepted ? 'accepted' : 'rejected', by: verdict.by, why: verdict.why, stage: waiting.stage, step: waiting.step, redo: true, ...ownPosition(item), session_done: false },
+    }
+  }
   const stage = item.stage!
   const stepNumber = item.step!
   const skipped = verdict.accepted ? nextPosition(workflow, stage, stepNumber) : { next: { stage, step: stepNumber }, done: false }
@@ -720,8 +751,10 @@ export const whereItemIs = (item: WorkItemState) =>
 export const itemLine = (item: WorkItemState, lastMovedAt?: string) =>
   `- ${item.work_item_id}${item.key ? ` ${item.key}` : ''}${item.title ? ` "${item.title}"` : ''}, ${whereItemIs(item)}${lastMovedAt ? `, last moved ${lastMovedAt.slice(0, 10)}` : ''}`
 
-export function refuseUndeliverable(item: WorkItemState) {
+export function refuseUndeliverable(item: WorkItemState, workflow?: WorkflowDocument) {
   refuseIfClosed(item)
+  // An item ready to deliver can get a redo too (D12): it is delivered once the queue is done.
+  if (item.redo.length && workflow) throw new Refused(queueRefusal(workflow, item, 'deliver'))
   if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is still pending.`)
   if (!item.gates_done) throw new Refused(`The work item is at ${describePosition(item)}. Every work gate must pass before delivery.`)
 }
@@ -740,7 +773,8 @@ export function summaryOf(events: readonly DrillmasterEvent[], workItemId: strin
   for (const event of events) {
     if (!('work_item_id' in event) || event.work_item_id !== workItemId) continue
     if (event.type === 'gate_submitted') handedIn.set(keyOf(event), event.text)
-    if (event.type === 'gate_verdict' && event.accepted) summary = handedIn.get(keyOf(event)) ?? summary
+    // The summary is the last accepted hand-in that is not a redo (round 33, D16).
+    if (event.type === 'gate_verdict' && event.accepted && !event.redo) summary = handedIn.get(keyOf(event)) ?? summary
     if (event.type === 'step_skip_decided' && event.accepted) skipped.push(`- step ${stepName(event.stage, event.step)}: ${event.why}`)
   }
   if (summary !== undefined) return summary
@@ -751,13 +785,13 @@ export function summaryOf(events: readonly DrillmasterEvent[], workItemId: strin
  * Delivers a work item with Agent's post mortem: the item is closed at once. An old item already
  * delivered without Agent's post mortem gets only the post mortem.
  */
-export function deliverWorkItem(item: WorkItemState, args: { summary: string | undefined; postMortem: PostMortemArgs }): Decision {
+export function deliverWorkItem(item: WorkItemState, args: { summary: string | undefined; postMortem: PostMortemArgs }, workflow?: WorkflowDocument): Decision {
   const postMortem: NewEvent = { type: 'post_mortem_written', work_item_id: item.work_item_id, author: 'agent', ...args.postMortem }
   if (item.status === 'delivered') {
     if (item.post_mortems.includes('agent')) throw new Refused(`Work item ${item.work_item_id} is delivered, with your post mortem: it is closed.`)
     return { events: [postMortem], answer: { delivered: item.work_item_id, post_mortem: 'recorded', note: 'The work item was delivered before; your post mortem is recorded, and the work item is closed.' } }
   }
-  refuseUndeliverable(item)
+  refuseUndeliverable(item, workflow)
   if (item.key === null) {
     throw new Refused(`Work item ${item.work_item_id} has no key, so it can't be delivered. Set its key first: work_item_update({token, patch: {key}}), with the ticket's key (create the ticket, or ask Owner for its key).`)
   }
@@ -765,4 +799,296 @@ export function deliverWorkItem(item: WorkItemState, args: { summary: string | u
     events: [{ type: 'work_item_delivered', work_item_id: item.work_item_id, ...(args.summary !== undefined ? { summary: args.summary } : {}) }, postMortem],
     answer: { delivered: item.work_item_id, key: item.key, post_mortem: 'recorded', ...(args.summary !== undefined ? { summary: args.summary } : {}) },
   }
+}
+
+/** The gate types by level (round 33, D8): self is 1, Drillmaster is 2, Owner is 3. */
+export const GATE_LEVELS: Readonly<Record<GateType, 1 | 2 | 3>> = { self: 1, drillmaster: 2, owner: 3 }
+export const GATE_OF_LEVEL: Readonly<Record<1 | 2 | 3, GateType>> = { 1: 'self', 2: 'drillmaster', 3: 'owner' }
+
+/** A step of the redo queue, where it is in the item's version. */
+export interface QueuedStep {
+  stage: number
+  step: number
+  guid: string
+  entry: RedoEntry
+}
+
+/** Where a queued step is in the workflow, by its GUID; undefined when the version has no such step. */
+function queuedStep(workflow: WorkflowDocument, entry: RedoEntry): QueuedStep | undefined {
+  const ref = refOfGuid(workflow, entry.step_guid)
+  const position = ref?.kind === 'step' ? stepPosition(ref.name) : undefined
+  return position ? { ...position, guid: entry.step_guid, entry } : undefined
+}
+
+/** The steps of the redo queue, in the order of the workflow. */
+export const queueOf = (workflow: WorkflowDocument, item: Pick<WorkItemState, 'redo'>): QueuedStep[] =>
+  (item.redo ?? []).flatMap((entry) => queuedStep(workflow, entry) ?? []).sort((a, b) => a.stage - b.stage || a.step - b.step)
+
+/** The head of the redo queue: the step the item works on now (D9). */
+export function redoHeadOf(workflow: WorkflowDocument, item: Pick<WorkItemState, 'redo' | 'redo_head'>): QueuedStep | undefined {
+  const entry = (item.redo ?? []).find((candidate) => candidate.step_guid === item.redo_head)
+  return entry ? queuedStep(workflow, entry) : undefined
+}
+
+/** The queued step a call names by its numbers. */
+const queuedStepOf = (workflow: WorkflowDocument, item: WorkItemState, at: { stage: number; step: number }) => queueOf(workflow, item).find((queued) => queued.stage === at.stage && queued.step === at.step)
+
+/**
+ * The step the work item works on (round 33, D9): the head of its redo queue, else its own step. Gates,
+ * skips, reports, traces and tool captures use it; the list of items and the session's stages use the
+ * own step. `redo` is the head's queue entry.
+ */
+export function workingStepOf(state: ProjectState, item: WorkItemState): { stage: number | null; step: number | null; step_guid?: string; redo?: RedoEntry } {
+  const workflow = workflowOfWorkItem(state, item)
+  const head = redoHeadOf(workflow, item)
+  if (head) return { stage: head.stage, step: head.step, step_guid: head.guid, redo: head.entry }
+  return atStep(workflow, item.stage, item.step)
+}
+
+/** Where the item stands on its own step, as a redo's events give it: they move nothing (D10). */
+const ownPosition = (item: WorkItemState) => ({ next: { stage: item.stage, step: item.step }, done: item.gates_done })
+
+/** The own step, or "ready to deliver", as texts name it. */
+const ownStepWords = (workflow: WorkflowDocument, item: WorkItemState) =>
+  item.stage === null || item.step === null ? 'ready to deliver' : `its own step ${item.stage}.${item.step} "${stepAt(workflow, item.stage, item.step)?.name ?? ''}"`
+
+/** The redo queue in one line: which steps, in order, and the head. */
+export function queueLine(workflow: WorkflowDocument, item: WorkItemState) {
+  const queue = queueOf(workflow, item)
+  return `Its redo queue: ${queue.map((queued) => `${queued.stage}.${queued.step}${queued.guid === item.redo_head ? ' (now)' : ''}`).join(', ')}; then back to ${ownStepWords(workflow, item)}.`
+}
+
+/** The refusal of a hand-in, skip or delivery that would leave the own step while the queue has steps (D12). */
+const queueRefusal = (workflow: WorkflowDocument, item: WorkItemState, what: string) =>
+  `The work item can't ${what === 'deliver' ? 'be delivered' : `${what} its own step ${item.stage}.${item.step}`} while its redo queue has steps. ${queueLine(workflow, item)} Do the queued steps first, or take one out with work_item_skip.`
+
+/** Whether a step comes before another in the order of the workflow; any step comes before "ready to deliver". */
+const isBefore = (a: { stage: number; step: number }, b: { stage: number | null; step: number | null }) => b.stage === null || b.step === null || a.stage < b.stage || (a.stage === b.stage && a.step < b.step)
+
+/**
+ * The steps a redo names, read in the item's version (D8): "3.2", "step 3.2", "stage 2" or "2". A stage is
+ * all its steps before `before`. Each step must come before `before`: the own step, or for a gate's redo
+ * the judged step (D11). Steps whose `if` is false and steps already in the queue are not queued, and are
+ * named. Refused when a reference names nothing, or a step that is not before.
+ */
+export function redoStepsOf(workflow: WorkflowDocument, item: WorkItemState, refs: readonly string[], before: { stage: number | null; step: number | null }): { steps: RedoStep[]; not_queued: { step: string; why: string }[] } {
+  if (!workflow.stages.some((stage) => stage.guid)) throw new Refused('The workflow has no work stages yet, so there is no earlier step to redo.')
+  const named: { stage: number; step: number }[] = []
+  for (const ref of refs) {
+    const text = ref.trim()
+    const isStage = /^(stage\s+)?\d+$/i.test(text)
+    const resolved = resolveRef(workflow, isStage ? text.replace(/^stage\s+/i, 'stage ') : text, { impliedKind: isStage ? 'stage' : 'step' })
+    if (resolved.kind === 'stage') {
+      const stage = workflow.stages.find((candidate) => candidate.n === Number(resolved.name))!
+      const steps = stage.steps.map((step) => ({ stage: stage.n, step: step.n })).filter((position) => isBefore(position, before))
+      if (!steps.length) throw new Refused(`Stage ${stage.n} has no step before ${before.stage === null ? 'the end' : `step ${before.stage}.${before.step}`}: only earlier steps can be redone.`)
+      named.push(...steps)
+    } else {
+      const position = stepPosition(resolved.name)!
+      if (!isBefore(position, before)) throw new Refused(`Step ${resolved.name} is not before step ${before.stage}.${before.step}: only earlier steps can be redone.`)
+      named.push(position)
+    }
+  }
+  const labels = labelValuesOf(workflow, item.labels)
+  const steps: RedoStep[] = []
+  const notQueued: { step: string; why: string }[] = []
+  // In the order of the workflow, whatever order Agent named them in.
+  named.sort((a, b) => a.stage - b.stage || a.step - b.step)
+  for (const position of named) {
+    const name = stepName(position.stage, position.step)
+    const guid = stepGuidAt(workflow, position.stage, position.step)!
+    if (steps.some((step) => step.step_guid === guid) || notQueued.some((entry) => entry.step === name)) continue
+    if ((item.redo ?? []).some((entry) => entry.step_guid === guid)) {
+      notQueued.push({ step: name, why: 'it is in the redo queue already' })
+      continue
+    }
+    const applicability = applicabilityOf(workflow, position.stage, position.step, labels)
+    if (applicability.applies === false) {
+      notQueued.push({ step: name, why: applicability.why })
+      continue
+    }
+    if (applicability.applies === 'unknown') throw new Refused(`Whether step ${name} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Report them first (work_item_report does not; send them with work_item_gate or work_item_skip). Nothing is stored.`)
+    steps.push({ stage: position.stage, step: position.step, step_guid: guid, name: stepAt(workflow, position.stage, position.step)!.name })
+  }
+  return { steps, not_queued: notQueued }
+}
+
+export type RedoArgs = { steps: readonly string[]; why: string; gate?: 1 | 2 | 3 }
+
+/** A redo, planned: the event to store, and whether Owner's words must make its gate higher (D8). */
+export interface PlannedRedo {
+  event: Extract<NewEvent, { type: 'redo_queued' }>
+  /** The gate is higher than the gate of a queued step: only Owner's words allow it (`redo_gate`). */
+  needsOwner: boolean
+  /** The hand-in or skip of the own step that the redo withdraws. */
+  withdraws?: { kind: 'gate' | 'skip'; stage: number; step: number }
+}
+
+/**
+ * Plans work_item_redo (round 33, D8): earlier steps for the redo queue. Only steps before the own step;
+ * an item ready to deliver can redo any step. The check of the session's stages uses the own step.
+ */
+export function planRedo(state: ProjectState, item: WorkItemState, args: RedoArgs): PlannedRedo {
+  refuseIfClosed(item)
+  if (!args.why.trim()) throw new Refused('A redo needs `why`: what makes the steps need work again.')
+  if (!args.steps.length) throw new Refused('A redo names at least one step or stage in `steps`, e.g. ["3.2"] or ["stage 2"].')
+  const workflow = workflowOfWorkItem(state, item)
+  if (item.stage !== null && item.step !== null) refuseOutsideSessionStages(workflow, item, { stage: item.stage, step: item.step })
+  const { steps, not_queued: notQueued } = redoStepsOf(workflow, item, args.steps, { stage: item.stage, step: item.step })
+  if (!steps.length) throw new Refused(`Nothing is put in the redo queue: ${notQueued.map((entry) => `step ${entry.step}: ${entry.why}`).join('; ')}`)
+  const gate = args.gate === undefined ? null : GATE_OF_LEVEL[args.gate]
+  const needsOwner = args.gate !== undefined && steps.some((step) => GATE_LEVELS[stepAt(workflow, step.stage, step.step)!.gate] < args.gate!)
+  const own = item.stage === null || item.step === null ? null : (stepGuidAt(workflow, item.stage, item.step) ?? null)
+  const waiting = item.redo.length ? undefined : (item.pending_gate ?? item.pending_skip)
+  return {
+    event: { type: 'redo_queued', work_item_id: item.work_item_id, steps, gate, by: 'agent', why: args.why, own_step_guid: own, ...(notQueued.length ? { not_queued: notQueued } : {}) },
+    needsOwner,
+    ...(waiting ? { withdraws: { kind: item.pending_gate ? 'gate' : 'skip', stage: waiting.stage, step: waiting.step } } : {}),
+  }
+}
+
+/** The gate a queued step is judged by: the type its redo gave it, else its own (D10). */
+export const gateOfQueued = (workflow: WorkflowDocument, queued: QueuedStep): GateType => queued.entry.gate ?? stepAt(workflow, queued.stage, queued.step)!.gate
+
+/** Whether a queued step applies, judged with the labels the call reports: unknown is refused. */
+function judgeQueuedStep(workflow: WorkflowDocument, item: WorkItemState, queued: QueuedStep, what: MovingCall): { applies: true } | { applies: false; why: string } {
+  const applicability = applicabilityOf(workflow, queued.stage, queued.step, labelValuesOf(workflow, item.labels))
+  if (applicability.applies === 'unknown') {
+    throw new LabelsNeeded(
+      `Whether step ${queued.stage}.${queued.step} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Nothing is stored. ${howToReport(what)}`,
+      labelsNeededEvent(workflow, { work_item_id: item.work_item_id }, queued, applicability.waits),
+    )
+  }
+  return applicability.applies ? { applies: true } : { applies: false, why: applicability.why }
+}
+
+/** The skip by condition of a queued step whose `if` is false (D13): it leaves the queue at once. */
+export const queuedConditionSkip = (workflow: WorkflowDocument, item: WorkItemState, queued: { stage: number; step: number }, why: string): NewEvent => ({
+  type: 'step_skip_decided',
+  work_item_id: item.work_item_id,
+  ...atStep(workflow, queued.stage, queued.step),
+  accepted: true,
+  by: 'condition',
+  why,
+  ...ownPosition(item),
+  redo: true,
+})
+
+/**
+ * The skips by condition of every queued step whose `if` is false now (D13), of every open work item:
+ * written inside the lock, where the active step is found. Each leaves the queue at once.
+ */
+export function queueConditionSkipsOf(state: ProjectState): NewEvent[] {
+  return Object.values(state.workItems).flatMap((item) => {
+    if (item.status !== 'active' || !item.redo?.length) return []
+    const workflow = findVersion(state, item.workflow_version)
+    if (!workflow) return []
+    const labels = labelValuesOf(workflow, item.labels)
+    return queueOf(workflow, item).flatMap((queued) => {
+      const applicability = applicabilityOf(workflow, queued.stage, queued.step, labels)
+      return applicability.applies === false ? [queuedConditionSkip(workflow, item, queued, applicability.why)] : []
+    })
+  })
+}
+
+/** The hand-in of the head of the redo queue (D10): its own gate, with its current text and rules, or the type the redo gave it. */
+function handInRedo(state: ProjectState, workflow: WorkflowDocument, unlabelled: WorkItemState, head: QueuedStep, args: GateArgs, captureTraces: readonly string[], patch: readonly ReportedLabel[]): Decision {
+  const item = withLabels(unlabelled, patch)
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, head, patch)] : []
+  const current = judgeQueuedStep(workflow, item, head, 'gate')
+  if (!current.applies) {
+    return {
+      events: [...reported, queuedConditionSkip(workflow, item, head, current.why)],
+      answer: { no_longer_applies: `${current.why[0]!.toUpperCase()}${current.why.slice(1)}`, stage: head.stage, step: head.step, redo: true, ...ownPosition(item), session_done: false, note: `Step ${head.stage}.${head.step} no longer applies, so it leaves the redo queue: the hand-in was not kept.` },
+    }
+  }
+  const step = stepAt(workflow, head.stage, head.step)!
+  const gate = gateOfQueued(workflow, head)
+  if (gate === 'owner' && args.self_check.length > 0) throw new Refused(`The redo of step ${head.stage}.${head.step} has an Owner gate: Owner judges it. Hand it in with no self_check_report, and with text saying what Owner should look at.`)
+  const checkedRules = args.self_check.map((check) => check.rule)
+  const missingRules = gate === 'owner' ? [] : step.rules.filter((ruleRef) => !checkedRules.includes(ruleRef))
+  const unreferencedRules = checkedRules.filter((ruleRef) => !step.rules.includes(ruleRef))
+  if (missingRules.length || unreferencedRules.length || new Set(checkedRules).size !== checkedRules.length) {
+    throw new Refused(
+      `The gate of work step ${head.stage}.${head.step} references ${step.rules.length ? step.rules.join(', ') : 'no rules'}. Give exactly one self check per referenced rule.` +
+        (missingRules.length ? ` Missing: ${missingRules.join(', ')}.` : '') +
+        (unreferencedRules.length ? ` Not referenced: ${unreferencedRules.join(', ')}.` : ''),
+    )
+  }
+  const submitted: NewEvent = {
+    type: 'gate_submitted',
+    work_item_id: item.work_item_id,
+    ...atStep(workflow, head.stage, head.step),
+    gate,
+    self_check: args.self_check,
+    text: args.text,
+    ...(captureTraces.length ? { capture_traces: [...captureTraces] } : {}),
+    redo: true,
+  }
+  if (gate !== 'self') {
+    return {
+      events: [...reported, submitted],
+      answer: { verdict: 'pending', gate, stage: head.stage, step: head.step, redo: true, note: gate === 'owner' ? "Owner decides this gate of the redo in Owner's own words. Drillmaster reads Owner's answer when work_item_status is called." : 'Drillmaster is judging this gate of the redo. Check work_item_status.' },
+    }
+  }
+  const failedCheck = args.self_check.find((check) => !check.accepted)
+  const verdict: NewEvent = {
+    type: 'gate_verdict',
+    work_item_id: item.work_item_id,
+    ...atStep(workflow, head.stage, head.step),
+    accepted: !failedCheck,
+    by: 'agent',
+    why: failedCheck ? `Self check failed: ${failedCheck.evidence}` : 'Self check passed.',
+    rule: failedCheck?.rule ?? null,
+    ...ownPosition(item),
+    redo: true,
+  }
+  return {
+    events: [...reported, submitted, verdict],
+    answer: { verdict: failedCheck ? 'rejected' : 'accepted', by: 'agent', rule: failedCheck?.rule ?? null, why: verdict.why, stage: head.stage, step: head.step, redo: true, ...ownPosition(item), session_done: false },
+  }
+}
+
+/**
+ * A skip of a step in the redo queue (D13): one Agent put there leaves at once, with its reason; one a gate
+ * put there waits for Drillmaster's judgement (Owner's words are read first, `redo_remove`). Any queued
+ * step can be named, not only the head.
+ */
+function skipQueuedStep(state: ProjectState, workflow: WorkflowDocument, unlabelled: WorkItemState, queued: QueuedStep, args: SkipArgs, patch: readonly ReportedLabel[]): Decision {
+  if (unlabelled.pending_skip) throw new Refused(`A skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} is already waiting for a decision.`)
+  if (unlabelled.pending_gate?.step_guid === queued.guid && !unlabelled.pending_gate.review_failed) throw new Refused(`The ${unlabelled.pending_gate.gate} gate of step ${queued.stage}.${queued.step} is pending. Wait for its verdict (work_item_status).`)
+  const item = withLabels(unlabelled, patch)
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, queued, patch)] : []
+  const current = judgeQueuedStep(workflow, item, queued, 'skip')
+  if (!current.applies) {
+    return {
+      events: [...reported, queuedConditionSkip(workflow, item, queued, current.why)],
+      answer: { skip: 'accepted', by: 'condition', why: current.why, stage: queued.stage, step: queued.step, redo: true, ...ownPosition(item), session_done: false },
+    }
+  }
+  const agents = queued.entry.by === 'agent'
+  const requested: NewEvent = { type: 'step_skip_requested', work_item_id: item.work_item_id, ...atStep(workflow, queued.stage, queued.step), decided_by: agents ? 'self' : 'drillmaster', why: args.why, redo: true }
+  if (!agents) {
+    return {
+      events: [...reported, requested],
+      answer: { skip: 'pending', decided_by: 'drillmaster', stage: queued.stage, step: queued.step, redo: true, note: `A ${queued.entry.by === 'owner' ? 'Owner' : 'Drillmaster'} gate put step ${queued.stage}.${queued.step} in the redo queue, so Drillmaster judges whether it can leave.` },
+    }
+  }
+  const decided: NewEvent = { type: 'step_skip_decided', work_item_id: item.work_item_id, ...atStep(workflow, queued.stage, queued.step), accepted: true, by: 'agent', why: args.why, ...ownPosition(item), redo: true }
+  return {
+    events: [...reported, requested, decided],
+    answer: { skip: 'accepted', by: 'agent', why: args.why, stage: queued.stage, step: queued.step, redo: true, ...ownPosition(item), session_done: false },
+  }
+}
+
+/** The queued step a skip names, when a gate put it there: Owner's words can take it out (`redo_remove`, D13). */
+export function queuedByGateOf(state: ProjectState, item: WorkItemState, at: { stage: number; step: number }): QueuedStep | undefined {
+  const queued = queuedStepOf(workflowOfWorkItem(state, item), item, at)
+  return queued && queued.entry.by !== 'agent' ? queued : undefined
+}
+
+/** The steps redone since the item last got to a step (D14): their GUIDs, in the order they were done. */
+export function redoneSince(item: WorkItemState, stepGuid: string | null) {
+  const arrived = item.positions.findLast((position) => !position.for_step && position.step_guid === stepGuid)?.at ?? ''
+  return [...new Set((item.redone ?? []).filter((redone) => redone.at >= arrived).map((redone) => redone.step_guid))]
 }

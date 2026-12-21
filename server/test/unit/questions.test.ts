@@ -31,7 +31,7 @@ const base = asEvents([
   { type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false },
   { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40' },
 ])
-const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants?'
+const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants? A rejection can name earlier steps to do again.'
 
 const hook = (events: DrillmasterEvent[], hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState(events), hookEvent, { session_id: 's1', ...payload }, false)
 const ask = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>) =>

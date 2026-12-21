@@ -126,7 +126,7 @@ export function upgradeEventsOf(state: ProjectState): NewEvent[] {
     if (!isBehind(state, item)) return []
     const from = findVersion(state, item.workflow_version)
     if (!from) return []
-    const placed = placeItem(from, latest, item)
+    const placed = placeItem(from, latest, { ...item, redo: item.redo.map((entry) => entry.step_guid) })
     const fromStep = item.stage === null || item.step === null ? null : stepGuidAt(withBuiltInStep(from), item.stage, item.step) || null
     return [
       {

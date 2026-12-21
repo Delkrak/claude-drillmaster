@@ -26,7 +26,8 @@ export function partsOfReplies(state: ProjectState, sessionId: string, replies: 
     const closedAt = item?.closed_at ?? null
     const closed = closedAt !== null && reply.at >= closedAt
     const position = item ? positionAt(item, reply.at) : undefined
-    const stepGuid = position && position.stage !== null ? position.step_guid : null
+    // A redo position books on the own step it is for (round 33, D9).
+    const stepGuid = position?.for_step ?? (position && position.stage !== null ? position.step_guid : null)
     const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid)
     if (!part) {
       parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, usage: [bucketOfReply(reply)] })

@@ -199,6 +199,12 @@ function windowStart(events, window) {
     const index = events.findIndex((event) => event.id === window.event);
     return index < 0 ? events.length : index + 1;
   }
+  if (window.opensAt !== void 0) {
+    const opened = events.findIndex((event) => event.id === window.opensAt);
+    if (opened < 0) return events.length;
+    const decided = window.afterOwnerDecision ? events.findLastIndex((event, index) => index > opened && "work_item_id" in event && event.work_item_id === window.work_item_id && isOwnerDecisionAt(event, window)) : -1;
+    return Math.max(opened, decided) + 1;
+  }
   let start = events.length;
   let wasAtStep = false;
   events.forEach((event, index) => {
@@ -245,6 +251,131 @@ function ownerWordsIn(events, window) {
     }
   }
   return turns.slice(-MAX_OWNER_WORDS).flat();
+}
+
+// src/core/refs.ts
+import { createHash, randomUUID } from "node:crypto";
+
+// src/core/toolNames.ts
+var OLD_TOOL_NAMES = {
+  work_start: "work_item_start",
+  work_resume: "work_item_resume",
+  work_skip: "work_item_skip",
+  work_report: "work_item_report",
+  work_gate: "work_item_gate",
+  work_deliver: "work_item_deliver",
+  work_post_mortem: "work_item_deliver",
+  work_status: "work_item_status",
+  work_input: "work_input"
+};
+var isOldToolName = (name) => Object.hasOwn(OLD_TOOL_NAMES, name);
+function currentToolName(name) {
+  const cut = name.lastIndexOf("__");
+  const prefix = cut < 0 ? "" : name.slice(0, cut + 2);
+  const bare = name.slice(prefix.length);
+  return `${prefix}${isOldToolName(bare) ? OLD_TOOL_NAMES[bare] : bare}`;
+}
+var namesOfTool = (tool) => [.../* @__PURE__ */ new Set([tool, ...Object.entries(OLD_TOOL_NAMES).flatMap(([old, now]) => now === tool ? [old] : [])])];
+var tracedToolPattern = (tools) => new RegExp(`(?:^|__)(${[...new Set(tools.flatMap(namesOfTool))].join("|")})$`);
+var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
+var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find", "query_logs"];
+var GATE_TOOL = "work_item_gate";
+
+// src/core/refs.ts
+var REF_KINDS = ["step", "stage", "rule", "policy", "label", "capture", "tool"];
+var InvalidReference = class extends Error {
+};
+var isRefKind = (word) => REF_KINDS.includes(word);
+var OLD_KIND_NAMES = { metric: "label", input: "label" };
+var STEP_NAME = /^(\d+)\.(\d+)$/;
+var STAGE_NAME = /^\d+$/;
+var stepName = (stage, step) => `${stage}.${step}`;
+function parseRef(text, impliedKind) {
+  const words = text.trim().split(/\s+/);
+  const [written, ...rest] = words;
+  const first = written && (OLD_KIND_NAMES[written] ?? written);
+  if (impliedKind && first === impliedKind && rest.length) return { kind: impliedKind, name: rest.join(" ") };
+  if (impliedKind) return { kind: impliedKind, name: words.join(" ") };
+  if (first && isRefKind(first) && rest.length) return { kind: first, name: rest.join(" ") };
+  throw new InvalidReference(`"${text}" is not a reference. Write <kind> <name>, e.g. "step 1.2" or "rule pr 1.1"; the kinds are ${REF_KINDS.join(", ")}.`);
+}
+function stepPosition(name) {
+  const match = STEP_NAME.exec(name.trim());
+  return match ? { stage: Number(match[1]), step: Number(match[2]) } : void 0;
+}
+function resolveRef(workflow, text, options = {}) {
+  const { kind, name } = parseRef(text, options.impliedKind);
+  const missing = (what) => new InvalidReference(`There is no ${what} in workflow ${workflow.version}.`);
+  switch (kind) {
+    case "step": {
+      const position = stepPosition(name);
+      if (!position) throw new InvalidReference(`"${name}" is not a work step: write it as <stage>.<step>, e.g. "1.2".`);
+      const step = workflow.stages.find((stage) => stage.n === position.stage)?.steps.find((candidate) => candidate.n === position.step);
+      if (!step) throw missing(`step ${name}`);
+      return { kind, name, ref: `step ${name}`, guid: step.guid, title: step.name };
+    }
+    case "stage": {
+      if (!STAGE_NAME.test(name)) throw new InvalidReference(`"${name}" is not a work stage: write its number, e.g. "1".`);
+      const stage = workflow.stages.find((candidate) => candidate.n === Number(name));
+      if (!stage) throw missing(`stage ${name}`);
+      return { kind, name, ref: `stage ${name}`, guid: stage.guid, title: stage.name };
+    }
+    case "rule": {
+      const [policyName, ruleId, ...extra] = name.split(" ");
+      const policy = workflow.policies.find((candidate) => candidate.name === policyName);
+      const rule = extra.length === 0 ? policy?.rules.find((candidate) => candidate.id === ruleId) : void 0;
+      if (!rule) throw missing(`rule "${name}"`);
+      return { kind, name, ref: `rule ${name}`, guid: rule.guid, title: rule.rule };
+    }
+    case "policy": {
+      const policy = workflow.policies.find((candidate) => candidate.name === name);
+      if (!policy) throw missing(`policy "${name}"`);
+      return { kind, name, ref: `policy ${name}`, guid: policy.guid, title: name };
+    }
+    case "label": {
+      const label = workflow.labels.find((candidate) => candidate.name === name);
+      if (label) return { kind, name, ref: `label ${name}`, guid: label.guid, title: label.description };
+      const options2 = workflow.labels.filter((candidate) => candidate.from_input?.name === name && candidate.from_input.option !== void 0);
+      if (!options2.length) throw missing(`label "${name}"`);
+      return { kind, name, ref: `input ${name}`, guid: options2[0].from_input.guid, title: `one of the labels ${options2.map((option) => option.name).join(", ")}` };
+    }
+    case "capture": {
+      const capture = workflow.tool_captures.find((candidate) => candidate.name === name);
+      if (!capture) throw missing(`tool capture "${name}"`);
+      return { kind, name, ref: `capture ${name}`, guid: capture.guid, title: capture.keep };
+    }
+    case "tool": {
+      const tool = currentToolName(name);
+      if (!options.toolNames?.includes(tool)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(", ")}` : ""}.`);
+      return { kind, name: tool, ref: `tool ${tool}`, guid: null, title: tool };
+    }
+  }
+}
+function refOfGuid(workflow, guid3) {
+  for (const stage of workflow.stages) {
+    if (stage.guid === guid3) return { kind: "stage", name: String(stage.n), ref: `stage ${stage.n}`, guid: guid3, title: stage.name };
+    for (const step of stage.steps) {
+      if (step.guid === guid3) return { kind: "step", name: stepName(stage.n, step.n), ref: `step ${stepName(stage.n, step.n)}`, guid: guid3, title: step.name };
+    }
+  }
+  for (const policy of workflow.policies) {
+    if (policy.guid === guid3) return { kind: "policy", name: policy.name, ref: `policy ${policy.name}`, guid: guid3, title: policy.name };
+    for (const rule of policy.rules) {
+      if (rule.guid === guid3) return { kind: "rule", name: `${policy.name} ${rule.id}`, ref: `rule ${policy.name} ${rule.id}`, guid: guid3, title: rule.rule };
+    }
+  }
+  const label = workflow.labels.find((candidate) => candidate.guid === guid3);
+  if (label) return { kind: "label", name: label.name, ref: `label ${label.name}`, guid: guid3, title: label.description };
+  const options = workflow.labels.filter((candidate) => candidate.from_input?.guid === guid3);
+  if (options.length) return { kind: "label", name: options[0].from_input.name, ref: `input ${options[0].from_input.name}`, guid: guid3, title: `one of the labels ${options.map((option) => option.name).join(", ")}` };
+  const capture = workflow.tool_captures.find((candidate) => candidate.guid === guid3);
+  return capture ? { kind: "capture", name: capture.name, ref: `capture ${capture.name}`, guid: guid3, title: capture.keep } : void 0;
+}
+var stepGuidAt = (workflow, stage, step) => workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)?.guid;
+var newGuid = () => randomUUID();
+function guidFromSeed(seed) {
+  const hex3 = createHash("sha256").update(seed).digest("hex");
+  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
 }
 
 // src/core/conditions.ts
@@ -383,131 +514,6 @@ function mapLabels(condition, rename4) {
   }
 }
 var renameLabel = (condition, from, to) => mapLabels(condition, (name) => name === from ? to : name);
-
-// src/core/refs.ts
-import { createHash, randomUUID } from "node:crypto";
-
-// src/core/toolNames.ts
-var OLD_TOOL_NAMES = {
-  work_start: "work_item_start",
-  work_resume: "work_item_resume",
-  work_skip: "work_item_skip",
-  work_report: "work_item_report",
-  work_gate: "work_item_gate",
-  work_deliver: "work_item_deliver",
-  work_post_mortem: "work_item_deliver",
-  work_status: "work_item_status",
-  work_input: "work_input"
-};
-var isOldToolName = (name) => Object.hasOwn(OLD_TOOL_NAMES, name);
-function currentToolName(name) {
-  const cut = name.lastIndexOf("__");
-  const prefix = cut < 0 ? "" : name.slice(0, cut + 2);
-  const bare = name.slice(prefix.length);
-  return `${prefix}${isOldToolName(bare) ? OLD_TOOL_NAMES[bare] : bare}`;
-}
-var namesOfTool = (tool) => [.../* @__PURE__ */ new Set([tool, ...Object.entries(OLD_TOOL_NAMES).flatMap(([old, now]) => now === tool ? [old] : [])])];
-var tracedToolPattern = (tools) => new RegExp(`(?:^|__)(${[...new Set(tools.flatMap(namesOfTool))].join("|")})$`);
-var TAKE_UP_TOOLS = ["work_item_start", "work_item_resume"];
-var READ_ONLY_TOOLS = ["workflow_get", "workflow_find", "work_item_status", "work_item_find", "query_logs"];
-var GATE_TOOL = "work_item_gate";
-
-// src/core/refs.ts
-var REF_KINDS = ["step", "stage", "rule", "policy", "label", "capture", "tool"];
-var InvalidReference = class extends Error {
-};
-var isRefKind = (word) => REF_KINDS.includes(word);
-var OLD_KIND_NAMES = { metric: "label", input: "label" };
-var STEP_NAME = /^(\d+)\.(\d+)$/;
-var STAGE_NAME = /^\d+$/;
-var stepName = (stage, step) => `${stage}.${step}`;
-function parseRef(text, impliedKind) {
-  const words = text.trim().split(/\s+/);
-  const [written, ...rest] = words;
-  const first = written && (OLD_KIND_NAMES[written] ?? written);
-  if (impliedKind && first === impliedKind && rest.length) return { kind: impliedKind, name: rest.join(" ") };
-  if (impliedKind) return { kind: impliedKind, name: words.join(" ") };
-  if (first && isRefKind(first) && rest.length) return { kind: first, name: rest.join(" ") };
-  throw new InvalidReference(`"${text}" is not a reference. Write <kind> <name>, e.g. "step 1.2" or "rule pr 1.1"; the kinds are ${REF_KINDS.join(", ")}.`);
-}
-function stepPosition(name) {
-  const match = STEP_NAME.exec(name.trim());
-  return match ? { stage: Number(match[1]), step: Number(match[2]) } : void 0;
-}
-function resolveRef(workflow, text, options = {}) {
-  const { kind, name } = parseRef(text, options.impliedKind);
-  const missing = (what) => new InvalidReference(`There is no ${what} in workflow ${workflow.version}.`);
-  switch (kind) {
-    case "step": {
-      const position = stepPosition(name);
-      if (!position) throw new InvalidReference(`"${name}" is not a work step: write it as <stage>.<step>, e.g. "1.2".`);
-      const step = workflow.stages.find((stage) => stage.n === position.stage)?.steps.find((candidate) => candidate.n === position.step);
-      if (!step) throw missing(`step ${name}`);
-      return { kind, name, ref: `step ${name}`, guid: step.guid, title: step.name };
-    }
-    case "stage": {
-      if (!STAGE_NAME.test(name)) throw new InvalidReference(`"${name}" is not a work stage: write its number, e.g. "1".`);
-      const stage = workflow.stages.find((candidate) => candidate.n === Number(name));
-      if (!stage) throw missing(`stage ${name}`);
-      return { kind, name, ref: `stage ${name}`, guid: stage.guid, title: stage.name };
-    }
-    case "rule": {
-      const [policyName, ruleId, ...extra] = name.split(" ");
-      const policy = workflow.policies.find((candidate) => candidate.name === policyName);
-      const rule = extra.length === 0 ? policy?.rules.find((candidate) => candidate.id === ruleId) : void 0;
-      if (!rule) throw missing(`rule "${name}"`);
-      return { kind, name, ref: `rule ${name}`, guid: rule.guid, title: rule.rule };
-    }
-    case "policy": {
-      const policy = workflow.policies.find((candidate) => candidate.name === name);
-      if (!policy) throw missing(`policy "${name}"`);
-      return { kind, name, ref: `policy ${name}`, guid: policy.guid, title: name };
-    }
-    case "label": {
-      const label = workflow.labels.find((candidate) => candidate.name === name);
-      if (label) return { kind, name, ref: `label ${name}`, guid: label.guid, title: label.description };
-      const options2 = workflow.labels.filter((candidate) => candidate.from_input?.name === name && candidate.from_input.option !== void 0);
-      if (!options2.length) throw missing(`label "${name}"`);
-      return { kind, name, ref: `input ${name}`, guid: options2[0].from_input.guid, title: `one of the labels ${options2.map((option) => option.name).join(", ")}` };
-    }
-    case "capture": {
-      const capture = workflow.tool_captures.find((candidate) => candidate.name === name);
-      if (!capture) throw missing(`tool capture "${name}"`);
-      return { kind, name, ref: `capture ${name}`, guid: capture.guid, title: capture.keep };
-    }
-    case "tool": {
-      const tool = currentToolName(name);
-      if (!options.toolNames?.includes(tool)) throw new InvalidReference(`There is no Drillmaster tool "${name}"${options.toolNames ? `; the tools are ${options.toolNames.join(", ")}` : ""}.`);
-      return { kind, name: tool, ref: `tool ${tool}`, guid: null, title: tool };
-    }
-  }
-}
-function refOfGuid(workflow, guid3) {
-  for (const stage of workflow.stages) {
-    if (stage.guid === guid3) return { kind: "stage", name: String(stage.n), ref: `stage ${stage.n}`, guid: guid3, title: stage.name };
-    for (const step of stage.steps) {
-      if (step.guid === guid3) return { kind: "step", name: stepName(stage.n, step.n), ref: `step ${stepName(stage.n, step.n)}`, guid: guid3, title: step.name };
-    }
-  }
-  for (const policy of workflow.policies) {
-    if (policy.guid === guid3) return { kind: "policy", name: policy.name, ref: `policy ${policy.name}`, guid: guid3, title: policy.name };
-    for (const rule of policy.rules) {
-      if (rule.guid === guid3) return { kind: "rule", name: `${policy.name} ${rule.id}`, ref: `rule ${policy.name} ${rule.id}`, guid: guid3, title: rule.rule };
-    }
-  }
-  const label = workflow.labels.find((candidate) => candidate.guid === guid3);
-  if (label) return { kind: "label", name: label.name, ref: `label ${label.name}`, guid: guid3, title: label.description };
-  const options = workflow.labels.filter((candidate) => candidate.from_input?.guid === guid3);
-  if (options.length) return { kind: "label", name: options[0].from_input.name, ref: `input ${options[0].from_input.name}`, guid: guid3, title: `one of the labels ${options.map((option) => option.name).join(", ")}` };
-  const capture = workflow.tool_captures.find((candidate) => candidate.guid === guid3);
-  return capture ? { kind: "capture", name: capture.name, ref: `capture ${capture.name}`, guid: guid3, title: capture.keep } : void 0;
-}
-var stepGuidAt = (workflow, stage, step) => workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)?.guid;
-var newGuid = () => randomUUID();
-function guidFromSeed(seed) {
-  const hex3 = createHash("sha256").update(seed).digest("hex");
-  return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
-}
 
 // src/core/labels.ts
 var isYesNoInput = (input2) => input2.options.length === 2 && input2.options.some((option) => option.value === "yes") && input2.options.some((option) => option.value === "no");
@@ -20997,7 +21003,7 @@ function upgradeEventsOf(state) {
     if (!isBehind(state, item)) return [];
     const from = findVersion(state, item.workflow_version);
     if (!from) return [];
-    const placed = placeItem(from, latest, item);
+    const placed = placeItem(from, latest, { ...item, redo: item.redo.map((entry) => entry.step_guid) });
     const fromStep = item.stage === null || item.step === null ? null : stepGuidAt(withBuiltInStep(from), item.stage, item.step) || null;
     return [
       {
@@ -21028,9 +21034,15 @@ function withdrawnOf(item) {
 // src/core/state.ts
 var questionKeyOf = (question) => (
   // An abandon's words are read again once the work item moved (issue #44).
-  question.kind === "item_abandon" ? `item_abandon ${question.work_item_id} ${question.last_move}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
-    // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
-    `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+  question.kind === "item_abandon" ? `item_abandon ${question.work_item_id} ${question.last_move}` : (
+    // A higher gate for a redo (round 33, D8): the item, its steps, the gate type and where the window starts.
+    question.kind === "redo_gate" ? `redo_gate ${question.work_item_id} ${(question.step_guids ?? []).join(",")} ${question.gate} ${question.since}` : (
+      // A step out of the redo queue by Owner's words (D13): the item, the step and the event that queued it.
+      question.kind === "redo_remove" ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
+        // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
+        `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+      )
+    )
   )
 );
 function inStagingOrder(events) {
@@ -21249,6 +21261,9 @@ function applyEvent(state, event) {
         condition_skipped_step_guids: [],
         pending_skip: null,
         withdrawn: null,
+        redo: [],
+        redo_head: null,
+        redone: [],
         target_stage_guid: event.target_stage_guid ?? null,
         stage_guids: event.stage_guids ?? null,
         resumed: 0,
@@ -21289,13 +21304,14 @@ function applyEvent(state, event) {
         item.artifacts.push(...event.artifacts ?? []);
         const guid3 = stepGuidOf(state, item, event);
         const old = madeOnOlderVersion(item, event);
-        if (old || legacyEvent(event) && legacyWithdrawsHandIn(state, item, event)) {
-          item.withdrawn = { kind: "gate", event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid3 ?? null, why: old ? "old_version" : "owner_gate" };
-          if (old) ignore(state, event, item, old);
+        const notQueued = event.redo ? whyNotQueued(item, guid3) : void 0;
+        if (old || notQueued || legacyEvent(event) && legacyWithdrawsHandIn(state, item, event)) {
+          item.withdrawn = { kind: "gate", event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid3 ?? null, why: old ? "old_version" : notQueued ? "redo" : "owner_gate" };
+          if (old || notQueued) ignore(state, event, item, old ?? notQueued);
           break;
         }
         item.withdrawn = null;
-        if (event.gate !== "self") item.pending_gate = { stage: event.stage, step: event.step, step_guid: guid3 ?? null, event: event.id, gate: event.gate, text: event.text };
+        if (event.gate !== "self") item.pending_gate = { stage: event.stage, step: event.step, step_guid: guid3 ?? null, event: event.id, gate: event.gate, text: event.text, ...event.redo ? { redo: true } : {} };
       }
       break;
     }
@@ -21304,7 +21320,7 @@ function applyEvent(state, event) {
       const guid3 = item ? stepGuidOf(state, item, event) : event.step_guid;
       delete state.ownerComments[questionKeyOf({ kind: "owner_gate", work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid3 })];
       if (item) {
-        const ignored = legacyEvent(event) ? void 0 : whyNoEffect(item, event, item.pending_gate);
+        const ignored = legacyEvent(event) ? void 0 : whyNoEffect(item, event, item.pending_gate) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
         if (ignored) {
           ignore(state, event, item, ignored);
           break;
@@ -21312,6 +21328,20 @@ function applyEvent(state, event) {
         item.pending_gate = null;
         if (!event.accepted) item.rejections++;
         if (!event.accepted && event.by === "owner") item.assumptions = item.assumptions.filter((assumption) => !sameStep(assumption, { ...event, step_guid: guid3 }));
+        const queued = !event.accepted && event.redo_steps?.length ? queueSteps(state, item, event.redo_steps, { gate: null, by: event.by === "agent" ? "agent" : event.by, event: event.id, why: event.why }) : [];
+        if (event.redo) {
+          if (event.accepted && guid3) {
+            addOnce(item.passed_step_guids, guid3);
+            leaveQueue(item, guid3);
+            item.redone.push({ step_guid: guid3, at: event.at, event: event.id });
+          }
+          setHead(state, item, event.id, event.at, queued);
+          break;
+        }
+        if (queued.length) {
+          setHead(state, item, event.id, event.at, queued);
+          break;
+        }
         if (!event.accepted && !legacyEvent(event)) break;
         const next = legacyEvent(event) ? legacyVerdictNext(item, event, guid3) : event.next;
         item.stage = next.stage;
@@ -21385,6 +21415,27 @@ function applyEvent(state, event) {
       if (item && compareVersions(version2, item.told_version) > 0) item.told_version = version2;
       break;
     }
+    case "redo_queued": {
+      const item = state.workItems[event.work_item_id];
+      if (!item) break;
+      const why = whyRedoHasNoEffect(state, item, event);
+      if (why) {
+        ignore(state, event, item, why);
+        break;
+      }
+      const wasEmpty = item.redo.length === 0;
+      const queued = queueSteps(state, item, event.steps, { gate: event.gate, by: "agent", event: event.id, why: event.why });
+      if (wasEmpty && queued.length) {
+        const gate = item.pending_gate;
+        const skip = item.pending_skip;
+        if (gate) item.withdrawn = { kind: "gate", event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: "redo" };
+        else if (skip) item.withdrawn = { kind: "skip", event: skip.event, at: event.at, stage: skip.stage, step: skip.step, step_guid: skip.step_guid, why: "redo" };
+        item.pending_gate = null;
+        item.pending_skip = null;
+      }
+      setHead(state, item, event.id, event.at);
+      break;
+    }
     case "step_skip_requested": {
       const item = state.workItems[event.work_item_id];
       if (!item) break;
@@ -21396,7 +21447,7 @@ function applyEvent(state, event) {
         break;
       }
       item.withdrawn = null;
-      if (event.decided_by !== "self") item.pending_skip = { stage: event.stage, step: event.step, step_guid: guid3 ?? null, event: event.id, decided_by: event.decided_by, why: event.why };
+      if (event.decided_by !== "self") item.pending_skip = { stage: event.stage, step: event.step, step_guid: guid3 ?? null, event: event.id, decided_by: event.decided_by, why: event.why, ...event.redo ? { redo: true } : {} };
       break;
     }
     case "step_skip_decided": {
@@ -21404,9 +21455,24 @@ function applyEvent(state, event) {
       const guid3 = item ? stepGuidOf(state, item, event) : event.step_guid;
       delete state.ownerComments[questionKeyOf({ kind: "step_skip", work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid3 })];
       if (item) {
-        const ignored = legacyEvent(event) ? void 0 : event.by === "condition" ? whyConditionSkipHasNoEffect(state, item, event, guid3) : whyNoEffect(item, event, item.pending_skip);
+        const ignored = legacyEvent(event) ? void 0 : event.by === "condition" ? whyConditionSkipHasNoEffect(state, item, event, guid3) : whyNoEffect(item, event, item.pending_skip) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
         if (ignored) {
           ignore(state, event, item, ignored);
+          break;
+        }
+        if (event.redo) {
+          if (item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid3 })) item.pending_skip = null;
+          if (event.accepted && guid3) {
+            if (!item.passed_step_guids.includes(guid3)) addOnce(item.skipped_step_guids, guid3);
+            if (event.by === "condition" && !item.passed_step_guids.includes(guid3)) addOnce(item.condition_skipped_step_guids, guid3);
+            if (item.pending_gate && sameStep(item.pending_gate, { ...event, step_guid: guid3 })) {
+              const gate = item.pending_gate;
+              item.withdrawn = { kind: "gate", event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: "redo" };
+              item.pending_gate = null;
+            }
+            leaveQueue(item, guid3);
+            setHead(state, item, event.id, event.at);
+          }
           break;
         }
         if (event.by !== "condition" || legacyEvent(event) || item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid3 })) item.pending_skip = null;
@@ -21569,9 +21635,50 @@ function useStagingWords(state, event, change) {
 }
 function moveTo(state, item, at, position) {
   const guid3 = position.stage === null || position.step === null ? null : position.step_guid || stepGuidOfItem(state, item, position.stage, position.step) || null;
+  const head = item.redo_head ? positionOfGuid(state, item, item.redo_head) : void 0;
+  const forStep = head ? stepKeyOf({ stage: position.stage, step: position.step, step_guid: guid3 }) ?? lastStepOf(item) ?? void 0 : void 0;
+  const next = head ? { at, stage: head.stage, step: head.step, step_guid: item.redo_head, ...forStep ? { for_step: forStep } : {} } : { at, stage: position.stage, step: position.step, step_guid: guid3 };
   const last = item.positions.at(-1);
-  if (last && last.stage === position.stage && last.step === position.step && last.step_guid === guid3) return;
-  item.positions.push({ at, stage: position.stage, step: position.step, step_guid: guid3 });
+  if (last && last.stage === next.stage && last.step === next.step && last.step_guid === next.step_guid && last.for_step === next.for_step) return;
+  item.positions.push(next);
+}
+function positionOfGuid(state, item, guid3) {
+  const version2 = findVersion(state, item.workflow_version);
+  const ref = version2 ? refOfGuid(version2, guid3) : void 0;
+  return ref?.kind === "step" ? stepPosition(ref.name) : void 0;
+}
+function stepOrderOf(state, item) {
+  return (findVersion(state, item.workflow_version)?.stages ?? []).flatMap((stage) => stage.steps.map((step) => step.guid)).filter(Boolean);
+}
+function queueSteps(state, item, steps, entry) {
+  const order = stepOrderOf(state, item);
+  const queued = [];
+  for (const step of steps) {
+    if (!order.includes(step.step_guid) || item.redo.some((queuedStep2) => queuedStep2.step_guid === step.step_guid)) continue;
+    item.redo.push({ step_guid: step.step_guid, ...entry, opened: entry.event });
+    queued.push(step.step_guid);
+  }
+  return queued;
+}
+var leaveQueue = (item, guid3) => {
+  item.redo = item.redo.filter((entry) => entry.step_guid !== guid3);
+};
+function setHead(state, item, eventId, at, first = []) {
+  const order = stepOrderOf(state, item);
+  item.redo = item.redo.filter((entry) => order.includes(entry.step_guid)).sort((a, b) => order.indexOf(a.step_guid) - order.indexOf(b.step_guid));
+  const firstNew = item.redo.find((entry) => first.includes(entry.step_guid));
+  const head = firstNew ?? item.redo.find((entry) => entry.step_guid === item.redo_head) ?? item.redo[0];
+  if (head && head.step_guid !== item.redo_head && head.event !== eventId) head.opened = eventId;
+  item.redo_head = head?.step_guid ?? null;
+  moveTo(state, item, at, { stage: item.stage, step: item.step });
+}
+var whyNotQueued = (item, guid3) => guid3 && item.redo.some((entry) => entry.step_guid === guid3) ? void 0 : "the step is not in the redo queue";
+function whyRedoHasNoEffect(state, item, event) {
+  if (item.status !== "active") return `the work item is ${item.status}`;
+  const old = madeOnOlderVersion(item, event);
+  if (old) return old;
+  const own2 = item.stage === null || item.step === null ? null : stepGuidOfItem(state, item, item.stage, item.step) ?? null;
+  return own2 === event.own_step_guid ? void 0 : `made at step ${event.own_step_guid ?? "ready to deliver"}, but the work item is at ${own2 ?? "ready to deliver"}`;
 }
 function positionAt(item, at) {
   const positions = item.positions ?? [];
@@ -21579,7 +21686,7 @@ function positionAt(item, at) {
 }
 var stepKeyOf = (position) => position.stage === null || position.step === null ? null : position.step_guid ?? `${position.stage}.${position.step}`;
 function lastStepOf(item) {
-  const last = (item.positions ?? []).findLast((position) => position.stage !== null);
+  const last = (item.positions ?? []).findLast((position) => position.stage !== null && !position.for_step);
   return last ? stepKeyOf(last) : null;
 }
 function stepGuidOfItem(state, item, stage, step) {
@@ -21610,6 +21717,7 @@ function whyNoEffect(item, event, pending) {
 function whyConditionSkipHasNoEffect(state, item, event, guid3) {
   const old = madeOnOlderVersion(item, event);
   if (old) return old;
+  if (event.redo) return whyNotQueued(item, guid3);
   if (item.stage === null || item.step === null) return "the work item is past its last step";
   const own2 = stepGuidOfItem(state, item, item.stage, item.step);
   return sameStep({ stage: item.stage, step: item.step, step_guid: own2 }, { stage: event.stage, step: event.step, step_guid: guid3 }) ? void 0 : `step ${event.stage}.${event.step} is not the step the work item is at`;
@@ -21622,7 +21730,7 @@ function foldUpdate(state, item, event) {
     ignore(state, event, item, why);
     return;
   }
-  const placed = placeItem(from, to, item);
+  const placed = placeItem(from, to, { ...item, redo: item.redo.map((entry) => entry.step_guid) });
   const gate = item.pending_gate;
   const skip = item.pending_skip;
   if (gate) item.withdrawn = { kind: "gate", event: gate.event, at: event.at, stage: gate.stage, step: gate.step, step_guid: gate.step_guid, why: "update" };
@@ -21636,8 +21744,12 @@ function foldUpdate(state, item, event) {
     pending_skip: null,
     passed_step_guids: placed.passed_step_guids,
     skipped_step_guids: placed.skipped_step_guids,
-    condition_skipped_step_guids: placed.condition_skipped_step_guids
+    condition_skipped_step_guids: placed.condition_skipped_step_guids,
+    // A step the new version removed leaves the queue; a removed own step clears it (D13, Q16).
+    redo: item.redo.filter((entry) => placed.redo.includes(entry.step_guid))
   });
+  if (!item.redo.some((entry) => entry.step_guid === item.redo_head)) item.redo_head = null;
+  setHead(state, item, event.id, event.at);
   moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...placed.step_guid ? { step_guid: placed.step_guid } : {} });
 }
 var newSession = (sessionId) => ({ session_id: sessionId, work_item_id: null, left: null, registered_at: null, history: [], transcript_path: null });
@@ -22037,7 +22149,8 @@ function recordReport(workflow, item, args) {
 function handInGate(state, unlabelled, args, captureTraces = [], patch = []) {
   refuseIfClosed(unlabelled);
   const workflow = workflowOfWorkItem(state, unlabelled);
-  if (unlabelled.stage === null) {
+  const head = redoHeadOf(workflow, unlabelled);
+  if (unlabelled.stage === null && !head) {
     throw new Refused(
       DELIVER_LINE
     );
@@ -22046,7 +22159,17 @@ function handInGate(state, unlabelled, args, captureTraces = [], patch = []) {
     throw new Refused(`Your skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} waits for ${unlabelled.pending_skip.decided_by === "owner" ? "Owner's" : "Drillmaster's"} decision (work_item_status).`);
   }
   if (unlabelled.pending_gate && !(unlabelled.pending_gate.gate === "drillmaster" && unlabelled.pending_gate.review_failed)) {
-    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending. Wait for its verdict (work_item_status).`);
+    throw new Refused(`The ${unlabelled.pending_gate.gate} gate of work step ${unlabelled.pending_gate.stage}.${unlabelled.pending_gate.step} is pending. Wait for its verdict (work_item_status).`);
+  }
+  if (head) {
+    if (args.stage === head.stage && args.step === head.step) return handInRedo(state, workflow, unlabelled, head, args, captureTraces, patch);
+    if (args.stage === unlabelled.stage && args.step === unlabelled.step) {
+      const item2 = withLabels(unlabelled, patch);
+      const current2 = judgeCurrentStep(state, workflow, item2, "gate");
+      if (!current2.applies) return noLongerApplies(workflow, item2, current2, patch.length ? [labelsReportedEvent(workflow, item2.work_item_id, item2, patch)] : [], `the hand-in was not kept${patch.length ? "; the labels are" : ""}. The redo queue stays.`);
+      throw new Refused(queueRefusal(workflow, unlabelled, "hand in the gate of"));
+    }
+    throw new Refused(`The work item redoes step ${head.stage}.${head.step} now, the head of its redo queue, not ${args.stage}.${args.step}. ${queueLine(workflow, unlabelled)}`);
   }
   if (args.stage !== unlabelled.stage || args.step !== unlabelled.step) {
     throw new Refused(`The work item is at ${describePosition(unlabelled)}, not ${args.stage}.${args.step}. Work steps are carried out in order.`);
@@ -22117,6 +22240,15 @@ function handInGate(state, unlabelled, args, captureTraces = [], patch = []) {
 }
 function requestSkip(state, unlabelled, args, patch = []) {
   refuseIfClosed(unlabelled);
+  const queuedWorkflow = workflowOfWorkItem(state, unlabelled);
+  const queued = queuedStepOf(queuedWorkflow, unlabelled, args);
+  if (queued) return skipQueuedStep(state, queuedWorkflow, unlabelled, queued, args, patch);
+  if (unlabelled.redo.length && args.stage === unlabelled.stage && args.step === unlabelled.step && !unlabelled.pending_gate && !unlabelled.pending_skip) {
+    const item2 = withLabels(unlabelled, patch);
+    const current2 = judgeCurrentStep(state, queuedWorkflow, item2, "skip");
+    if (!current2.applies) return noLongerApplies(queuedWorkflow, item2, current2, patch.length ? [labelsReportedEvent(queuedWorkflow, item2.work_item_id, item2, patch)] : [], `your why was not kept${patch.length ? "; the labels are" : ""}. The redo queue stays.`);
+    throw new Refused(queueRefusal(queuedWorkflow, unlabelled, "skip"));
+  }
   if (unlabelled.pending_gate) {
     throw new Refused(`The ${unlabelled.pending_gate.gate} gate of ${describePosition(unlabelled)} is pending.${unlabelled.pending_gate.review_failed ? " Send labels that make the step not apply with work_item_gate (`labels`) when you hand it in again." : ""}`);
   }
@@ -22145,6 +22277,13 @@ function requestSkip(state, unlabelled, args, patch = []) {
 }
 function decideSkip(state, item, verdict) {
   const workflow = workflowOfWorkItem(state, item);
+  const waiting = item.pending_skip;
+  if (waiting?.redo) {
+    return {
+      events: [{ type: "step_skip_decided", work_item_id: item.work_item_id, ...atStep(workflow, waiting.stage, waiting.step), ...verdict, ...ownPosition(item), submitted_event: waiting.event, redo: true }],
+      answer: { skip: verdict.accepted ? "accepted" : "rejected", by: verdict.by, why: verdict.why, stage: waiting.stage, step: waiting.step, redo: true, ...ownPosition(item), session_done: false }
+    };
+  }
   const stage = item.stage;
   const stepNumber = item.step;
   const skipped = verdict.accepted ? nextPosition(workflow, stage, stepNumber) : { next: { stage, step: stepNumber }, done: false };
@@ -22194,8 +22333,9 @@ var abandonedItemsWithKey = (state, key) => Object.values(state.workItems).filte
 var keyHolders = (state, key) => Object.values(state.workItems).filter((item) => (isOpen(item) || item.status === "abandoned") && hasKey(item, key));
 var whereItemIs = (item) => item.status === "abandoned" ? `abandoned ${item.abandoned ? `${item.abandoned.at.slice(0, 10)}: ${firstLine(item.abandoned.why)}` : ""}`.trim() : item.status === "delivered" ? "delivered, without your post mortem" : item.stage === null ? "past its last step, to deliver" : `at step ${item.stage}.${item.step}`;
 var itemLine = (item, lastMovedAt) => `- ${item.work_item_id}${item.key ? ` ${item.key}` : ""}${item.title ? ` "${item.title}"` : ""}, ${whereItemIs(item)}${lastMovedAt ? `, last moved ${lastMovedAt.slice(0, 10)}` : ""}`;
-function refuseUndeliverable(item) {
+function refuseUndeliverable(item, workflow) {
   refuseIfClosed(item);
+  if (item.redo.length && workflow) throw new Refused(queueRefusal(workflow, item, "deliver"));
   if (item.pending_gate) throw new Refused(`The ${item.pending_gate.gate} gate of ${describePosition(item)} is still pending.`);
   if (!item.gates_done) throw new Refused(`The work item is at ${describePosition(item)}. Every work gate must pass before delivery.`);
 }
@@ -22207,19 +22347,19 @@ function summaryOf(events, workItemId) {
   for (const event of events) {
     if (!("work_item_id" in event) || event.work_item_id !== workItemId) continue;
     if (event.type === "gate_submitted") handedIn.set(keyOf(event), event.text);
-    if (event.type === "gate_verdict" && event.accepted) summary = handedIn.get(keyOf(event)) ?? summary;
+    if (event.type === "gate_verdict" && event.accepted && !event.redo) summary = handedIn.get(keyOf(event)) ?? summary;
     if (event.type === "step_skip_decided" && event.accepted) skipped.push(`- step ${stepName(event.stage, event.step)}: ${event.why}`);
   }
   if (summary !== void 0) return summary;
   return skipped.length ? ["Nothing was done: every step was skipped, as Drillmaster recorded.", "", ...skipped].join("\n") : void 0;
 }
-function deliverWorkItem(item, args) {
+function deliverWorkItem(item, args, workflow) {
   const postMortem = { type: "post_mortem_written", work_item_id: item.work_item_id, author: "agent", ...args.postMortem };
   if (item.status === "delivered") {
     if (item.post_mortems.includes("agent")) throw new Refused(`Work item ${item.work_item_id} is delivered, with your post mortem: it is closed.`);
     return { events: [postMortem], answer: { delivered: item.work_item_id, post_mortem: "recorded", note: "The work item was delivered before; your post mortem is recorded, and the work item is closed." } };
   }
-  refuseUndeliverable(item);
+  refuseUndeliverable(item, workflow);
   if (item.key === null) {
     throw new Refused(`Work item ${item.work_item_id} has no key, so it can't be delivered. Set its key first: work_item_update({token, patch: {key}}), with the ticket's key (create the ticket, or ask Owner for its key).`);
   }
@@ -22227,6 +22367,212 @@ function deliverWorkItem(item, args) {
     events: [{ type: "work_item_delivered", work_item_id: item.work_item_id, ...args.summary !== void 0 ? { summary: args.summary } : {} }, postMortem],
     answer: { delivered: item.work_item_id, key: item.key, post_mortem: "recorded", ...args.summary !== void 0 ? { summary: args.summary } : {} }
   };
+}
+var GATE_LEVELS = { self: 1, drillmaster: 2, owner: 3 };
+var GATE_OF_LEVEL = { 1: "self", 2: "drillmaster", 3: "owner" };
+function queuedStep(workflow, entry) {
+  const ref = refOfGuid(workflow, entry.step_guid);
+  const position = ref?.kind === "step" ? stepPosition(ref.name) : void 0;
+  return position ? { ...position, guid: entry.step_guid, entry } : void 0;
+}
+var queueOf = (workflow, item) => (item.redo ?? []).flatMap((entry) => queuedStep(workflow, entry) ?? []).sort((a, b) => a.stage - b.stage || a.step - b.step);
+function redoHeadOf(workflow, item) {
+  const entry = (item.redo ?? []).find((candidate) => candidate.step_guid === item.redo_head);
+  return entry ? queuedStep(workflow, entry) : void 0;
+}
+var queuedStepOf = (workflow, item, at) => queueOf(workflow, item).find((queued) => queued.stage === at.stage && queued.step === at.step);
+function workingStepOf(state, item) {
+  const workflow = workflowOfWorkItem(state, item);
+  const head = redoHeadOf(workflow, item);
+  if (head) return { stage: head.stage, step: head.step, step_guid: head.guid, redo: head.entry };
+  return atStep(workflow, item.stage, item.step);
+}
+var ownPosition = (item) => ({ next: { stage: item.stage, step: item.step }, done: item.gates_done });
+var ownStepWords = (workflow, item) => item.stage === null || item.step === null ? "ready to deliver" : `its own step ${item.stage}.${item.step} "${stepAt(workflow, item.stage, item.step)?.name ?? ""}"`;
+function queueLine(workflow, item) {
+  const queue = queueOf(workflow, item);
+  return `Its redo queue: ${queue.map((queued) => `${queued.stage}.${queued.step}${queued.guid === item.redo_head ? " (now)" : ""}`).join(", ")}; then back to ${ownStepWords(workflow, item)}.`;
+}
+var queueRefusal = (workflow, item, what) => `The work item can't ${what === "deliver" ? "be delivered" : `${what} its own step ${item.stage}.${item.step}`} while its redo queue has steps. ${queueLine(workflow, item)} Do the queued steps first, or take one out with work_item_skip.`;
+var isBefore = (a, b) => b.stage === null || b.step === null || a.stage < b.stage || a.stage === b.stage && a.step < b.step;
+function redoStepsOf(workflow, item, refs, before) {
+  if (!workflow.stages.some((stage) => stage.guid)) throw new Refused("The workflow has no work stages yet, so there is no earlier step to redo.");
+  const named = [];
+  for (const ref of refs) {
+    const text = ref.trim();
+    const isStage = /^(stage\s+)?\d+$/i.test(text);
+    const resolved = resolveRef(workflow, isStage ? text.replace(/^stage\s+/i, "stage ") : text, { impliedKind: isStage ? "stage" : "step" });
+    if (resolved.kind === "stage") {
+      const stage = workflow.stages.find((candidate) => candidate.n === Number(resolved.name));
+      const steps2 = stage.steps.map((step) => ({ stage: stage.n, step: step.n })).filter((position) => isBefore(position, before));
+      if (!steps2.length) throw new Refused(`Stage ${stage.n} has no step before ${before.stage === null ? "the end" : `step ${before.stage}.${before.step}`}: only earlier steps can be redone.`);
+      named.push(...steps2);
+    } else {
+      const position = stepPosition(resolved.name);
+      if (!isBefore(position, before)) throw new Refused(`Step ${resolved.name} is not before step ${before.stage}.${before.step}: only earlier steps can be redone.`);
+      named.push(position);
+    }
+  }
+  const labels = labelValuesOf(workflow, item.labels);
+  const steps = [];
+  const notQueued = [];
+  named.sort((a, b) => a.stage - b.stage || a.step - b.step);
+  for (const position of named) {
+    const name = stepName(position.stage, position.step);
+    const guid3 = stepGuidAt(workflow, position.stage, position.step);
+    if (steps.some((step) => step.step_guid === guid3) || notQueued.some((entry) => entry.step === name)) continue;
+    if ((item.redo ?? []).some((entry) => entry.step_guid === guid3)) {
+      notQueued.push({ step: name, why: "it is in the redo queue already" });
+      continue;
+    }
+    const applicability = applicabilityOf(workflow, position.stage, position.step, labels);
+    if (applicability.applies === false) {
+      notQueued.push({ step: name, why: applicability.why });
+      continue;
+    }
+    if (applicability.applies === "unknown") throw new Refused(`Whether step ${name} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Report them first (work_item_report does not; send them with work_item_gate or work_item_skip). Nothing is stored.`);
+    steps.push({ stage: position.stage, step: position.step, step_guid: guid3, name: stepAt(workflow, position.stage, position.step).name });
+  }
+  return { steps, not_queued: notQueued };
+}
+function planRedo(state, item, args) {
+  refuseIfClosed(item);
+  if (!args.why.trim()) throw new Refused("A redo needs `why`: what makes the steps need work again.");
+  if (!args.steps.length) throw new Refused('A redo names at least one step or stage in `steps`, e.g. ["3.2"] or ["stage 2"].');
+  const workflow = workflowOfWorkItem(state, item);
+  if (item.stage !== null && item.step !== null) refuseOutsideSessionStages(workflow, item, { stage: item.stage, step: item.step });
+  const { steps, not_queued: notQueued } = redoStepsOf(workflow, item, args.steps, { stage: item.stage, step: item.step });
+  if (!steps.length) throw new Refused(`Nothing is put in the redo queue: ${notQueued.map((entry) => `step ${entry.step}: ${entry.why}`).join("; ")}`);
+  const gate = args.gate === void 0 ? null : GATE_OF_LEVEL[args.gate];
+  const needsOwner = args.gate !== void 0 && steps.some((step) => GATE_LEVELS[stepAt(workflow, step.stage, step.step).gate] < args.gate);
+  const own2 = item.stage === null || item.step === null ? null : stepGuidAt(workflow, item.stage, item.step) ?? null;
+  const waiting = item.redo.length ? void 0 : item.pending_gate ?? item.pending_skip;
+  return {
+    event: { type: "redo_queued", work_item_id: item.work_item_id, steps, gate, by: "agent", why: args.why, own_step_guid: own2, ...notQueued.length ? { not_queued: notQueued } : {} },
+    needsOwner,
+    ...waiting ? { withdraws: { kind: item.pending_gate ? "gate" : "skip", stage: waiting.stage, step: waiting.step } } : {}
+  };
+}
+var gateOfQueued = (workflow, queued) => queued.entry.gate ?? stepAt(workflow, queued.stage, queued.step).gate;
+function judgeQueuedStep(workflow, item, queued, what) {
+  const applicability = applicabilityOf(workflow, queued.stage, queued.step, labelValuesOf(workflow, item.labels));
+  if (applicability.applies === "unknown") {
+    throw new LabelsNeeded(
+      `Whether step ${queued.stage}.${queued.step} applies depends on label ${labelsWaitedFor(applicability.waits)}, and they are not reported. Nothing is stored. ${howToReport(what)}`,
+      labelsNeededEvent(workflow, { work_item_id: item.work_item_id }, queued, applicability.waits)
+    );
+  }
+  return applicability.applies ? { applies: true } : { applies: false, why: applicability.why };
+}
+var queuedConditionSkip = (workflow, item, queued, why) => ({
+  type: "step_skip_decided",
+  work_item_id: item.work_item_id,
+  ...atStep(workflow, queued.stage, queued.step),
+  accepted: true,
+  by: "condition",
+  why,
+  ...ownPosition(item),
+  redo: true
+});
+function queueConditionSkipsOf(state) {
+  return Object.values(state.workItems).flatMap((item) => {
+    if (item.status !== "active" || !item.redo?.length) return [];
+    const workflow = findVersion(state, item.workflow_version);
+    if (!workflow) return [];
+    const labels = labelValuesOf(workflow, item.labels);
+    return queueOf(workflow, item).flatMap((queued) => {
+      const applicability = applicabilityOf(workflow, queued.stage, queued.step, labels);
+      return applicability.applies === false ? [queuedConditionSkip(workflow, item, queued, applicability.why)] : [];
+    });
+  });
+}
+function handInRedo(state, workflow, unlabelled, head, args, captureTraces, patch) {
+  const item = withLabels(unlabelled, patch);
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, head, patch)] : [];
+  const current = judgeQueuedStep(workflow, item, head, "gate");
+  if (!current.applies) {
+    return {
+      events: [...reported, queuedConditionSkip(workflow, item, head, current.why)],
+      answer: { no_longer_applies: `${current.why[0].toUpperCase()}${current.why.slice(1)}`, stage: head.stage, step: head.step, redo: true, ...ownPosition(item), session_done: false, note: `Step ${head.stage}.${head.step} no longer applies, so it leaves the redo queue: the hand-in was not kept.` }
+    };
+  }
+  const step = stepAt(workflow, head.stage, head.step);
+  const gate = gateOfQueued(workflow, head);
+  if (gate === "owner" && args.self_check.length > 0) throw new Refused(`The redo of step ${head.stage}.${head.step} has an Owner gate: Owner judges it. Hand it in with no self_check_report, and with text saying what Owner should look at.`);
+  const checkedRules = args.self_check.map((check2) => check2.rule);
+  const missingRules = gate === "owner" ? [] : step.rules.filter((ruleRef) => !checkedRules.includes(ruleRef));
+  const unreferencedRules = checkedRules.filter((ruleRef) => !step.rules.includes(ruleRef));
+  if (missingRules.length || unreferencedRules.length || new Set(checkedRules).size !== checkedRules.length) {
+    throw new Refused(
+      `The gate of work step ${head.stage}.${head.step} references ${step.rules.length ? step.rules.join(", ") : "no rules"}. Give exactly one self check per referenced rule.` + (missingRules.length ? ` Missing: ${missingRules.join(", ")}.` : "") + (unreferencedRules.length ? ` Not referenced: ${unreferencedRules.join(", ")}.` : "")
+    );
+  }
+  const submitted = {
+    type: "gate_submitted",
+    work_item_id: item.work_item_id,
+    ...atStep(workflow, head.stage, head.step),
+    gate,
+    self_check: args.self_check,
+    text: args.text,
+    ...captureTraces.length ? { capture_traces: [...captureTraces] } : {},
+    redo: true
+  };
+  if (gate !== "self") {
+    return {
+      events: [...reported, submitted],
+      answer: { verdict: "pending", gate, stage: head.stage, step: head.step, redo: true, note: gate === "owner" ? "Owner decides this gate of the redo in Owner's own words. Drillmaster reads Owner's answer when work_item_status is called." : "Drillmaster is judging this gate of the redo. Check work_item_status." }
+    };
+  }
+  const failedCheck = args.self_check.find((check2) => !check2.accepted);
+  const verdict = {
+    type: "gate_verdict",
+    work_item_id: item.work_item_id,
+    ...atStep(workflow, head.stage, head.step),
+    accepted: !failedCheck,
+    by: "agent",
+    why: failedCheck ? `Self check failed: ${failedCheck.evidence}` : "Self check passed.",
+    rule: failedCheck?.rule ?? null,
+    ...ownPosition(item),
+    redo: true
+  };
+  return {
+    events: [...reported, submitted, verdict],
+    answer: { verdict: failedCheck ? "rejected" : "accepted", by: "agent", rule: failedCheck?.rule ?? null, why: verdict.why, stage: head.stage, step: head.step, redo: true, ...ownPosition(item), session_done: false }
+  };
+}
+function skipQueuedStep(state, workflow, unlabelled, queued, args, patch) {
+  if (unlabelled.pending_skip) throw new Refused(`A skip of step ${unlabelled.pending_skip.stage}.${unlabelled.pending_skip.step} is already waiting for a decision.`);
+  if (unlabelled.pending_gate?.step_guid === queued.guid && !unlabelled.pending_gate.review_failed) throw new Refused(`The ${unlabelled.pending_gate.gate} gate of step ${queued.stage}.${queued.step} is pending. Wait for its verdict (work_item_status).`);
+  const item = withLabels(unlabelled, patch);
+  const reported = patch.length ? [labelsReportedEvent(workflow, item.work_item_id, queued, patch)] : [];
+  const current = judgeQueuedStep(workflow, item, queued, "skip");
+  if (!current.applies) {
+    return {
+      events: [...reported, queuedConditionSkip(workflow, item, queued, current.why)],
+      answer: { skip: "accepted", by: "condition", why: current.why, stage: queued.stage, step: queued.step, redo: true, ...ownPosition(item), session_done: false }
+    };
+  }
+  const agents = queued.entry.by === "agent";
+  const requested = { type: "step_skip_requested", work_item_id: item.work_item_id, ...atStep(workflow, queued.stage, queued.step), decided_by: agents ? "self" : "drillmaster", why: args.why, redo: true };
+  if (!agents) {
+    return {
+      events: [...reported, requested],
+      answer: { skip: "pending", decided_by: "drillmaster", stage: queued.stage, step: queued.step, redo: true, note: `A ${queued.entry.by === "owner" ? "Owner" : "Drillmaster"} gate put step ${queued.stage}.${queued.step} in the redo queue, so Drillmaster judges whether it can leave.` }
+    };
+  }
+  const decided = { type: "step_skip_decided", work_item_id: item.work_item_id, ...atStep(workflow, queued.stage, queued.step), accepted: true, by: "agent", why: args.why, ...ownPosition(item), redo: true };
+  return {
+    events: [...reported, requested, decided],
+    answer: { skip: "accepted", by: "agent", why: args.why, stage: queued.stage, step: queued.step, redo: true, ...ownPosition(item), session_done: false }
+  };
+}
+function queuedByGateOf(state, item, at) {
+  const queued = queuedStepOf(workflowOfWorkItem(state, item), item, at);
+  return queued && queued.entry.by !== "agent" ? queued : void 0;
+}
+function redoneSince(item, stepGuid) {
+  const arrived = item.positions.findLast((position) => !position.for_step && position.step_guid === stepGuid)?.at ?? "";
+  return [...new Set((item.redone ?? []).filter((redone) => redone.at >= arrived).map((redone) => redone.step_guid))];
 }
 
 // src/core/review.ts
@@ -22247,12 +22593,16 @@ function buildGatePrompt(workflow, item, submission, events) {
   const earlierReportLines = itemEvents.filter((event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "gate_verdict") && event.id !== submission.id).map((event) => `- ${JSON.stringify(event)}`);
   const traces = itemEvents.filter((event) => event.type === "work_trace");
   const shownTraces = traces.slice(-MAX_TRACES_IN_PROMPT);
+  const redone = redoneSince(item, submission.step_guid ?? null).map((guid3) => {
+    const at = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid3);
+    return at ? `- ${at.stage.n}.${at.step.n} "${at.step.name}"` : `- ${guid3}`;
+  });
   return [
     "You are Drillmaster, a drill sergeant trained in agile. You trust Agent, but you verify:",
     "judge the work report against the rules, and check it against the work traces, which record",
     "what Agent actually did, independent of Agent.",
     "",
-    `Work item ${item.work_item_id} (${item.issue}). Drillmaster gate of work step ${submission.stage}.${submission.step}: "${step.name}".`,
+    `Work item ${item.work_item_id} (${item.issue}). Drillmaster gate of work step ${submission.stage}.${submission.step}: "${step.name}".${submission.redo ? " The work item does this step again, in a redo." : ""}`,
     ...item.description ? [`What the work item is about: ${item.description}`] : [],
     `The stage's purpose: ${stageOfStep(workflow, step.guid)?.purpose || "not stated"}`,
     `The work step's instruction to Agent: ${step.instruction || "not stated"}`,
@@ -22267,12 +22617,17 @@ function buildGatePrompt(workflow, item, submission, events) {
     "Agent's earlier work reports and verdicts on this work item:",
     ...earlierReportLines.length ? earlierReportLines : ["- none"],
     "",
+    "Steps the work item redid since it last got to this step:",
+    ...redone.length ? redone : ["- none"],
+    "",
     `Work traces (${shownTraces.length} of ${traces.length}, most recent last):`,
     ...shownTraces.length ? shownTraces.map(formatTraceLine) : ["- none"],
     "",
     "Answer with JSON only, no prose around it:",
-    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>"}',
-    "Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule."
+    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>", "redo": ["<an earlier step to do again, e.g. 1.2>"], "missing_redo": ["<an earlier step the text required to redo, e.g. 1.2>"]}',
+    "Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule.",
+    "Leave out redo and missing_redo unless you reject. To have Agent do earlier steps again, reject with redo: only steps before this one. A rejection never sends the work item back; the redo queue does those steps, then Agent hands this step in again.",
+    "When the step's text (or an earlier step's) requires a redo of earlier steps in a case that holds here, and the list of redone steps above does not show it, reject with missing_redo naming those steps; it needs no rule."
   ].join("\n");
 }
 var stageOfStep = (workflow, guid3) => workflow.stages.find((stage) => stage.steps.some((step) => step.guid === guid3));
@@ -22280,6 +22635,26 @@ var SKIP_REVIEW_KIND = "skip";
 function buildSkipPrompt(workflow, item, request, events) {
   const step = stepAt(workflow, request.stage, request.step);
   const traces = events.filter((event) => event.type === "work_trace" && event.work_item_id === item.work_item_id).slice(-MAX_TRACES_IN_PROMPT);
+  if (request.redo) {
+    const verdict = events.findLast((event) => event.type === "gate_verdict" && event.work_item_id === item.work_item_id && event.redo_steps?.some((redone) => redone.step_guid === request.step_guid));
+    return [
+      "You are Drillmaster. A gate asked this work item to do an earlier step again (a redo). Agent asks to leave that redo out.",
+      "Approve only when the redo is not needed any more, judged by why the gate asked for it, what the work item is about and what Agent did since. Otherwise reject it, and say why.",
+      "Check every claim in Agent's reason against the work traces. Reject a claim that has nothing behind it in the traces, and say which claim.",
+      "",
+      `Work item ${item.work_item_id} (${item.issue}): ${item.description || "no description"}`,
+      `Step ${request.stage}.${request.step} "${step.name}": ${step.instruction || "no instruction"}`,
+      `Why the gate asked for the redo: ${verdict?.type === "gate_verdict" ? verdict.why : "not recorded"}`,
+      "",
+      `Agent's reason: ${request.why}`,
+      "",
+      `Work traces (${traces.length}, most recent last):`,
+      ...traces.length ? traces.map(formatTraceLine) : ["- none"],
+      "",
+      "Answer with JSON only:",
+      '{"accepted": true|false, "why": "<one or two sentences>"}'
+    ].join("\n");
+  }
   return [
     "You are Drillmaster. The workflow marks this work step as skippable, with you deciding. Agent asks to skip it for this work item.",
     "Approve when the step is not needed for this work item, judged by what the work item is about and what Agent did. Otherwise reject it, and say why.",
@@ -22317,14 +22692,37 @@ function readGateAnswer(workflow, submission, answer) {
     throw new InvalidAnswer(`Drillmaster's answer is not a verdict: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`);
   }
   const step = stepAt(workflow, submission.stage, submission.step);
+  const redo = earlierStepsOf(workflow, submission, gateAnswer.redo, "redo");
+  const missingRedo = earlierStepsOf(workflow, submission, gateAnswer.missing_redo, "missing_redo");
+  if (gateAnswer.accepted && (redo.length || missingRedo.length)) throw new InvalidAnswer("An accepting verdict asks for no redo: redo and missing_redo go with a rejection (accepted false).");
   const citedRule = typeof gateAnswer.rule === "string" && step.rules.includes(gateAnswer.rule) ? gateAnswer.rule : null;
-  if (!gateAnswer.accepted && step.rules.length > 0 && !citedRule) {
+  if (!gateAnswer.accepted && step.rules.length > 0 && !citedRule && !missingRedo.length) {
     throw new InvalidAnswer(`A rejection must cite one of the referenced rules (${step.rules.join(", ")}).`);
   }
   if (gateAnswer.accepted) {
     return { verdict: { accepted: true, why: gateAnswer.why, rule: citedRule, ...nextPosition(workflow, submission.stage, submission.step) } };
   }
-  return { verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: { stage: submission.stage, step: submission.step }, done: false } };
+  return {
+    verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: { stage: submission.stage, step: submission.step }, done: false },
+    ...redo.length ? { redo } : {},
+    ...missingRedo.length ? { missing_redo: missingRedo } : {}
+  };
+}
+function earlierStepsOf(workflow, submission, named, field) {
+  if (named === void 0 || named === null) return [];
+  if (!Array.isArray(named) || named.some((entry) => typeof entry !== "string")) throw new InvalidAnswer(`\`${field}\` is a list of steps, such as ["1.2"].`);
+  return [
+    ...new Set(
+      named.map((entry) => {
+        const name = entry.trim().replace(/^step\s+/i, "");
+        const position = stepPosition(name);
+        if (!position || !stepAt(workflow, position.stage, position.step)) throw new InvalidAnswer(`\`${field}\` names "${entry}", which is not a step of workflow ${workflow.version}.`);
+        const before = position.stage < submission.stage || position.stage === submission.stage && position.step < submission.step;
+        if (!before) throw new InvalidAnswer(`\`${field}\` names step ${name}, which is not before the judged step ${submission.stage}.${submission.step}: only earlier steps can be redone.`);
+        return name;
+      })
+    )
+  ];
 }
 var OWNER_WORDS_REVIEW_KIND = "owner_words";
 var MAX_QUOTE_LENGTH = 200;
@@ -22351,6 +22749,8 @@ function buildOwnerWordsPrompt(questions) {
     "  An abandon of a work item is accepted when Owner said to abandon, drop or close out that work item, whatever",
     "  Agent's reason says: it is Owner's call, and you don't weigh it. A line marked as said in another session counts",
     "  only when it shows which work item it means: it names it, or it answers Agent's question just before it that named it.",
+    "  A redo gate (redo_gate) is accepted when Owner asked for, or agreed to, the stricter gate for that redo. A step out of",
+    "  the redo queue (redo_remove) is accepted when Owner said the step need not be done again.",
     `- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don't skip it", "change`,
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. A',
     "  drop Owner did not ask for is rejected, and so is an abandon Owner did not ask for or said no to.",
@@ -22369,7 +22769,7 @@ function buildOwnerWordsPrompt(questions) {
         (line) => line.by === "owner" ? [
           `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
           ...line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : "before any step"}, before the work item reached this step)`] : [],
-          ...question.kind === "item_abandon" ? [line.on_item ? "  (said in a session on this work item)" : "  (said in another session: it counts only when it shows which work item it means)"] : [],
+          ...question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove" ? [line.on_item ? "  (said in a session on this work item)" : "  (said in another session: it counts only when it shows which work item it means)"] : [],
           ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
         ] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
       ),
@@ -22380,7 +22780,8 @@ function buildOwnerWordsPrompt(questions) {
     "Leave out of both lists a question Owner said nothing about.",
     "",
     "Answer with JSON only:",
-    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "why": "<one sentence>"}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`
+    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, e.g. 1.2>"]}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`,
+    "At an Owner gate, when Owner rejects and asks for earlier steps to be done again, list them in redo (only steps the question lists as earlier). Leave redo out otherwise."
   ].join("\n");
 }
 function whyInAdvanceDoesNotCount(asked, decision) {
@@ -22417,7 +22818,9 @@ function readOwnerWordsAnswer(questions, answer) {
     seen.add(asked.key);
     const verbatim = typeof candidate.quote === "string" && candidate.quote.trim() !== "" && words.words.includes(candidate.quote.trim());
     const quote = verbatim ? candidate.quote.trim() : words.words;
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim }];
+    const earlier = asked.question.kind === "owner_gate" ? asked.question.earlier_steps ?? [] : [];
+    const redo = decision === "rejected" && Array.isArray(candidate.redo) ? [...new Set(candidate.redo.filter((step) => typeof step === "string").map((step) => step.trim().replace(/^step\s+/i, "")).filter((step) => earlier.includes(step)))] : [];
+    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...redo.length ? { redo } : {} }];
   });
 }
 var MAX_UNDECIDED_WHY_LENGTH = 600;
@@ -22541,7 +22944,7 @@ function partsOfReplies(state, sessionId, replies) {
     const closedAt = item?.closed_at ?? null;
     const closed = closedAt !== null && reply.at >= closedAt;
     const position = item ? positionAt(item, reply.at) : void 0;
-    const stepGuid = position && position.stage !== null ? position.step_guid : null;
+    const stepGuid = position?.for_step ?? (position && position.stage !== null ? position.step_guid : null);
     const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid);
     if (!part) {
       parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, usage: [bucketOfReply(reply)] });
@@ -22889,7 +23292,7 @@ function isPublishMoment(event) {
   switch (event.type) {
     case "gate_verdict":
     case "step_skip_decided":
-      return event.accepted && (event.done || event.next.stage !== event.stage);
+      return event.accepted && (event.redo === true || event.done || event.next.stage !== event.stage);
     case "project_initialized":
     case "workflow_changed":
     case "retrospective_ran":
@@ -22903,6 +23306,7 @@ function isPublishMoment(event) {
     case "stage_noted":
     case "stage_advised":
     case "work_item_updated":
+    case "redo_queued":
     case "work_item_edited":
     case "change_staged":
     case "stage_rebased":
@@ -24690,13 +25094,6 @@ export {
   costOfBucket,
   wordsOfTrace,
   ownerWordsIn,
-  parseCondition,
-  labelsOf,
-  conditionText,
-  conditionInWords,
-  describeLabelsOf,
-  mapLabels,
-  renameLabel,
   OLD_TOOL_NAMES,
   isOldToolName,
   currentToolName,
@@ -24714,6 +25111,13 @@ export {
   stepGuidAt,
   newGuid,
   guidFromSeed,
+  parseCondition,
+  labelsOf,
+  conditionText,
+  conditionInWords,
+  describeLabelsOf,
+  mapLabels,
+  renameLabel,
   labelsOfInputs,
   toSemver,
   bumpVersion,
@@ -24804,6 +25208,15 @@ export {
   itemLine,
   summaryOf,
   deliverWorkItem,
+  queueOf,
+  redoHeadOf,
+  workingStepOf,
+  redoStepsOf,
+  planRedo,
+  gateOfQueued,
+  queueConditionSkipsOf,
+  queuedByGateOf,
+  redoneSince,
   GATE_REVIEW_KIND,
   buildGatePrompt,
   SKIP_REVIEW_KIND,

@@ -232,7 +232,7 @@ A sub-item is part of the item above it. It has the same status square.
 
 ### Redo
 
-- 🟧 **D8. `work_item_redo({token, steps, why, gate?})`** puts steps in the queue of the item.
+- 🟩 **D8. `work_item_redo({token, steps, why, gate?})`** puts steps in the queue of the item.
   - `steps` names steps or stages, for example "3.2" or "stage 2". A stage means all its steps
     before the item.
   - Agent can put only steps before the own step of the item in the queue. An item that is ready
@@ -252,7 +252,7 @@ A sub-item is part of the item above it. It has the same status square.
   - It writes `redo_queued`: the steps (GUID, name and number), the gate, who asked (Agent, or the
     gate verdict of D11), why, and the own step of the item.
   - A redo that Owner asks for in the chat is put in the queue by Agent. It counts as Agent's.
-- 🟧 **D9. The queue.** The item does the queue immediately, in the order of the workflow.
+- 🟩 **D9. The queue.** The item does the queue immediately, in the order of the workflow.
   - The state keeps the head as `redo_head` (a GUID). The head stays the head until it is done.
     Then the next head is the first queued step in the order of the workflow.
   - A gate at the head can reject with a redo (D11). Then the first new queued step becomes the
@@ -271,7 +271,7 @@ A sub-item is part of the item above it. It has the same status square.
     `workItemPage.ts`) does not count a redo position as a visit of the redone step.
   - The answer shows the redone step in full, then the next step, and at the end the own step
     again.
-- 🟧 **D10. Each redone step has its own gate**, with its current text and rules.
+- 🟩 **D10. Each redone step has its own gate**, with its current text and rules.
   - The gate type is the type from D8. An Owner gate comes to Owner again (Q2). Only words that
     Owner said after the step was queued count. The window of a queued step opens at its queueing
     event or at the event whose fold made it the head (an accepting verdict or skip, or an
@@ -286,7 +286,7 @@ A sub-item is part of the item above it. It has the same status square.
     queue, if it is still there. It
     sets the next head, and records the next active step in `positions`.
   - A redone gate is a publish moment (`isPublishMoment`), as each gate is.
-- 🟧 **D11. A gate can reject with a redo** (Q3).
+- 🟩 **D11. A gate can reject with a redo** (Q3).
   - A Drillmaster gate or an Owner gate can reject and give steps to redo. The steps must be before
     the judged step.
   - The verdict is a rejection (`accepted: false`) with the field `redo`. It is never an accept.
@@ -307,7 +307,7 @@ A sub-item is part of the item above it. It has the same status square.
   - Q3 ("a redo that Owner asks for in the chat counts as Agent's") applies only when no Owner
     gate waits.
   - A rejection that names `missing_redo` (D14) needs no rule. `readGateAnswer` allows it.
-- 🟧 **D12. The item cannot leave its own step while the queue has steps.** A hand-in or a skip of
+- 🟩 **D12. The item cannot leave its own step while the queue has steps.** A hand-in or a skip of
   the own step is refused. A delivery is refused. The refusal names the steps in the queue. An item
   that is ready to deliver can also get a redo.
   - When the `if` of the own step becomes false, the item moves on as today. The queue stays.
@@ -514,7 +514,7 @@ We write each test before the code that it checks.
   that was accepted before 0.29.0 stays passed, and the item stays where it was. Only the legacy
   folder reads the old forms: a check finds no other use of the removed names, `OWNER_APPROVED_ONCE`
   included.
-- 🟧 **T7. Redo**: each refusal of D8; the head and the order; the own stage and step do not
+- 🟩 **T7. Redo**: each refusal of D8; the head and the order; the own stage and step do not
   change; a rejected redo; an Owner gate is asked again, and the old yes does not count; a gate
   override that is lower, equal, and higher (refused without Owner's words); the hand-in, skip
   and delivery of the own step are refused; a queued step whose `if` becomes false; the `if` of
@@ -524,14 +524,14 @@ We write each test before the code that it checks.
   the head leaves at once when its `if` becomes false; Owner's words make the gate
   higher (`redo_gate`); the time and the cost go to the own step; Owner's words between
   `redo_queued` and the first trace count.
-- 🟧 **T8. A gate rejects with a redo**: from a Drillmaster gate and from an Owner gate; a step
+- 🟩 **T8. A gate rejects with a redo**: from a Drillmaster gate and from an Owner gate; a step
   that is not before the judged step is refused; it counts as a rejection; Owner's words at an
   Owner gate name steps; a `missing_redo` rejection without a rule; a redo-reject at the head
   makes the new step the head.
 - 🟧 **T9. Leaving the queue**: Agent removes its own step, also one that is not the head;
   Drillmaster judges a step from a gate; Owner's words remove a step (`redo_remove`); a goto clears
   the queue.
-- 🟧 **T10. A step text requires a redo**: the gate prompt lists the redone steps; a rejection with
+- 🟩 **T10. A step text requires a redo**: the gate prompt lists the redone steps; a rejection with
   `missing_redo` and no rule.
 - 🟧 **T11. Goto**: back and forward; with a queue, which is cleared; with a waiting hand-in; Owner
   approves again after a goto back; no words; words for a different step; words in a different

@@ -487,6 +487,41 @@ export interface WorkItemUpdateTold extends EventEnvelope {
 
 export type SkipDecider = 'self' | 'drillmaster' | 'owner'
 
+/** A step of a redo (round 33, D8): by its GUID, with its number and name when it was queued. */
+export interface RedoStep {
+  stage: number
+  step: number
+  step_guid: string
+  name: string
+}
+
+/** The gate of a step, by type. A redo can set a lower one (D8): self is 1, Drillmaster is 2, Owner is 3. */
+export type GateType = 'self' | 'drillmaster' | 'owner'
+
+/**
+ * Agent put earlier steps of the work item in its redo queue (round 33, D8): work_item_redo, also for a
+ * redo Owner asked for in chat. The item does them before it leaves its own step. It has an effect only
+ * when its own-step GUID and its envelope version agree with the item in the fold (D4).
+ */
+export interface RedoQueued extends EventEnvelope {
+  type: 'redo_queued'
+  work_item_id: string
+  /** The steps put in the queue, in the order of the workflow. */
+  steps: RedoStep[]
+  /** The gate type of the queued steps; null: each step uses its own gate. */
+  gate: GateType | null
+  /** Who asked: Agent (also for a redo Owner asked for in chat). A gate's redo is in its verdict (D11). */
+  by: 'agent'
+  why: string
+  /** The own step of the item; null when the item is ready to deliver. */
+  own_step_guid: string | null
+  /** The steps of the call that were not put in the queue, and why: their `if` is false, or they are in it. */
+  not_queued?: { step: string; why: string }[]
+  /** Owner's words that made the gate higher (`redo_gate`): their event, and short. */
+  owner_words?: string
+  quote?: string
+}
+
 export interface StepSkipRequested extends EventEnvelope {
   type: 'step_skip_requested'
   work_item_id: string
@@ -495,6 +530,8 @@ export interface StepSkipRequested extends EventEnvelope {
   step_guid?: string
   decided_by: SkipDecider
   why: string
+  /** Since 0.29.0: a skip of a step in the redo queue, which takes it out of the queue (D13). */
+  redo?: true
 }
 
 export interface StepSkipDecided extends EventEnvelope {
@@ -514,6 +551,8 @@ export interface StepSkipDecided extends EventEnvelope {
   done: boolean
   /** Since 0.29.0: the step_skip_requested it decides; it has an effect only while that skip waits (D4). */
   submitted_event?: string
+  /** Since 0.29.0: the decision on a step of the redo queue (D10, D13); it moves nothing. */
+  redo?: true
 }
 
 export interface SessionBound extends EventEnvelope {
@@ -594,6 +633,8 @@ export interface GateSubmitted extends EventEnvelope {
   capture_traces?: string[]
   /** From 0.15: files that show the result, stored under the event. */
   artifacts?: Artifact[]
+  /** Since 0.29.0: a hand-in of the head of the redo queue (D10); `gate` is the type the redo gave it. */
+  redo?: true
 }
 
 export interface InputAnswer {
@@ -644,6 +685,12 @@ export interface GateVerdict extends EventEnvelope {
   done: boolean
   /** Since 0.29.0: the gate_submitted it judges; it has an effect only while that hand-in waits (D4). */
   submitted_event?: string
+  /** Since 0.29.0: the verdict on a step of the redo queue (D10); it moves nothing. */
+  redo?: true
+  /** Since 0.29.0: a rejection that asks for a redo of earlier steps (D11): the fold puts them in the queue. */
+  redo_steps?: RedoStep[]
+  /** Since 0.29.0: a rejection because the step text required a redo that was not done (D14). */
+  missing_redo?: string[]
 }
 
 export interface ReviewFailed extends EventEnvelope {
@@ -827,6 +874,7 @@ export type DrillmasterEvent =
   | WorkItemResumed
   | WorkItemUpdated
   | WorkItemUpdateTold
+  | RedoQueued
   | StepSkipRequested
   | StepSkipDecided
   | SessionBound

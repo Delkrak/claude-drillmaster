@@ -2,8 +2,9 @@ import type { DrillmasterEvent, GateSubmitted, LabelsChecked, LabelsNeeded, Posi
 import { sameKey, startKeyOf } from './issueKey.js'
 import { namesStepInFull, type OwnerWords } from './ownerWords.js'
 import type { ChatDecision, OwnerQuestion } from './questions.js'
+import { stepPosition } from './refs.js'
 import type { WorkItemState } from './state.js'
-import { nextPosition, stepAt } from './work.js'
+import { nextPosition, redoneSince, stepAt } from './work.js'
 import { findRule, type WorkflowDocument } from './workflow.js'
 
 export const GATE_REVIEW_KIND = 'gate'
@@ -14,6 +15,10 @@ export interface GateAnswer {
   accepted: boolean
   why: string
   rule: string | null
+  /** A rejection that asks Agent to redo earlier steps (round 33, D11), as "1.2". */
+  redo?: string[]
+  /** A rejection because the step text required a redo that was not done (D14), as "1.2". */
+  missing_redo?: string[]
 }
 
 const formatCaptures = (trace: WorkTrace) =>
@@ -34,13 +39,18 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     .map((event) => `- ${JSON.stringify(event)}`)
   const traces = itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace')
   const shownTraces = traces.slice(-MAX_TRACES_IN_PROMPT)
+  // The steps redone since the item last got to this step (round 33, D14).
+  const redone = redoneSince(item, submission.step_guid ?? null).map((guid) => {
+    const at = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid)
+    return at ? `- ${at.stage.n}.${at.step.n} "${at.step.name}"` : `- ${guid}`
+  })
 
   return [
     'You are Drillmaster, a drill sergeant trained in agile. You trust Agent, but you verify:',
     'judge the work report against the rules, and check it against the work traces, which record',
     'what Agent actually did, independent of Agent.',
     '',
-    `Work item ${item.work_item_id} (${item.issue}). Drillmaster gate of work step ${submission.stage}.${submission.step}: "${step.name}".`,
+    `Work item ${item.work_item_id} (${item.issue}). Drillmaster gate of work step ${submission.stage}.${submission.step}: "${step.name}".${submission.redo ? ' The work item does this step again, in a redo.' : ''}`,
     ...(item.description ? [`What the work item is about: ${item.description}`] : []),
     `The stage's purpose: ${stageOfStep(workflow, step.guid)?.purpose || 'not stated'}`,
     `The work step's instruction to Agent: ${step.instruction || 'not stated'}`,
@@ -55,12 +65,17 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     "Agent's earlier work reports and verdicts on this work item:",
     ...(earlierReportLines.length ? earlierReportLines : ['- none']),
     '',
+    'Steps the work item redid since it last got to this step:',
+    ...(redone.length ? redone : ['- none']),
+    '',
     `Work traces (${shownTraces.length} of ${traces.length}, most recent last):`,
     ...(shownTraces.length ? shownTraces.map(formatTraceLine) : ['- none']),
     '',
     'Answer with JSON only, no prose around it:',
-    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>"}',
+    '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>", "redo": ["<an earlier step to do again, e.g. 1.2>"], "missing_redo": ["<an earlier step the text required to redo, e.g. 1.2>"]}',
     'Reject when any referenced rule is not met or the evidence is not backed by the work traces, and cite that rule.',
+    'Leave out redo and missing_redo unless you reject. To have Agent do earlier steps again, reject with redo: only steps before this one. A rejection never sends the work item back; the redo queue does those steps, then Agent hands this step in again.',
+    "When the step's text (or an earlier step's) requires a redo of earlier steps in a case that holds here, and the list of redone steps above does not show it, reject with missing_redo naming those steps; it needs no rule.",
   ].join('\n')
 }
 
@@ -72,6 +87,27 @@ export const SKIP_REVIEW_KIND = 'skip'
 export function buildSkipPrompt(workflow: WorkflowDocument, item: WorkItemState, request: StepSkipRequested, events: readonly DrillmasterEvent[]) {
   const step = stepAt(workflow, request.stage, request.step)!
   const traces = events.filter((event): event is WorkTrace => event.type === 'work_trace' && event.work_item_id === item.work_item_id).slice(-MAX_TRACES_IN_PROMPT)
+  // A step a gate put in the redo queue (round 33, D13): Agent asks to leave its redo out.
+  if (request.redo) {
+    const verdict = events.findLast((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id && event.redo_steps?.some((redone) => redone.step_guid === request.step_guid))
+    return [
+      'You are Drillmaster. A gate asked this work item to do an earlier step again (a redo). Agent asks to leave that redo out.',
+      'Approve only when the redo is not needed any more, judged by why the gate asked for it, what the work item is about and what Agent did since. Otherwise reject it, and say why.',
+      "Check every claim in Agent's reason against the work traces. Reject a claim that has nothing behind it in the traces, and say which claim.",
+      '',
+      `Work item ${item.work_item_id} (${item.issue}): ${item.description || 'no description'}`,
+      `Step ${request.stage}.${request.step} "${step.name}": ${step.instruction || 'no instruction'}`,
+      `Why the gate asked for the redo: ${verdict?.type === 'gate_verdict' ? verdict.why : 'not recorded'}`,
+      '',
+      `Agent's reason: ${request.why}`,
+      '',
+      `Work traces (${traces.length}, most recent last):`,
+      ...(traces.length ? traces.map(formatTraceLine) : ['- none']),
+      '',
+      'Answer with JSON only:',
+      '{"accepted": true|false, "why": "<one or two sentences>"}',
+    ].join('\n')
+  }
   return [
     'You are Drillmaster. The workflow marks this work step as skippable, with you deciding. Agent asks to skip it for this work item.',
     'Approve when the step is not needed for this work item, judged by what the work item is about and what Agent did. Otherwise reject it, and say why.',
@@ -111,15 +147,41 @@ export function readGateAnswer(workflow: WorkflowDocument, submission: GateSubmi
     throw new InvalidAnswer(`Drillmaster's answer is not a verdict: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
   }
   const step = stepAt(workflow, submission.stage, submission.step)!
+  const redo = earlierStepsOf(workflow, submission, gateAnswer.redo, 'redo')
+  const missingRedo = earlierStepsOf(workflow, submission, gateAnswer.missing_redo, 'missing_redo')
+  if (gateAnswer.accepted && (redo.length || missingRedo.length)) throw new InvalidAnswer('An accepting verdict asks for no redo: redo and missing_redo go with a rejection (accepted false).')
   const citedRule = typeof gateAnswer.rule === 'string' && step.rules.includes(gateAnswer.rule) ? gateAnswer.rule : null
-  if (!gateAnswer.accepted && step.rules.length > 0 && !citedRule) {
+  // A rejection that names a missing redo needs no rule (D14).
+  if (!gateAnswer.accepted && step.rules.length > 0 && !citedRule && !missingRedo.length) {
     throw new InvalidAnswer(`A rejection must cite one of the referenced rules (${step.rules.join(', ')}).`)
   }
   if (gateAnswer.accepted) {
     return { verdict: { accepted: true, why: gateAnswer.why, rule: citedRule, ...nextPosition(workflow, submission.stage, submission.step) } }
   }
   // A rejection keeps the item at the judged step: a gate never sends it back (round 33, D11).
-  return { verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: { stage: submission.stage, step: submission.step }, done: false } }
+  return {
+    verdict: { accepted: false, why: gateAnswer.why, rule: citedRule, next: { stage: submission.stage, step: submission.step }, done: false },
+    ...(redo.length ? { redo } : {}),
+    ...(missingRedo.length ? { missing_redo: missingRedo } : {}),
+  }
+}
+
+/** The steps a gate answer names, as "1.2": each a step of the workflow before the judged step, else the answer is refused (D11). */
+function earlierStepsOf(workflow: WorkflowDocument, submission: { stage: number; step: number }, named: unknown, field: string): string[] {
+  if (named === undefined || named === null) return []
+  if (!Array.isArray(named) || named.some((entry) => typeof entry !== 'string')) throw new InvalidAnswer(`\`${field}\` is a list of steps, such as ["1.2"].`)
+  return [
+    ...new Set(
+      (named as string[]).map((entry) => {
+        const name = entry.trim().replace(/^step\s+/i, '')
+        const position = stepPosition(name)
+        if (!position || !stepAt(workflow, position.stage, position.step)) throw new InvalidAnswer(`\`${field}\` names "${entry}", which is not a step of workflow ${workflow.version}.`)
+        const before = position.stage < submission.stage || (position.stage === submission.stage && position.step < submission.step)
+        if (!before) throw new InvalidAnswer(`\`${field}\` names step ${name}, which is not before the judged step ${submission.stage}.${submission.step}: only earlier steps can be redone.`)
+        return name
+      }),
+    ),
+  ]
 }
 
 export const OWNER_WORDS_REVIEW_KIND = 'owner_words'
@@ -156,6 +218,8 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     '  An abandon of a work item is accepted when Owner said to abandon, drop or close out that work item, whatever',
     "  Agent's reason says: it is Owner's call, and you don't weigh it. A line marked as said in another session counts",
     '  only when it shows which work item it means: it names it, or it answers Agent\'s question just before it that named it.',
+    '  A redo gate (redo_gate) is accepted when Owner asked for, or agreed to, the stricter gate for that redo. A step out of',
+    '  the redo queue (redo_remove) is accepted when Owner said the step need not be done again.',
     '- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don\'t skip it", "change',
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. A',
     '  drop Owner did not ask for is rejected, and so is an abandon Owner did not ask for or said no to.',
@@ -175,7 +239,7 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
           ? [
               `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
               ...(line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : 'before any step'}, before the work item reached this step)`] : []),
-              ...(question.kind === 'item_abandon' ? [line.on_item ? '  (said in a session on this work item)' : '  (said in another session: it counts only when it shows which work item it means)'] : []),
+              ...(question.kind === 'item_abandon' || question.kind === 'redo_gate' || question.kind === 'redo_remove' ? [line.on_item ? '  (said in a session on this work item)' : '  (said in another session: it counts only when it shows which work item it means)'] : []),
               ...(line.used
                 ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
                 : []),
@@ -189,7 +253,8 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     'Leave out of both lists a question Owner said nothing about.',
     '',
     'Answer with JSON only:',
-    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "why": "<one sentence>"}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
+    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, e.g. 1.2>"]}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
+    'At an Owner gate, when Owner rejects and asks for earlier steps to be done again, list them in redo (only steps the question lists as earlier). Leave redo out otherwise.',
   ].join('\n')
 }
 
@@ -225,7 +290,7 @@ function askedBy<Question extends { key: string }>(questions: readonly Question[
   return partOf.length === 1 && questions.length === 1 ? partOf[0] : undefined
 }
 
-type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknown; quote?: unknown }
+type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknown; quote?: unknown; redo?: unknown }
 
 /**
  * The decisions that name a question asked and one of Owner's lines. An answer in the older form, a list of
@@ -248,7 +313,10 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
     seen.add(asked.key)
     const verbatim = typeof candidate.quote === 'string' && candidate.quote.trim() !== '' && words.words.includes(candidate.quote.trim())
     const quote = verbatim ? (candidate.quote as string).trim() : words.words
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim }]
+    // A redo only with an Owner gate's rejection, and only of the earlier steps it lists (round 33, D11).
+    const earlier = asked.question.kind === 'owner_gate' ? (asked.question.earlier_steps ?? []) : []
+    const redo = decision === 'rejected' && Array.isArray(candidate.redo) ? [...new Set(candidate.redo.filter((step): step is string => typeof step === 'string').map((step) => step.trim().replace(/^step\s+/i, '')).filter((step) => earlier.includes(step)))] : []
+    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...(redo.length ? { redo } : {}) }]
   })
 }
 

@@ -6,7 +6,13 @@ import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
 import { needsUpgradeNotice, upgradeHookLine } from './upgradeNotice.js'
-import { atStep, heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem } from './work.js'
+import { heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem, workingStepOf } from './work.js'
+
+/** The step a trace records: the working step, without its queue entry. */
+const workingPosition = (state: ProjectState, item: WorkItemState) => {
+  const { redo: _redo, ...position } = workingStepOf(state, item)
+  return position
+}
 
 export interface HookPayload {
   session_id?: string
@@ -179,7 +185,8 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
     type: 'work_trace',
     session_id: sessionId,
     work_item_id: workItemId,
-    ...(item ? atStep(workflowOfWorkItem(state, item), item.stage, item.step) : { stage: null, step: null }),
+    // A trace is at the step the item works on: the head of its redo queue, else its own step (round 33, D9).
+    ...(item ? workingPosition(state, item) : { stage: null, step: null }),
     hook: hookEvent,
   }
   if (payload.tool_name) {
