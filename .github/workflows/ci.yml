@@ -53,7 +53,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: npm test -- --shard=${{ strategy.job-index + 1 }}/${{ strategy.job-total }}
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   windows-node-22:
     # On main only: a PR runs Windows on Node 24.
@@ -75,7 +75,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
-      - run: npm test -- --shard=${{ strategy.job-index + 1 }}/${{ strategy.job-total }}
+      - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   measure:
     # Temporary (round 32, D7): removed once the results are in the plan.
