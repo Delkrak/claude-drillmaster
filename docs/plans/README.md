@@ -35,4 +35,4 @@ phase's commit when the phase is done, and the status below follows.
 | 29 | [round-29.md](round-29.md): token usage and cost per work item, for Agent and for Drillmaster (issue #69) | built (0.26.0), PR against #68's branch | |
 | 30 | [round-30.md](round-30.md): every stop is the server's own and waits for it to exit; a lock a killed git left is named (its repair is issue #76); the pin notice is kept (follow-ups to PR #70) | merged, PR #75 (0.26.1); tests that held only on a quiet machine, PR #81 (0.28.1); a late pin notice an import could lose, and two tests that failed on Windows CI, follow-up PR (0.28.2) | |
 | 31 | [round-31.md](round-31.md): everything Drillmaster records can be queried by Agent, for the retrospective (issue #74) and working time and tokens per step | built (0.27.0), PR stacked on #75 | |
-| 33 | [round-33.md](round-33.md): redo, goto and forced workflow upgrade for work items (issue #93) | being refined, waiting for Owner's approval | |
+| 33 | [round-33.md](round-33.md): redo, goto and forced workflow upgrade for work items (issue #93) | built (0.29.0), PR against main | b781436..0f1c6fa |

@@ -17,69 +17,69 @@ Owner's principle for this round is simplicity.
 
 ## Summary: what changes for Owner
 
-- 🟧 **Each open work item uses the newest workflow version.** The item moves to the new version
+- 🟩 **Each open work item uses the newest workflow version.** The item moves to the new version
   immediately. The item stays on its step. A step setting or a change setting does not control
   this.
-- 🟧 **An upgrade resets the active step.** A waiting hand-in or skip on that step is withdrawn.
+- 🟩 **An upgrade resets the active step.** A waiting hand-in or skip on that step is withdrawn.
   Agent hands in again with the new text.
-- 🟧 **Agent gets an upgrade notice.** The notice shows the new step and the redo advice of the new
+- 🟩 **Agent gets an upgrade notice.** The notice shows the new step and the redo advice of the new
   version.
-- 🟧 **New tool `work_item_redo`.** Agent puts earlier steps in a queue. The item must do these
+- 🟩 **New tool `work_item_redo`.** Agent puts earlier steps in a queue. The item must do these
   steps before it leaves its step. The stage and the step of the item do not change.
-- 🟧 **A gate can reject with a redo.** A Drillmaster gate or an Owner gate can ask for a redo of
+- 🟩 **A gate can reject with a redo.** A Drillmaster gate or an Owner gate can ask for a redo of
   earlier steps.
-- 🟧 **New tool `work_item_goto`.** It moves the item to a different step. It needs Owner's
+- 🟩 **New tool `work_item_goto`.** It moves the item to a different step. It needs Owner's
   permission.
-- 🟧 **The viewer and the log show all of this.**
-- 🟧 **Removed:** the step setting `update` and the change setting `open_items`.
+- 🟩 **The viewer and the log show all of this.**
+- 🟩 **Removed:** the step setting `update` and the change setting `open_items`.
 
 ## Questions and Owner's answers
 
 Owner answered all questions on 2026-12-21.
 
-- 🟧 **Q1. Question:** May a workflow change name the steps that open items must redo?
+- 🟩 **Q1. Question:** May a workflow change name the steps that open items must redo?
   **Answer:** Each new version gets one free-text field with redo advice. The upgrade notice gives
   this text to Agent. Drillmaster does not put steps in the queue. Drillmaster's review gives no
   warning about this. (D7)
-- 🟧 **Q2. Question:** A step that Agent redoes has an Owner gate. Does it come to Owner again?
+- 🟩 **Q2. Question:** A step that Agent redoes has an Owner gate. Does it come to Owner again?
   **Answer:** Yes. A redo can change the gate type: self is 1, Drillmaster is 2, Owner is 3. Agent
   or Drillmaster can only keep the gate or make it lower. Only Owner's words can make it higher.
   (D8, D10)
-- 🟧 **Q3. Question:** Who may remove a step from the redo queue?
+- 🟩 **Q3. Question:** Who may remove a step from the redo queue?
   **Answer:** Agent can remove the steps that Agent put in the queue. Drillmaster can remove all
   steps. A Drillmaster gate or an Owner gate can reject with a redo of earlier steps only. A redo
   that Owner asks for in the chat counts as Agent's. (D11, D13)
-- 🟧 **Q4. Question:** A hand-in or a skip waits when a new version comes. What happens to it?
+- 🟩 **Q4. Question:** A hand-in or a skip waits when a new version comes. What happens to it?
   **Answer:** An upgrade resets the active step only. The logs stay. The waiting hand-in or skip
   is withdrawn. Owner's old yes at the active step stays valid. (D3)
-- 🟧 **Q5. Question:** The new version removes the step of the item. Where does the item go?
+- 🟩 **Q5. Question:** The new version removes the step of the item. Where does the item go?
   **Answer:** The item goes back to the last completed step that both versions have. The item does
   that step again. With no such step, the item goes to the first step. (D2)
-- 🟧 **Q6. Question:** After a goto back, does the item do all the steps from the target again?
+- 🟩 **Q6. Question:** After a goto back, does the item do all the steps from the target again?
   **Answer:** Yes. Owner approves the Owner gates again. (D15)
-- 🟧 **Q7. Question:** How does a redo count in the measures?
+- 🟩 **Q7. Question:** How does a redo count in the measures?
   **Answer:** It counts on the step that called the redo. That step shows a list of parts of the
   redo part: time, cost, hand-ins and rejections. (D16)
-- 🟧 **Q8. Question:** What must Owner's words show for a goto?
+- 🟩 **Q8. Question:** What must Owner's words show for a goto?
   **Answer:** The normal approval process applies, the same as for an abandon. (D15)
-- 🟧 **Q9. Question:** Machine A judges a gate with the old text. Machine B moved the item to a new
+- 🟩 **Q9. Question:** Machine A judges a gate with the old text. Machine B moved the item to a new
   version before. Does the verdict count?
   **Answer:** The answer to Q4 makes this question unnecessary. The upgrade withdraws the waiting
   hand-in, so the late verdict has no effect. (D4)
-- 🟧 **Q10. Question:** What happens to `back_to`?
+- 🟩 **Q10. Question:** What happens to `back_to`?
   **Answer:** Remove it. A gate uses a redo instead. (D11)
-- 🟧 **Q11 and Q13. Question:** The new version removes the own step. The item goes back to an
+- 🟩 **Q11 and Q13. Question:** The new version removes the own step. The item goes back to an
   earlier step. Which rule applies?
   **Answer:** The same rule as a goto back. The item does that step and all steps after it again.
   Owner approves the Owner gates again. (D2)
-- 🟧 **Q12. Question:** After that step, does the item do steps that it passed before?
+- 🟩 **Q12. Question:** After that step, does the item do steps that it passed before?
   **Answer:** Yes. The item follows the order of the new version, as after a goto. (D2)
-- 🟧 **Q15. Question:** The new version removes the own step. Does a step that the item completed in
+- 🟩 **Q15. Question:** The new version removes the own step. Does a step that the item completed in
   a redo count as completed?
   **Answer:** Yes. The redo queue is cleared. (D2)
-- 🟧 **Q16. Question:** Does a goto also clear the whole redo queue?
+- 🟩 **Q16. Question:** Does a goto also clear the whole redo queue?
   **Answer:** Yes. A goto and a removed own step clear the whole queue. (D15)
-- 🟧 **Q14. Question:** The code of the old mechanisms is removed. What does Drillmaster do with old
+- 🟩 **Q14. Question:** The code of the old mechanisms is removed. What does Drillmaster do with old
   events and old workflow documents in existing logs?
   **Answer:** Keep a small reader for them, in one place, clearly marked as legacy: the folder
   `server/src/core/legacy/`. It is made to be removed. Backward compatibility will be removed soon,
@@ -551,7 +551,7 @@ Each phase ends with the checks of `CLAUDE.md`. All checks must pass.
 4. 🟩 Redo: D8 to D14, with T7 to T10.
 5. 🟩 Goto: D15, with T11.
 6. 🟩 Measures, log, viewer and texts: D16, D17 and D19, with T13.
-7. 🟧 Version 0.29.0, the bundle, this plan in green, and the PR that closes #93.
+7. 🟩 Version 0.29.0, the bundle, this plan in green, and the PR that closes #93.
 
 ## Verification
 
