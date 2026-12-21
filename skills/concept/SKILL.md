@@ -168,7 +168,21 @@ three kinds, one for each level of the chain of command:
   reads Owner's answer and records Owner's decision: an acceptance passes, a no sends it back.
 
 Every verdict says accepted or rejected, by whom, and why, citing the rule. A rejection is an
-impediment, and the work gate decides which work step or work stage the work goes back to.
+impediment. The work item stays at its step: Agent fixes the work and hands it in again. A
+Drillmaster gate or an Owner gate can also reject with a *redo*: it names earlier steps to do
+again.
+
+#### Redo and goto
+
+A *redo* does earlier work steps again, while the work item stays at its own step. The steps go in
+the work item's *redo queue*, in the order of the workflow. Each one has its own gate. The work
+item can not leave its step before the queue is empty. Agent queues a redo when the work needs it,
+or Owner asks for it; a gate queues one when it rejects with a redo. A step text can require a
+redo ("If Owner asks for a change, redo step 1.1"). A redo is planned work: a redo Agent queues is
+no rejection. Its time, cost, hand-ins and rejections count on the step that called it.
+
+A *goto* moves the work item to another step, back or forward. Only Owner decides it, in Owner's
+own words. It is for extreme cases.
 
 > *Example:* Build work step **3.7** has a Drillmaster gate referencing *"code style work policy
 > 2.1: a function does one thing"*. Drillmaster rejects it, citing the rule. Agent splits the
@@ -222,13 +236,16 @@ idea. It is apart from the retrospective, and keeps no link to one. It has two s
 
 1. **Staging** (`/drillmaster:stage-workflow-change`): Agent stages each change to the Drillmaster
    workflow that Owner asks for or says yes to, one yes per change: the *staged change*, one per
-   project, which Owner watches on the viewer's process page. Each change says what it means for
-   open work items: they **redo** the steps it touched, or they **go through** it, taking it at
-   their next step and keeping the steps they passed.
+   project, which Owner watches on the viewer's process page. It can carry *redo advice*: which
+   earlier steps open work items can need to do again after the change.
 2. **Committing** (`/drillmaster:commit-workflow-changes`): when Owner is happy with it, Agent hands
    it in, with a note on what Owner expects from the version if Owner gave one. Drillmaster reviews
    the hand-in, and Owner approves it in Owner's own words by naming the workflow version it makes
    ("approve workflow 0.4.0"). Its outcome is one workflow version.
+
+Each open work item always uses the newest workflow version. When a version is applied, every open
+work item moves to it at once and stays at its step. The work on its active step starts again.
+Agent gets an *upgrade notice* with the new step and the redo advice, and decides about a redo.
 
 > *Example:* five work items in a row reported *"the spec never named what to reuse"*. The workflow
 > retrospective proposes a rule for it, and Owner and Agent discuss it. Owner stages one new rule in
@@ -275,7 +292,8 @@ flowchart LR
         gate -->|passes: next work step| step
         gate -->|work stage done: next work stage| stage
         gate -->|last work stage done| done(["Delivered"])
-        gate -->|rejected: back to where the gate says| stage
+        gate -->|rejected: fix it and hand it in again| step
+        gate -->|rejected with a redo: earlier steps again| step
         gate -. references .-> pol[["Work policy"]]
         step -. recorded automatically .-> trace[("Work traces")]
         step -. reported by Agent .-> rep["Work report"]

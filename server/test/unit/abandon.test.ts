@@ -146,7 +146,7 @@ describe('an abandoned work item (issue #44)', () => {
 
     it('names the moves in one list', () => {
       expect([...ITEM_MOVES].sort()).toEqual(
-        ['input_set', 'labels_reported', 'step_skip_requested', 'gate_submitted', 'work_item_edited', 'work_item_resumed', 'work_item_started', 'work_reported'].sort(),
+        ['input_set', 'labels_reported', 'step_skip_requested', 'gate_submitted', 'work_item_edited', 'work_item_resumed', 'work_item_started', 'work_reported', 'redo_queued', 'work_item_goto'].sort(),
       )
     })
   })

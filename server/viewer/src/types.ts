@@ -32,7 +32,6 @@ export interface StepProcess {
   gate: 'self' | 'drillmaster' | 'owner'
   report: string[]
   skippable: 'self' | 'drillmaster' | 'owner' | null
-  update: 'patch' | 'minor' | 'major' | 'none' | null
   when: string | null
   labels: { name: string; description: string }[]
   rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
@@ -91,7 +90,7 @@ export interface StagedBand {
   level: string | null
   does_not_apply: string | null
   workflow_moved: { from: string; to: string } | null
-  changes: { n: number; change: string; purpose: string; open_items: 'redo' | 'go_through'; level: string }[]
+  changes: { n: number; change: string; purpose: string; level: string }[]
   /** What Owner expects from the version it makes, or what to watch (issue #66). */
   note: string | null
   hand_in: {
@@ -211,7 +210,10 @@ export interface WorkItemPageStep {
   status: 'passed' | 'skipped' | 'here' | 'ahead'
   happened: {
     skip: { by: string; why: string } | null
-    verdicts: { at: string; by: string; accepted: boolean; why: string }[]
+    /** Why a step before the item that it never did is not done (round 33): "passed over by goto", "added in 26.0.0", "moved before the item in 26.0.0". */
+    not_done?: string | null
+    /** `redo`: the verdict of a redo of the step; `redo_steps`: a rejection that asked for a redo of these steps. */
+    verdicts: { at: string; by: string; accepted: boolean; why: string; redo?: true; redo_steps?: string[] }[]
     reports: { kind: string; text: string; artifacts: WorkItemArtifact[] }[]
     submitted: string | null
     submitted_artifacts: WorkItemArtifact[]
@@ -229,6 +231,25 @@ export interface WorkItemPageStep {
   cost?: number | null
   /** Token count attributed to this step (null when not tracked per step). */
   tokens?: number | null
+  /** The parts of the redo work this step called (round 33): a part per redone step, counted in this step's figures. */
+  redo_parts?: RedoPart[]
+}
+
+/** One redone step's part of the redo work of the step that called it (round 33). */
+export interface RedoPart {
+  step: string | null
+  name: string
+  working_seconds: number
+  tokens: number | null
+  cost: number | null
+  hand_ins: number
+  rejections: number
+}
+
+/** The redo queue of an open work item (round 33): the steps left, and the steps redone since it reached its own step. */
+export interface RedoBand {
+  left: { step: string; name: string; by: 'agent' | 'drillmaster' | 'owner'; why: string; gate: 'self' | 'drillmaster' | 'owner'; now: boolean }[]
+  done: { step: string | null; name: string; at: string }[]
 }
 
 /** A label check or a call refused for labels not reported, its start's included (issue #39). */
@@ -248,6 +269,8 @@ export interface WorkItemPage {
   description: string
   status: 'active' | 'delivered' | 'abandoned'
   workflow_version: string
+  /** The redo queue (round 33): null when it has no steps. */
+  redo?: RedoBand | null
   stages: {
     n: number
     guid: string
@@ -356,7 +379,7 @@ export interface ChangeRow {
   note: string | null
   edits: WorkflowEdit[]
   /** The hand-in it applied, and its changes; no retrospective (issue #64). */
-  staged: { hand_in: number; changes: { change: string; purpose: string; open_items: 'redo' | 'go_through' }[] } | null
+  staged: { hand_in: number; changes: { change: string; purpose: string }[] } | null
 }
 
 /** How work went on a workflow version (issue #66). */

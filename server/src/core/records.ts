@@ -18,8 +18,8 @@ import type { WorkflowDocument } from './workflow.js'
  * out (round 27 Amendment A).
  */
 
-export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
-export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_asked', 'stage_ask_answered'] as const
+export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_update_told', 'redo_queued', 'goto', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
+export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered'] as const
 
 export const RECORD_KINDS = [
   ...ITEM_KINDS,
@@ -70,6 +70,8 @@ export const DERIVED_KINDS: ReadonlySet<RecordKind> = new Set(['owner_words', 'a
 export const STEP_KINDS: readonly RecordKind[] = [
   'item_started',
   'item_updated',
+  'redo_queued',
+  'goto',
   'item_stopped',
   'item_abandoned',
   'gate_submitted',
@@ -142,7 +144,7 @@ export interface BaseRecord {
    * The items an Owner's question names by its keys (D25), and its step when the keys name exactly
    * one item and one step: the step is named at query time, in the version that item was on then.
    */
-  asked?: { items: string[]; place?: { item: string; stage: number; step: number } }
+  asked?: { items: string[]; place?: { item: string } & ({ stage: number; step: number } | { guid: string }) }
   step?: StepPlace
   version?: string
   session?: string
@@ -174,6 +176,9 @@ const placeOf = (event: { step_guid?: string; stage?: number | null; step?: numb
   event.step_guid ? { guid: event.step_guid } : typeof event.stage === 'number' && typeof event.step === 'number' ? { stage: event.stage, step: event.step } : undefined
 
 const positionOf = (position: { stage: number | null; step: number | null }) => (position.stage === null ? null : `${position.stage}.${position.step}`)
+
+/** A redo's hand-in, verdict or skip (round 33, D17): `redo: true`. */
+const redoFields = (event: { redo?: true }) => (event.redo ? { redo: true } : {})
 
 const artifactsOf = (artifacts: readonly Artifact[] | undefined) => (artifacts ?? []).map((artifact) => ({ name: artifact.name, path: artifact.path, media_type: artifact.media_type, bytes: artifact.bytes }))
 
@@ -209,6 +214,9 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   item_resumed: ['work_item_resumed'],
   item_edited: ['work_item_edited'],
   item_updated: ['work_item_updated'],
+  item_update_told: ['work_item_update_told'],
+  redo_queued: ['redo_queued'],
+  goto: ['work_item_goto'],
   item_stopped: ['work_item_stopped'],
   item_abandoned: ['work_item_abandoned'],
   item_delivered: ['work_item_delivered'],
@@ -237,6 +245,7 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   stage_decided: ['stage_decided'],
   stage_dropped: ['stage_dropped'],
   stage_noted: ['stage_noted'],
+  stage_advised: ['stage_advised'],
   stage_asked: ['stage_asked'],
   stage_ask_answered: ['stage_ask_answered'],
   session: ['session_registered', 'session_bound'],
@@ -266,7 +275,55 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('item_edited', { changes: event.changes, why: event.why ?? '' })]
     case 'work_item_updated':
       return [
-        head('item_updated', { from_version: event.from_version, to_version: event.to_version, kept_step_guids: event.kept, resumes_at: positionOf(event.resumes_at), done: event.done }, { version: toSemver(event.to_version), step: placeOf(event.resumes_at) }),
+        head(
+          'item_updated',
+          {
+            from_version: event.from_version,
+            to_version: event.to_version,
+            kept_step_guids: event.kept,
+            resumes_at: positionOf(event.resumes_at),
+            done: event.done,
+            ...(event.own_step_removed ? { own_step_removed: true } : {}),
+            ...(event.skipped_by_condition?.length ? { skipped_by_condition: event.skipped_by_condition.map((skip) => ({ step: `${skip.stage}.${skip.step}`, why: skip.why })) } : {}),
+            ...(event.withdrawn_gate ? { withdrawn: { kind: 'gate', step: `${event.withdrawn_gate.stage}.${event.withdrawn_gate.step}`, gate: event.withdrawn_gate.gate } } : event.withdrawn_skip ? { withdrawn: { kind: 'skip', step: `${event.withdrawn_skip.stage}.${event.withdrawn_skip.step}` } } : {}),
+          },
+          { version: toSemver(event.to_version), step: placeOf(event.resumes_at) },
+        ),
+      ]
+    case 'work_item_update_told':
+      return [head('item_update_told', { version: event.version })]
+    case 'redo_queued':
+      return [
+        head(
+          'redo_queued',
+          {
+            steps: event.steps.map((step) => `${step.stage}.${step.step}`),
+            gate: event.gate,
+            by: event.by,
+            why: event.why,
+            ...(event.not_queued?.length ? { not_queued: event.not_queued } : {}),
+            ...(event.quote ? { quote: event.quote } : {}),
+          },
+          event.own_step_guid ? { step: { guid: event.own_step_guid } } : {},
+        ),
+      ]
+    case 'work_item_goto':
+      return [
+        head(
+          'goto',
+          {
+            from: positionOf(event.from),
+            to: `${event.to.stage}.${event.to.step}`,
+            direction: event.direction,
+            again: event.again.map((step) => `${step.stage}.${step.step}`),
+            passed_over: event.passed_over.map((step) => `${step.stage}.${step.step}`),
+            cleared_queue: event.cleared_queue.map((step) => `${step.stage}.${step.step}`),
+            ...(event.withdrawn ? { withdrawn: { kind: event.withdrawn.kind, step: `${event.withdrawn.stage}.${event.withdrawn.step}` } } : {}),
+            why: event.why,
+            quote: event.quote,
+          },
+          { step: { guid: event.to.step_guid } },
+        ),
       ]
     case 'work_item_stopped':
       return [head('item_stopped', { why: event.why, implicit: event.implicit ?? null }, { step: placeOf(event) })]
@@ -286,7 +343,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head(
           'gate_submitted',
-          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [] },
+          { gate: event.gate, text: event.text, self_check: event.self_check.map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })), artifacts: artifactsOf(event.artifacts), capture_traces: event.capture_traces ?? [], ...redoFields(event) },
           { step: placeOf(event), facets: { rules: event.self_check.map((check) => check.rule) } },
         ),
       ]
@@ -297,7 +354,18 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head(
           'gate_verdict',
-          { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), ...(owners ? { step_rules: rules } : { rules }), why: event.why, next: positionOf(event.next), done: event.done },
+          {
+            accepted: event.accepted,
+            by: event.by,
+            ...(event.via ? { via: event.via } : {}),
+            ...(owners ? { step_rules: rules } : { rules }),
+            why: event.why,
+            next: positionOf(event.next),
+            done: event.done,
+            ...redoFields(event),
+            ...(event.redo_steps?.length ? { redo_steps: event.redo_steps.map((step) => `${step.stage}.${step.step}`) } : {}),
+            ...(event.missing_redo?.length ? { missing_redo: event.missing_redo } : {}),
+          },
           { step: placeOf(event), facets: { ...(owners ? {} : { rules }), accepted: event.accepted, by: event.by } },
         ),
       ]
@@ -305,10 +373,10 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'review_failed':
       return [head('review_failed', { error: event.error }, { step: placeOf(event) })]
     case 'step_skip_requested':
-      return [head('skip_requested', { decided_by: event.decided_by, why: event.why }, { step: placeOf(event) })]
+      return [head('skip_requested', { decided_by: event.decided_by, why: event.why, ...redoFields(event) }, { step: placeOf(event) })]
     case 'step_skip_decided':
       return [
-        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
+        head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done, ...redoFields(event) }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
       ]
     case 'input_set':
       return [
@@ -405,9 +473,9 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             ...(event.level ? { level: event.level } : {}),
             reason: event.reason,
             note: event.staged?.note ?? null,
-            staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose, open_items: change.open_items })),
+            ...(event.staged?.advice ? { redo_advice: event.staged.advice } : {}),
+            staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
             ...(event.staged ? { hand_in: event.staged.hand_in } : {}),
-            go_through_step_guids: event.go_through ?? [],
           },
           { version: event.workflow.version },
         ),
@@ -419,7 +487,6 @@ function project(event: DrillmasterEvent): BaseRecord[] {
           ...(event.n !== undefined ? { n: event.n } : {}),
           ...(event.change !== undefined ? { change: event.change } : {}),
           ...(event.purpose !== undefined ? { purpose: event.purpose } : {}),
-          ...(event.open_items ? { open_items: event.open_items } : {}),
           on_version: event.on_version,
           ...(event.quote !== undefined ? { quote: event.quote } : {}),
           ...(event.ops ? { ops: event.ops } : {}),
@@ -428,13 +495,15 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'stage_rebased':
       return [head('stage_rebased', { on_version: event.version, ...(event.ops ? { ops: event.ops } : {}) })]
     case 'stage_handed_in':
-      return [head('stage_handed_in', { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review })]
+      return [head('stage_handed_in', { hand_in: event.hand_in, makes_version: event.version ?? null, review: event.review, ...(event.advice ? { redo_advice: event.advice } : {}) })]
     case 'stage_decided':
       return [head('stage_decided', { hand_in: event.hand_in, approved: event.approved, quote: event.quote })]
     case 'stage_dropped':
       return [head('stage_dropped', { quote: event.quote })]
     case 'stage_noted':
       return [head('stage_noted', { note: event.note })]
+    case 'stage_advised':
+      return [head('stage_advised', { redo_advice: event.advice })]
     case 'stage_asked':
       return [head('stage_asked', { ask: event.ask, edit: { action: event.staging.action, ...(event.staging.n !== undefined ? { n: event.staging.n } : {}), ...(event.staging.change !== undefined ? { change: event.staging.change } : {}), ...(event.staging.purpose !== undefined ? { purpose: event.staging.purpose } : {}) }, on_version: event.on_version })]
     case 'stage_ask_answered':
@@ -448,22 +517,27 @@ function project(event: DrillmasterEvent): BaseRecord[] {
   }
 }
 
-/** The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <stage>.<step> | <last move>`. */
-const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon) (\S+)(?: (\d+)\.(\d+))?/
+/**
+ * The question key forms that name a work item (`questionKeyOf`): `<kind> <work item id> <step GUID>`
+ * (round 33, D18), `<kind> <work item id> <stage>.<step>` (0.1, and keys before 0.29.0), or `<last move>`. A
+ * goto's key names its target step's GUID, then the event where its window starts (D15).
+ */
+const ITEM_QUESTION_KEY = /^(owner_gate|step_skip|item_abandon|item_goto) (\S+)(?: (?:(\d+)\.(\d+)|(\S+)))?/
 
 /** What an Owner's question's keys name (D25): its items, and its step when there is exactly one of each. */
 function askedOf(keys: readonly string[]): Partial<BaseRecord> {
   const named = keys.flatMap((key) => {
     const match = ITEM_QUESTION_KEY.exec(key)
     if (!match) return []
-    const stage = match[3] === undefined ? undefined : Number(match[3])
-    return [{ item: match[2]!, ...(stage !== undefined ? { stage, step: Number(match[4]) } : {}) }]
+    const atStep = match[1] !== 'item_abandon'
+    const place = !atStep ? undefined : match[3] !== undefined ? { stage: Number(match[3]), step: Number(match[4]) } : match[5] !== undefined ? { guid: match[5] } : undefined
+    return [{ item: match[2]!, ...(place ? { place } : {}) }]
   })
   if (!named.length) return {}
   const items = [...new Set(named.map((entry) => entry.item))]
-  const places = [...new Set(named.filter((entry) => entry.stage !== undefined).map((entry) => `${entry.item} ${entry.stage}.${entry.step}`))]
-  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.stage !== undefined) ? named[0]! : undefined
-  return { asked: { items, ...(only ? { place: { item: only.item, stage: only.stage!, step: only.step! } } : {}) } }
+  const places = [...new Set(named.filter((entry) => entry.place).map((entry) => `${entry.item} ${JSON.stringify(entry.place)}`))]
+  const only = items.length === 1 && places.length === 1 && named.every((entry) => entry.place) ? named[0]! : undefined
+  return { asked: { items, ...(only ? { place: { item: only.item, ...only.place! } } : {}) } }
 }
 
 function measuredFields(measured: readonly MeasureJudgement[], through: string | undefined) {

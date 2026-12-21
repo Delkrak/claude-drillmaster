@@ -26,10 +26,12 @@ export function partsOfReplies(state: ProjectState, sessionId: string, replies: 
     const closedAt = item?.closed_at ?? null
     const closed = closedAt !== null && reply.at >= closedAt
     const position = item ? positionAt(item, reply.at) : undefined
-    const stepGuid = position && position.stage !== null ? position.step_guid : null
-    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid)
+    // A redo position books on the own step it is for (round 33, D9), as a part of the redone step (D16).
+    const stepGuid = position?.for_step ?? (position && position.stage !== null ? position.step_guid : null)
+    const redoStepGuid = position?.for_step && position.step_guid ? position.step_guid : undefined
+    const part = parts.find((each) => each.work_item_id === workItemId && each.closed === closed && each.step_guid === stepGuid && each.redo_step_guid === redoStepGuid)
     if (!part) {
-      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, usage: [bucketOfReply(reply)] })
+      parts.push({ work_item_id: workItemId, closed, first_at: reply.at, last_at: reply.at, step_guid: stepGuid, ...(redoStepGuid ? { redo_step_guid: redoStepGuid } : {}), usage: [bucketOfReply(reply)] })
       continue
     }
     if (reply.at < part.first_at) part.first_at = reply.at
@@ -56,13 +58,15 @@ export interface ItemTokens {
    * reviews of a step without a GUID); on no step (a start's labels check, Owner's words, a staged change).
    */
   atSteps: Map<string, UsageBucket[]>
+  /** The parts of the redo tokens (round 33, D16): by the own step they count on, then by the redone step. Also in `atSteps`. */
+  atRedo: Map<string, Map<string, UsageBucket[]>>
   atLastStep: UsageBucket[]
   atNoStep: UsageBucket[]
   /** Some of its token records were written before 0.27.0, which recorded no step: its tokens per step are not known. */
   stepsUnknown: boolean
 }
 
-const emptyItemTokens = (): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false, atSteps: new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false })
+const emptyItemTokens = (): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: false, atSteps: new Map(), atRedo: new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false })
 
 /**
  * Reviewer calls of no step (round 31): Owner's words are no step's work, so they count on the item
@@ -70,20 +74,29 @@ const emptyItemTokens = (): ItemTokens => ({ agent: [], agentAfterClosing: [], d
  */
 const isNoStepReview = (kind: string) => kind === OWNER_WORDS_REVIEW_KIND
 
-/** Where tokens go (round 31): at a step, on the item's last step, or on no step. */
-type Placement = { step: string } | 'last' | 'none'
+/** Where tokens go (round 31): at a step, on the item's last step, or on no step. `redo`: the redone step a redo part is of (round 33, D16). */
+type Placement = { step: string; redo?: string } | 'last' | 'none'
 
 function placeTokens(tokens: ItemTokens, placement: Placement, usage: readonly UsageBucket[]) {
   if (placement === 'none') tokens.atNoStep = addBuckets(tokens.atNoStep, usage)
   else if (placement === 'last') tokens.atLastStep = addBuckets(tokens.atLastStep, usage)
-  else tokens.atSteps.set(placement.step, addBuckets(tokens.atSteps.get(placement.step) ?? [], usage))
+  else {
+    tokens.atSteps.set(placement.step, addBuckets(tokens.atSteps.get(placement.step) ?? [], usage))
+    if (placement.redo) {
+      const parts = tokens.atRedo.get(placement.step) ?? new Map<string, UsageBucket[]>()
+      parts.set(placement.redo, addBuckets(parts.get(placement.redo) ?? [], usage))
+      tokens.atRedo.set(placement.step, parts)
+    }
+  }
 }
 
 /** A part's place: its step, or the last step for one at no step or after closing (Owner's Q10). */
-const placementOfPart = (part: TokensUsedPart): Placement => (!part.closed && typeof part.step_guid === 'string' ? { step: part.step_guid } : 'last')
+const placementOfPart = (part: TokensUsedPart): Placement => (!part.closed && typeof part.step_guid === 'string' ? { step: part.step_guid, ...(part.redo_step_guid ? { redo: part.redo_step_guid } : {}) } : 'last')
 
 /** A reviewer call's place: the step it judged; a start's labels check, Owner's words and a staged change none; the measures the last step. */
 function placementOfReview(event: ReviewerUsed, joinedStart: boolean): Placement {
+  // The review of a redone step counts on the own step (round 33, D16).
+  if (event.for_step) return { step: event.for_step, ...(typeof event.step_guid === 'string' ? { redo: event.step_guid } : {}) }
   if (typeof event.step_guid === 'string') return { step: event.step_guid }
   if (joinedStart || isNoStepReview(event.kind)) return 'none'
   return 'last'

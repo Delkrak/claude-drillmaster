@@ -137,9 +137,9 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
   }
 
   await yes()
-  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'go_through' })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] })
   // Not asked for yet: it waits as Agent's question, shown above the staged change.
-  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }], open_items: 'redo' }
+  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }] }
   await stage(testTwice)
   for (const width of [1440, 800] as const) {
     await page.setViewportSize({ width, height: 900 })

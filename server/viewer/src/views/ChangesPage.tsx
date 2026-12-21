@@ -199,7 +199,7 @@ export function ChangesPage({ projectId, at }: { projectId: string; at: string |
                         <StagedChanges>
                           {change.staged.changes.map((stagedChange, index) => (
                             <li key={index}>
-                              {stagedChange.change}: {stagedChange.purpose} ({stagedChange.open_items === 'redo' ? 'open work items redo it' : 'open work items go through'})
+                              {stagedChange.change}: {stagedChange.purpose}
                             </li>
                           ))}
                         </StagedChanges>

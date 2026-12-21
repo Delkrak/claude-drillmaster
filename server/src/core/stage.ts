@@ -112,12 +112,6 @@ export function checkEdit(base: WorkflowDocument, before: readonly StagedChange[
   return result
 }
 
-/** The steps the open work items go through: touched by a go-through change, and by no redo change. */
-export function goThroughSteps(changes: readonly Pick<StagedChange, 'open_items'>[], effects: readonly ChangeEffect[]) {
-  const redone = new Set(effects.flatMap((effect, index) => (changes[index]!.open_items === 'redo' ? effect.steps : [])))
-  return [...new Set(effects.flatMap((effect, index) => (changes[index]!.open_items === 'go_through' ? effect.steps : [])))].filter((guid) => !redone.has(guid)).sort()
-}
-
 /**
  * What Agent's waiting question would do to the workflow, in words: the edit applied to a copy of
  * the staged change, and the workflow after it compared with the workflow after the staged change.
@@ -130,7 +124,7 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
   const edit = ask.staging
   const asked =
     edit.action === 'add'
-      ? [...changes, { change: edit.change ?? '', purpose: edit.purpose ?? '', ops: edit.ops ?? [], open_items: edit.open_items ?? 'redo', added_by: ask.event }]
+      ? [...changes, { change: edit.change ?? '', purpose: edit.purpose ?? '', ops: edit.ops ?? [], added_by: ask.event }]
       : edit.action === 'remove'
         ? changes.filter((_change, index) => index !== (edit.n ?? 0) - 1)
         : changes.map((change, index) => (index === (edit.n ?? 0) - 1 ? { ...change, ...(edit.ops ? { ops: edit.ops } : {}) } : change))

@@ -34,7 +34,9 @@ beforeAll(async () => {
 describe('records of the full log', () => {
   it('every record kind of D4 is made from the fixture, each with its head', () => {
     const records = all()
-    for (const kind of RECORD_KINDS.filter((kind) => kind !== 'stage_rebased' && kind !== 'stage_dropped' && kind !== 'stage_asked' && kind !== 'stage_ask_answered')) {
+    // A redo and a goto (round 33) are not in the fixture: test/api/redo.test.ts and test/api/goto.test.ts query their records.
+    const notInFixture = new Set(['stage_rebased', 'stage_dropped', 'stage_asked', 'stage_ask_answered', 'redo_queued', 'goto'])
+    for (const kind of RECORD_KINDS.filter((kind) => !notInFixture.has(kind))) {
       expect(records.some((record) => record.kind === kind), kind).toBe(true)
     }
     for (const record of records) {
@@ -59,7 +61,7 @@ describe('records of the full log', () => {
     const onOne = moved.filter((record) => record.version === '1.0.0').map((record) => record.step)
     const onTwo = moved.filter((record) => record.version === '2.0.0').map((record) => record.step)
     expect(onOne).toContain('1.2 run the tests')
-    expect(onTwo).toContain('1.3 run the tests')
+    expect(onTwo).toContain('1.4 say what the PR changes')
   })
 
   it('an event with numbers alone is named by its numbers', () => {

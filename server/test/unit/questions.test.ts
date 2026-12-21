@@ -31,7 +31,7 @@ const base = asEvents([
   { type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false },
   { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40' },
 ])
-const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants?'
+const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants? A rejection can name earlier steps to do again.'
 
 const hook = (events: DrillmasterEvent[], hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState(events), hookEvent, { session_id: 's1', ...payload }, false)
 const ask = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>) =>
@@ -67,7 +67,8 @@ describe("Owner's pending questions", () => {
       expect.objectContaining({
         question: expect.stringMatching(/^Hand-in 1 of the staged change: 2 changes to the workflow, applied together as one version\. Does Owner approve hand-in 1\?/),
         header: 'Hand-in 1',
-        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint (open work items: redo)\n2. time it: see speed (open work items: go through)'),
+        // An old change's open_items is not read (round 33, D20).
+        decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed\n'),
       }),
     ])
     expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep 1.2 has no rule.")

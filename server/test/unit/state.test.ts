@@ -18,6 +18,7 @@ describe('folding events', () => {
       retros: {},
       latestRetroId: null,
       versions: [],
+      redoAdvice: {},
       sessions: {},
       workItems: {},
       ownerAsked: {},
@@ -33,9 +34,8 @@ describe('folding events', () => {
       stageAsk: null,
       latestStagingEvent: null,
       ignoredStaging: [],
+      ignoredItemEvents: [],
       handIns: 0,
-      goThrough: {},
-      goThroughVersions: [],
       transcriptMarks: {},
     })
   })

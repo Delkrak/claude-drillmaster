@@ -44,7 +44,7 @@ describe('the changes page', () => {
     ])
   })
 
-  it('lists each change of a staged version with its purpose, and whether open work items redo it or go through', () => {
+  it('lists each change of a staged version with its purpose, and not the open_items of an old version (round 33, D20)', () => {
     const next = { ...WORKFLOW_3, version: '3.1.0' }
     const events = [
       { id: 'i', at: '2026-11-01T00:00:00Z', type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 },
@@ -64,7 +64,7 @@ describe('the changes page', () => {
         // Two changes have no one purpose, and the old experiment's purpose shows nowhere (issue #66).
         purpose: null,
         // An old event's retro_ids still renders, and the page names no retrospective (issue #64).
-        staged: { hand_in: 2, changes: [{ change: 'lint', purpose: 'Owner fixed lint', open_items: 'redo' }, { change: 'time it', purpose: 'see speed', open_items: 'go_through' }] },
+        staged: { hand_in: 2, changes: [{ change: 'lint', purpose: 'Owner fixed lint' }, { change: 'time it', purpose: 'see speed' }] },
       }),
     ])
   })

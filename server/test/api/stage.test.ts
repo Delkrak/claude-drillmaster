@@ -24,9 +24,9 @@ const imported = async (event: Record<string, unknown>) => {
   await ports.store.append(folderKey(PROJECT), { id: `other_${(await events()).length}`, at, ...event } as any)
 }
 
-const TWICE = { change: 'run the tests twice', purpose: 'flaky tests slip through', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }], open_items: 'go_through' }
-const LINT = { change: 'lint before the PR', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: '1', after: '1.1', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }], open_items: 'redo' }
-const DESCRIBE = { change: 'describe the PR better', purpose: 'Owner asked what it does', ops: [{ op: 'change_step', step: '1.3', instruction: 'Say what the PR changes and why.' }], open_items: 'go_through' }
+const TWICE = { change: 'run the tests twice', purpose: 'flaky tests slip through', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] }
+const LINT = { change: 'lint before the PR', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: '1', after: '1.1', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] }
+const DESCRIBE = { change: 'describe the PR better', purpose: 'Owner asked what it does', ops: [{ op: 'change_step', step: '1.3', instruction: 'Say what the PR changes and why.' }] }
 
 beforeAll(async () => {
   ports = testPorts()
@@ -38,7 +38,7 @@ describe('the staged change, edit by edit', () => {
   it('stages with no retrospective, and names none (issue #64)', async () => {
     expect(await stage({ action: 'show' })).toMatchObject({ staged: null })
     const first = await stage({ action: 'add', ...TWICE })
-    expect(first).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor', open_items: 'go_through' }], staged_on: '3.0.0', after_version: '3.1.0', hand_in: null })
+    expect(first).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor' }], staged_on: '3.0.0', after_version: '3.1.0', hand_in: null })
     expect(first).not.toHaveProperty('retrospectives')
     expect(first.note).toContain('/drillmaster:commit-workflow-changes hands it in')
   })
@@ -75,10 +75,10 @@ describe('the staged change, edit by edit', () => {
     expect(patched).not.toHaveProperty('patch')
     const before = (await events()).length
     expect(await stage({ action: 'amend', n: 3, purpose: 'x' })).toBe(
-      'workflow_stage has no amend action now: call workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?, open_items?}}), giving only what changes.',
+      'workflow_stage has no amend action now: call workflow_stage({action: "patch", n, patch: {change?, purpose?, ops?}}), giving only what changes.',
     )
-    expect(await stage({ action: 'patch', n: 3, purpose: 'x' })).toMatch(/patch takes what changes in `patch`: workflow_stage\(\{action: "patch", n, patch: \{change\?, purpose\?, ops\?, open_items\?\}\}\)/)
-    expect(await stage({ action: 'patch', n: 3, patch: {} })).toMatch(/A patch changes at least one of change, purpose, ops and open_items/)
+    expect(await stage({ action: 'patch', n: 3, purpose: 'x' })).toMatch(/patch takes what changes in `patch`: workflow_stage\(\{action: "patch", n, patch: \{change\?, purpose\?, ops\?\}\}\)/)
+    expect(await stage({ action: 'patch', n: 3, patch: {} })).toMatch(/A patch changes at least one of change, purpose and ops/)
     expect((await events()).slice(before).filter((event) => event.type !== 'work_trace')).toEqual([])
   })
 
@@ -311,16 +311,16 @@ describe("Agent's question waits for Owner", () => {
     readerFindsNothing()
     expect(await call(add(DESCRIBE))).toMatch(/^Not staged/)
     await says(OWNER_ASKS_TO_STAGE)
-    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }] }
     expect(await call(add(other))).toMatch(/^Owner agreed to change the Drillmaster workflow: describe the PR better in chat.*It is staged\. Not staged: .*already used to stage "describe the PR better"; a yes stages one change/)
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better'])
     expect((await call({ action: 'show' })).waiting_question).toMatchObject({ change: 'name the PR after the issue' })
   })
 
   it('stages the waiting edit and the one Agent stages in one call, when Owner named both', async () => {
-    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }], open_items: 'redo' }
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }] }
     const ask = (await asks.state(DIR)).stageAsk!
-    const third = { change: 'number the PR', purpose: 'p', ops: [{ op: 'change_step', step: '1.2', name: 'lint it' }], open_items: 'redo' }
+    const third = { change: 'number the PR', purpose: 'p', ops: [{ op: 'change_step', step: '1.2', name: 'lint it' }] }
     const line = await says('name the PR after the issue, and number the PR')
     asksPorts.reviewer.enqueue('owner_words', {
       decided: [

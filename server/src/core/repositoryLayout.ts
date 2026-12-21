@@ -174,7 +174,8 @@ export function isPublishMoment(event: DrillmasterEvent) {
   switch (event.type) {
     case 'gate_verdict':
     case 'step_skip_decided':
-      return event.accepted && (event.done || event.next.stage !== event.stage)
+      // A redone step's accepted gate or skip is a publish moment too (round 33, D10).
+      return event.accepted && (event.redo === true || event.done || event.next.stage !== event.stage)
     case 'project_initialized':
     case 'workflow_changed':
     case 'retrospective_ran':
@@ -186,7 +187,10 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'measures_judged':
     case 'retrospective_noted':
     case 'stage_noted':
+    case 'stage_advised':
     case 'work_item_updated':
+    case 'redo_queued':
+    case 'work_item_goto':
     case 'work_item_edited':
     case 'change_staged':
     case 'stage_rebased':

@@ -805,12 +805,6 @@ export const stageAnchorId = (n: number) => `stage-${n}`
 
 /** Who decides a skip. */
 const BY_WORDS: Record<string, string> = { self: 'Agent', drillmaster: 'Drillmaster', owner: 'you' }
-const UPDATE_WORDS: Record<NonNullable<StepProcess['update']>, string> = {
-  patch: 'takes any newer workflow first',
-  minor: 'takes a newer minor or major workflow first',
-  major: 'takes a newer major workflow first',
-  none: 'never takes a newer workflow',
-}
 
 export type StopKind = 'always' | 'if' | 'approve' | 'review' | 'removed'
 export const stopKindOf = (gate: StepProcess['gate'], when: string | null): StopKind => (gate === 'owner' ? 'approve' : gate === 'drillmaster' ? 'review' : when ? 'if' : 'always')
@@ -851,7 +845,7 @@ export function GateStop({ kind, size = 18, tip }: { kind: StopKind; size?: numb
   )
 }
 
-type FactKind = 'skip' | 'update' | 'label'
+type FactKind = 'skip' | 'label'
 
 /** Plain-word micro-tag for a fact about a step; full detail shows in its tip on hover or focus. */
 function Fact({ kind, label, tip, changed }: { kind: FactKind; label: string; tip: string; changed: boolean }) {
@@ -892,7 +886,6 @@ function factsOf(process: StepProcess, coveredCondition?: string | null): { kind
     facts.push({ kind: 'label', label: names, tip: readsLabelsTip(extraLabels) })
   }
   if (process.skippable) facts.push({ kind: 'skip', label: 'skippable', tip: process.skippable === 'owner' ? 'Skippable: you decide' : `Skippable: ${BY_WORDS[process.skippable]} decides` })
-  if (process.update) facts.push({ kind: 'update', label: 'updates', tip: `Updates: ${UPDATE_WORDS[process.update]}` })
   return facts
 }
 
@@ -975,13 +968,6 @@ function stepMetaDiffsOf(step: ShownStep): StepMetaDiff[] {
   }
   if (before.skippable !== step.process.skippable) {
     diffs.push({ label: 'Skippable', was: skipSummary(before.skippable), now: skipSummary(step.process.skippable) })
-  }
-  if (before.update !== step.process.update) {
-    diffs.push({
-      label: 'Updates',
-      was: before.update ? UPDATE_WORDS[before.update] : 'default',
-      now: step.process.update ? UPDATE_WORDS[step.process.update] : 'default',
-    })
   }
   return diffs
 }

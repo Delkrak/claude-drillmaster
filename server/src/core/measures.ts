@@ -81,10 +81,33 @@ export interface ItemMeasures {
   passed_step_guids: string[]
   /** Gate rejections by the rule they cite. */
   rejections_by_rule: Record<string, number>
-  /** Gate rejections by the GUID of their step; an old verdict without one under STEP_NOT_RECORDED. */
+  /**
+   * Gate rejections by the GUID of their step; an old verdict without one under STEP_NOT_RECORDED. A
+   * rejection of a redone step counts on the own step that called the redo (round 33, D16).
+   */
   rejections_by_step: Record<string, number>
+  /**
+   * The parts of the redo work (round 33, D16): by the own step that called the redo, a part per redone
+   * step, with its hand-ins and rejections. Absent when the item redid no step.
+   */
+  redo_parts?: Record<string, RedoPartCounts[]>
   /** The token measures it has no value for, each with why (TOKENS_LEFT_OUT, issue #69). */
   left_out?: Record<string, string>
+}
+
+/** A part of the redo work of an own step (round 33, D16): one redone step's hand-ins and rejections. */
+export interface RedoPartCounts {
+  step_guid: string
+  hand_ins: number
+  rejections: number
+}
+
+/** The part of a redone step under its own step, made when it is first counted. */
+export function redoPartOf(parts: Record<string, RedoPartCounts[]>, forStep: string, stepGuid: string): RedoPartCounts {
+  const list = (parts[forStep] ??= [])
+  let part = list.find((candidate) => candidate.step_guid === stepGuid)
+  if (!part) list.push((part = { step_guid: stepGuid, hand_ins: 0, rejections: 0 }))
+  return part
 }
 
 /** Where a gate rejection recorded before verdicts named their step counts. */
@@ -148,17 +171,19 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       passedSteps: string[]
       rejectionsByRule: Record<string, number>
       rejectionsByStep: Record<string, number>
+      redoParts: Record<string, RedoPartCounts[]>
     }
   >()
   const closings = firstClosingOf(events)
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
       const updated = items.get(event.work_item_id)
-      if (updated) updated.workflowVersion = event.to_version
+      // An update to a version that is not newer changes nothing (round 33, D4).
+      if (updated && compareVersions(toSemver(event.to_version), updated.workflowVersion) > 0) updated.workflowVersion = toSemver(event.to_version)
       continue
     }
     if (event.type === 'work_item_edited') {
@@ -190,14 +215,21 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         break
       case 'gate_submitted':
         if (event.gate !== 'self') item.counts.review_rounds_per_item++
+        // A redo hand-in is a part of the own step that called the redo (round 33, D16).
+        if (event.redo && event.for_step && event.step_guid) redoPartOf(item.redoParts, event.for_step, event.step_guid).hand_ins++
         break
-      case 'gate_verdict':
-        if (event.accepted && event.step_guid) item.passedSteps.push(event.step_guid)
+      case 'gate_verdict': {
+        if (event.accepted && event.step_guid && !item.passedSteps.includes(event.step_guid)) item.passedSteps.push(event.step_guid)
         if (!event.accepted) item.counts.gate_rejections_per_item++
-        if (!event.accepted) item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] = (item.rejectionsByStep[event.step_guid ?? STEP_NOT_RECORDED] ?? 0) + 1
+        // A rejection of a redone step counts on the own step that called the redo, as a part of it (D16).
+        const redoOf = event.redo && event.for_step && event.step_guid ? { forStep: event.for_step, stepGuid: event.step_guid } : undefined
+        const rejectedAt = redoOf?.forStep ?? event.step_guid ?? STEP_NOT_RECORDED
+        if (!event.accepted) item.rejectionsByStep[rejectedAt] = (item.rejectionsByStep[rejectedAt] ?? 0) + 1
+        if (!event.accepted && redoOf) redoPartOf(item.redoParts, redoOf.forStep, redoOf.stepGuid).rejections++
         // An Owner verdict names its step's rules, not failed ones: it counts by step only (D34).
         if (!event.accepted && event.rule && event.by !== 'owner') for (const rule of event.rule.split(', ')) item.rejectionsByRule[rule] = (item.rejectionsByRule[rule] ?? 0) + 1
         break
+      }
       case 'work_item_delivered':
         // A delivery after the item was abandoned changes nothing (issue #44): the item counts in no measure.
         if (!deliveryCounts(closings, event)) break
@@ -230,6 +262,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
       rejections_by_step: item.rejectionsByStep,
+      ...(Object.keys(item.redoParts).length ? { redo_parts: item.redoParts } : {}),
       ...(Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {}),
     }
     })

@@ -386,7 +386,6 @@ describe('workflow_find', () => {
         instruction: 'Do: review the PR.',
         gate: 'drillmaster',
         skippable: 'owner',
-        update: 'minor',
         report: ['what review the PR gave'],
         rules: [{ ref: 'rule pr 1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
         labels: [],

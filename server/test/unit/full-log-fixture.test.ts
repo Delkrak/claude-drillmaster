@@ -62,7 +62,7 @@ describe('the full log fixture (round 31)', () => {
   it('holds inputs, one going back', () => {
     expect(marked('inputSet')).toMatchObject({ type: 'input_set', work_item_id: log.items.moved.id, name: 'audience', value: 'internal', by: 'agent' })
     expect(marked('inputSet')).not.toHaveProperty('goes_back')
-    expect(marked('inputSetGoesBack')).toMatchObject({ type: 'input_set', by: 'owner', goes_back: { to: { stage: 1, step: 2 }, kept: expect.any(Array) } })
+    expect(marked('inputSetGoesBack')).toMatchObject({ type: 'input_set', by: 'owner', goes_back: { to: { stage: 1, step: 4 }, kept: expect.any(Array) } })
   })
 
   it('holds labels reported, refused, checked and needed, at a start and on an item', () => {
@@ -143,7 +143,12 @@ describe('the full log fixture (round 31)', () => {
     expect(marked('abandoned')).toMatchObject({ type: 'work_item_abandoned', work_item_id: log.items.abandoned.id, quote: 'drop #3', owner_words: expect.any(String) })
     expect(marked('edited')).toMatchObject({ type: 'work_item_edited', work_item_id: log.items.moved.id, changes: { title: { to: 'export the CSV with a header row' } } })
     const update = marked('renumberingUpdate')
-    expect(update).toMatchObject({ type: 'work_item_updated', work_item_id: log.items.moved.id, from_version: '1.0.0', to_version: '2.0.0', resumes_at: { stage: 1, step: 1 } })
+    expect(update).toMatchObject({ type: 'work_item_updated', work_item_id: log.items.moved.id, from_version: '1.0.0', to_version: '2.0.0', resumes_at: { stage: 1, step: 4 } })
+    // Written when 2.0.0 was applied, right after its workflow_changed, with the other open item's (round 33, D1).
+    const at = log.events.findIndex((event) => event.id === log.marks.renumberingUpdate)
+    const applied = log.events.findLastIndex((event, index) => index < at && event.type === 'workflow_changed')
+    expect(log.events[applied]).toMatchObject({ workflow: { version: '2.0.0' } })
+    expect(log.events.slice(applied + 1, at).map((event) => event.type)).toEqual(['work_item_updated'])
     // "run the tests" is 1.2 in 1.0.0 and 1.3 in 2.0.0, under one GUID.
     const versions = ofType('workflow_changed').map((event) => event.workflow)
     const tests = (version: string) => versions.findLast((workflow) => workflow.version === version).stages[0].steps.find((candidate: { name: string }) => candidate.name === 'run the tests')
@@ -152,9 +157,6 @@ describe('the full log fixture (round 31)', () => {
     // Gates of the moved item on both versions.
     expect(ofType('gate_verdict').filter((event) => event.work_item_id === log.items.moved.id).map((event) => [event.workflow_version, `${event.stage}.${event.step}`])).toEqual([
       ['1.0.0', '1.2'],
-      ['1.0.0', '1.3'],
-      ['2.0.0', '1.1'],
-      ['2.0.0', '1.3'],
       ['2.0.0', '1.4'],
       ['2.0.0', '2.1'],
     ])

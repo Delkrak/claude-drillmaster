@@ -68,6 +68,35 @@ function ItemHolding({ holding }: { holding: Page['holding'] }) {
   )
 }
 
+const ASKED_BY: Record<string, string> = { agent: 'Agent', drillmaster: "Drillmaster's gate", owner: 'your gate' }
+
+/** The redo queue of the work item (round 33): which steps, who asked, why, and which are left. */
+function RedoBandView({ band, version }: { band: NonNullable<Page['redo']>; version: string }) {
+  return (
+    <section
+      data-testid="redo-band"
+      aria-label="redo queue"
+      style={{ border: '1px solid var(--rule, #d6d3cd)', borderRadius: '8px', padding: '10px 14px', margin: '4px 0 12px', fontSize: '13px', lineHeight: 1.6 }}
+    >
+      <div style={{ fontWeight: 700 }}>
+        Redo on workflow {version}: {band.left.length} {band.left.length === 1 ? 'step' : 'steps'} left
+      </div>
+      <ul style={{ margin: 0, paddingInlineStart: '18px' }}>
+        {band.done.map((done) => (
+          <li key={`done-${done.at}`} data-testid="redo-done">
+            step {done.step ?? '?'} {done.name}: redone {dayAndTime(done.at)}
+          </li>
+        ))}
+        {band.left.map((left) => (
+          <li key={`left-${left.step}`} data-testid="redo-left">
+            {left.now ? <strong>now </strong> : null}step {left.step} {left.name} ({left.gate} gate), asked by {ASKED_BY[left.by] ?? left.by}: {left.why}
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 function keyMarksOf(page: Page): KeyMark[] {
   const steps = page.stages.flatMap((stage) => stage.steps)
   const verdicts = steps.flatMap((step) => step.happened.verdicts)
@@ -156,6 +185,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
               notes={<ItemHolding holding={loadedPage.holding} />}
               description={loadedPage.description}
             />
+            {loadedPage.redo && <RedoBandView band={loadedPage.redo} version={loadedPage.workflow_version} />}
             {timelineOpen && <WorkItemTimelineModal projectId={projectId} page={loadedPage} at={at} onClose={() => setTimelineOpen(false)} />}
             <ItemMeasuresCard page={loadedPage} />
             <Route

@@ -1,7 +1,7 @@
 /**
  * The `if` of a work stage or step as Drillmaster wrote it before labels (0.14 and earlier): a
  * condition on the work item's inputs, in the operators of GitHub's expressions. Read only to
- * convert it to labels (`labelConditionOf`). `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
+ * convert it to labels (`legacyLabelConditionOf`). `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
  * `&&`, `||` and `!`, grouped with parentheses. Inputs are named as they are, without a prefix.
  */
 
@@ -46,7 +46,7 @@ function tokenize(text: string): Token[] {
   return tokens
 }
 
-export function parseCondition(text: string): Condition {
+export function legacyParseCondition(text: string): Condition {
   const tokens = tokenize(text)
   let index = 0
   const fail = (expected: string): never => {
@@ -98,14 +98,14 @@ export function parseCondition(text: string): Condition {
 }
 
 /** Every comparison in a condition, so a workflow can check the inputs and values it names. */
-export function comparisonsOf(condition: Condition): Extract<Condition, { kind: 'compare' }>[] {
+export function legacyComparisonsOf(condition: Condition): Extract<Condition, { kind: 'compare' }>[] {
   switch (condition.kind) {
     case 'compare':
       return [condition]
     case 'not':
-      return comparisonsOf(condition.operand)
+      return legacyComparisonsOf(condition.operand)
     default:
-      return [...comparisonsOf(condition.left), ...comparisonsOf(condition.right)]
+      return [...legacyComparisonsOf(condition.left), ...legacyComparisonsOf(condition.right)]
   }
 }
 
@@ -160,4 +160,4 @@ export function conditionInWords(condition: Condition): string {
 
 /** Why a condition isn't met, from the inputs it reads: "kind is feature". */
 export const describeInputsOf = (condition: Condition, inputs: InputValues) =>
-  [...new Set(comparisonsOf(condition).map((comparison) => comparison.input))].map((input) => `${input} is ${inputs[input] ?? 'not set'}`).join(', ')
+  [...new Set(legacyComparisonsOf(condition).map((comparison) => comparison.input))].map((input) => `${input} is ${inputs[input] ?? 'not set'}`).join(', ')

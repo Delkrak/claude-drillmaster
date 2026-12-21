@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { JsonlStore } from '../../src/adapters/stores.js'
-import { migrateEvent } from '../../src/core/feedback.js'
+import { legacyMigrateEvent } from '../../src/core/legacy/events.js'
 import { foldState } from '../../src/core/state.js'
 import { SYNTHETIC_DIR, writeSyntheticLog } from '../fixtures/syntheticLog.js'
 import { tempDir, testPorts } from '../helpers.js'
@@ -64,7 +64,7 @@ describe('a long history costs a hook and a page no full replay (issue #59)', ()
     // An event before each load, so no cached page can answer.
     const [readAndFold, page] = await timedInTurn(
       20,
-      async () => foldState((await large.store.read(large.key)).map(migrateEvent)),
+      async () => foldState((await large.store.read(large.key)).map(legacyMigrateEvent)),
       async () => {
         await large.hook()
         await large.app.workItemsList(large.key)

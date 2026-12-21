@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { KeyedEvent, RepositoryRead } from './adapters/repositoryPublisher.js'
 import { APPENDED, compareKeyed, keyOfNew, type OrderKey } from './core/eventOrder.js'
 import type { DrillmasterEvent } from './core/events.js'
-import { migrateEvent } from './core/feedback.js'
+import { legacyMigrateEvent } from './core/legacy/events.js'
 import { applyEvent, foldState, isStagingEvent, registerFold, replay, withTrace, type ProjectState } from './core/state.js'
 import type { EventStore } from './ports.js'
 
@@ -345,7 +345,7 @@ export class ProjectLog {
   }
 
   private entering(event: DrillmasterEvent) {
-    const entered = migrateEvent(jsonForm(event))
+    const entered = legacyMigrateEvent(jsonForm(event))
     return this.check ? deepFreeze(entered) : entered
   }
 
@@ -357,8 +357,9 @@ export class ProjectLog {
     let next: DrillmasterEvent[]
     if (!last || !this.isBefore(event, last)) {
       next = [...events, event]
-      // Last in time, and nothing waits for it as a base: it is last in the fold's order too.
-      if (this.bases.has(event.id)) this.needsFullFold = true
+      // Last in time, and nothing waits for it as a base: it is last in the fold's order too. Work
+      // item events can wait for a workflow change in the fold's order (round 33, D4): a change folds in full.
+      if (this.bases.has(event.id) || event.type === 'workflow_changed') this.needsFullFold = true
       else this.tail.push(event)
     } else {
       let index = events.length
@@ -393,7 +394,7 @@ export class ProjectLog {
       if (before !== after && attempt < 3) continue
       readCounter.full++
       const entered = (event: DrillmasterEvent) => {
-        const one = migrateEvent(this.store.readsJson ? event : jsonForm(event))
+        const one = legacyMigrateEvent(this.store.readsJson ? event : jsonForm(event))
         return this.check ? deepFreeze(one) : one
       }
       this.recordedSize = after
@@ -442,7 +443,7 @@ export class ProjectLog {
   }
 
   private async compareWithStore(snapshot: LogSnapshot) {
-    const buffer = (await this.store.read(this.projectId)).map((event) => migrateEvent(jsonForm(event)))
+    const buffer = (await this.store.read(this.projectId)).map((event) => legacyMigrateEvent(jsonForm(event)))
     // With a source, memory is the repository's events, loaded and imported, plus the buffer's;
     // an event in both is the repository's copy.
     const fresh = this.source ? this.sortedByKey([...new Map([...buffer, ...this.fromRepository.values()].map((event) => [event.id, event])).values()]) : buffer

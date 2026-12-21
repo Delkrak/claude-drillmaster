@@ -30,6 +30,11 @@ export interface WorkingTime {
   seconds: number
   /** Whole seconds by step key (`stepKeyOf`): the step GUID, or "stage.step" for a step without one. */
   bySteps: ReadonlyMap<string, number>
+  /**
+   * The parts of the redo time (round 33, D16): by the own step it counts on, then by the redone step's
+   * key. Each own step's parts are in its `bySteps` seconds too.
+   */
+  redoBySteps: ReadonlyMap<string, ReadonlyMap<string, number>>
   holdings: Holding[]
   /** Where time past the last step went (`lastStepOf`); null for an item never at a step. */
   lastStep: string | null
@@ -144,6 +149,7 @@ export function workingTimeOf(events: readonly DrillmasterEvent[], workItemId: s
   const positions = item?.positions ?? []
   const lastStep = item ? lastStepOf(item) : null
   const bySteps = new Map<string, number>()
+  const redoBySteps = new Map<string, Map<string, number>>()
   let seconds = 0
   const activity = item ? activityOf(events, workItemId) : undefined
   for (const [from, to] of holdings.flatMap((holding) => countedSpansOf(holding, activity!))) {
@@ -154,11 +160,18 @@ export function workingTimeOf(events: readonly DrillmasterEvent[], workItemId: s
       const next = positions[index + 1]
       const end = Math.min(to, next ? secondsAt(next.at) : Infinity)
       if (end <= start) return
-      const key = stepKeyOf(position) ?? lastStep
+      // A redo position counts on the own step it is for (round 33, D9).
+      const key = position.for_step ?? stepKeyOf(position) ?? lastStep
       if (key !== null) bySteps.set(key, (bySteps.get(key) ?? 0) + (end - start))
+      const redone = position.for_step ? stepKeyOf(position) : null
+      if (position.for_step && redone !== null) {
+        const parts = redoBySteps.get(position.for_step) ?? new Map<string, number>()
+        parts.set(redone, (parts.get(redone) ?? 0) + (end - start))
+        redoBySteps.set(position.for_step, parts)
+      }
     })
   }
-  return { seconds, bySteps, holdings, lastStep }
+  return { seconds, bySteps, redoBySteps, holdings, lastStep }
 }
 
 /**

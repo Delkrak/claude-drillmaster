@@ -212,8 +212,6 @@ const styles = stylex.create({
   },
 })
 
-const OPEN_ITEMS_WORDS = { redo: 'open work items redo it', go_through: 'open work items go through' }
-
 function approvalLine(band: Band) {
   const handIn = band.hand_in
   if (!handIn) return { short: 'Not handed in yet', note: 'Owner decides once Agent hands it in.', tone: 'dim' as const }
@@ -307,7 +305,7 @@ export function StagedBand({
               <li key={change.n} data-testid="staged-change">
                 <InlineMarkdown text={change.change} allowLinks />: <InlineMarkdown text={change.purpose} allowLinks />{' '}
                 <span {...stylex.props(styles.dim)}>
-                  ({change.level}; {OPEN_ITEMS_WORDS[change.open_items]})
+                  ({change.level})
                 </span>
               </li>
             ))}

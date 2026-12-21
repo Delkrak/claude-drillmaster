@@ -215,7 +215,7 @@ describe('steps and stages that apply by the work item labels', () => {
     ])
   })
 
-  it('updates over a changed if, going back to the step that now applies', async () => {
+  it('moves the item at once over a changed if, on its own step; a step it skipped by its condition stays skipped (round 33, D2)', async () => {
     const { app, ports, start, gate } = await project('/projects/if-update')
     const { token, item } = await start({ bug: false, feature: true })
     await gate(token, '1.1')
@@ -224,15 +224,14 @@ describe('steps and stages that apply by the work item labels', () => {
     await app.callTool('/projects/if-update', 'workflow_retrospective', {})
     const applied = await stageAndApply(app, ports.reviewer, '/projects/if-update', [{ change: 'features too', ops: [{ op: 'change_step', step: '3.1', if: '' }] }])
     expect(applied.structuredContent).toMatchObject({ workflow_version: '2.0.0' })
-    const built = await gate(token, '3.2')
-    expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 1 }, update: { from_version: '1.0.0', to_version: '2.0.0', kept: ['1.1', '2.1'] } })
-    expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 3, step: 1 })
+    expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 3, step: 2, condition_skipped_step_guids: [PIPELINE.stages[2]!.steps[0]!.guid] })
+    // Agent did not know 2.0.0: the first hand-in is refused once with the upgrade notice (round 33, D5).
+    expect(textOf(await gate(token, '3.2'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
+    expect((await gate(token, '3.2')).structuredContent).toMatchObject({ verdict: 'accepted' })
   })
 
   it('keeps the steps a work item passed over a label renamed in their if, and shows the new name', async () => {
-    // Documentation takes minor updates here, so a rename reaches the work item there.
-    const minorAtDocs = { ...PIPELINE, stages: PIPELINE.stages.map((stage) => (stage.n === 3 ? { ...stage, steps: stage.steps.map((candidate) => (candidate.n === 3 ? { ...candidate, update: 'minor' as const } : candidate)) } : stage)) }
-    const { app, ports, start, gate, tool } = await project('/projects/if-rename', minorAtDocs)
+    const { app, ports, start, gate, tool } = await project('/projects/if-rename', PIPELINE)
     const { token, item } = await start({ bug: true, feature: false })
     await gate(token, '1.1')
     // Step 3.1 applies only when bug: the item passes it, then bug is renamed in its if.
@@ -240,9 +239,10 @@ describe('steps and stages that apply by the work item labels', () => {
     ports.reviewer.enqueue('retrospective', FINDINGS)
     await app.callTool('/projects/if-rename', 'workflow_retrospective', {})
     await stageAndApply(app, ports.reviewer, '/projects/if-rename', [{ change: 'say defect', ops: [{ op: 'change_label', label: 'bug', name: 'defect' }] }])
-    expect((await tool('work_item_status', { token })).structuredContent).toMatchObject({ workflow_version: '1.0.0', labels: { bug: true, feature: false } })
+    // The item moved to 1.1.0 at once, and kept the steps it passed (round 33, D1).
+    expect((await tool('work_item_status', { token })).structuredContent).toMatchObject({ workflow_version: '1.1.0', labels: { defect: true, feature: false } })
     const built = await gate(token, '3.2', { user_visible: true })
-    expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 3 }, update: { from_version: '1.0.0', to_version: '1.1.0', kept: ['1.1', '2.1', '3.1', '3.2'] } })
+    expect(built.structuredContent).toMatchObject({ next: { stage: 3, step: 3 } })
     expect(await item()).toMatchObject({ workflow_version: '1.1.0', labels: { [PIPELINE.labels[0]!.guid]: { name: 'bug', value: true } } })
     // Read by GUID in the version the item is on now.
     expect((await tool('work_item_status', { token })).structuredContent).toMatchObject({ labels: { defect: true, feature: false, user_visible: true } })
@@ -290,24 +290,29 @@ describe('labels a later step needs, and where a work item starts', () => {
   describe('a verdict that moves the work item, after a workflow update, to a step it can\'t tell', () => {
     /** Approve, then document: an update makes documenting apply only when user_visible, once the work item is at the gate. */
     const approveThenDocument = (gate: 'drillmaster' | 'owner') =>
-      migrateWorkflow({ ...OLD_PIPELINE, stages: [{ n: 1, name: 'work', purpose: 'it is done', steps: [step(1, 'approve', { gate }), step(2, 'document it', { update: 'major' })] }] })
+      migrateWorkflow({ ...OLD_PIPELINE, stages: [{ n: 1, name: 'work', purpose: 'it is done', steps: [step(1, 'approve', { gate }), step(2, 'document it')] }] })
     const documentOnlyWhenVisible = async (app: Drillmaster, ports: ReturnType<typeof testPorts>, dir: string) => {
       ports.reviewer.enqueue('retrospective', FINDINGS)
       await app.callTool(dir, 'workflow_retrospective', {})
       await stageAndApply(app, ports.reviewer, dir, [{ change: 'document only what users see', ops: [{ op: 'change_step', step: '1.2', if: "user_visible == 'yes'" }] }])
     }
-    const waitsAtDocs = { label: 'user_visible', description: 'Do users see the change?', needed_by: 'step 1.2 "document it"' }
 
-    it("carries the labels in a Drillmaster gate's verdict", async () => {
+    it("withdraws the Drillmaster hand-in the update came during, and refuses it again until the label is reported", async () => {
       const dir = '/projects/verdict-drillmaster'
       const { app, ports, hooks, start, gate } = await project(dir, approveThenDocument('drillmaster'))
       const { token, item } = await start({ bug: true, feature: false })
       hooks.beforeVerdict = () => documentOnlyWhenVisible(app, ports, dir)
       ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
-      const judged = await gate(token, '1.1')
-      expect(judged.structuredContent).toMatchObject({ verdict: 'accepted', by: 'drillmaster', next: { stage: 1, step: 2 }, update: { to_version: '2.0.0' }, waiting_for_labels: [waitsAtDocs] })
-      expect(textOf(judged)).toContain('`user_visible`')
-      expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 2 })
+      // The update during the review withdraws the hand-in: the verdict has no effect (round 33, D3).
+      expect((await gate(token, '1.1')).structuredContent).toMatchObject({ verdict: 'superseded' })
+      expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 1, pending_gate: null })
+      // On 2.0.0 the move past 1.1 can't be told without user_visible: the hand-in is refused until it is reported.
+      expect(textOf(await gate(token, '1.1'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
+      expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `user_visible`/)
+      ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
+      const judged = await gate(token, '1.1', { user_visible: false })
+      expect(judged.structuredContent).toMatchObject({ verdict: 'accepted', by: 'drillmaster', done: true, skipped_by_condition: [{ step: '1.2' }] })
+      expect(await item()).toMatchObject({ workflow_version: '2.0.0', gates_done: true })
     })
 
     it('carries the labels in an Owner gate decided in chat', async () => {
@@ -316,11 +321,18 @@ describe('labels a later step needs, and where a work item starts', () => {
       const { token, item } = await start({ bug: true, feature: false })
       expect((await gate(token, '1.1')).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
       await documentOnlyWhenVisible(app, ports, dir)
+      // The update withdrew the hand-in (round 33, D3), and the move past it can't be told now.
+      expect(pendingOwnerQuestions(await app.state(dir))).toEqual([])
+      expect(await item()).toMatchObject({ workflow_version: '2.0.0', pending_gate: null, withdrawn: expect.objectContaining({ kind: 'gate' }) })
+      expect(textOf(await gate(token, '1.1'))).toMatch(/work_item_gate is not stored, because the work item moved to workflow 2\.0\.0/)
+      expect(textOf(await gate(token, '1.1'))).toMatch(/needs label `user_visible`/)
+      // Owner's gate is still Owner's to decide, so a hand-in with the label waits for Owner.
+      expect((await gate(token, '1.1', { user_visible: true })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
       const question = pendingOwnerQuestions(await app.state(dir)).find((candidate) => candidate.kind === 'owner_gate')!
       await app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'mcp__drillmaster__work_item_resume', tool_input: {}, tool_response: { work_item_id: (await item()).work_item_id } })
       await app.hook(dir, 'UserPromptSubmit', { session_id: 's1', prompt: `decide ${wordsKeyOf(question)}: accepted` })
       const status = (await tool('work_item_status', { token })).structuredContent
-      expect(status).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.1 in chat.*Next: step 1\.2, which can't be told without label user_visible/)], waiting_for_labels: [waitsAtDocs] })
+      expect(status).toMatchObject({ decided_in_chat: [expect.stringMatching(/^Owner approved the Owner gate of step 1\.1 in chat.*Next: step 1\.2/)] })
       expect(await item()).toMatchObject({ workflow_version: '2.0.0', stage: 1, step: 2, pending_gate: null })
     })
   })

@@ -5,6 +5,7 @@ const DECIDER_IN_WORDS: Record<string, string> = { drillmaster: 'Drillmaster', o
 export const whoDecided = (by: string) => DECIDER_IN_WORDS[by] ?? by
 
 export function stepNoteOf(step: WorkItemPageStep) {
+  if (step.status === 'skipped' && step.happened.not_done) return step.happened.not_done
   if (step.status === 'skipped') return step.happened.skip?.by === 'condition' && step.when ? `skipped: only when ${hashCondition(step.when)}` : 'skipped'
   if (step.status !== 'here') return null
   if (step.happened.waiting_for === 'drillmaster') return "waiting for Drillmaster's review"

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, StagedChange } from '../../src/core/events.js'
-import { applyStagedChanges, checkEdit, checkRebase, goThroughSteps, handInName, handInVersion, namesVersion } from '../../src/core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion } from '../../src/core/stage.js'
+import { legacyRefusalOfRemovedSetting as refusalOfRemovedSetting } from '../../src/core/legacy/workflowSettings.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const addStep = (name: string, after: string) => ({ op: 'add_step', stage: '1', after, step: { name, instruction: `Do ${name}.`, gate: 'self', rules: [], report: [name] } })
-const change = (added_by: string, ops: unknown[], open_items: StagedChange['open_items'] = 'redo'): StagedChange => ({ change: added_by, purpose: '', ops, open_items, added_by })
+const change = (added_by: string, ops: unknown[]): StagedChange => ({ change: added_by, purpose: '', ops, added_by })
 
 describe('applying staged changes', () => {
   it('applies them in order with the same GUIDs every time, and bumps the version by their level', () => {
@@ -43,11 +44,26 @@ describe('checking an edit', () => {
   })
 })
 
-describe('go through', () => {
-  it('lets open items go through the steps only go-through changes touched', () => {
-    const changes = [change('ev_a', [{ op: 'change_step', step: '1.1', instruction: 'Run all tests.' }], 'go_through'), change('ev_b', [{ op: 'change_step', step: '1.2', instruction: 'Say it.' }], 'redo'), change('ev_c', [{ op: 'change_step', step: '1.2', report: ['x'] }], 'go_through')]
-    const { effects } = applyStagedChanges(WORKFLOW_3, changes)
-    expect(goThroughSteps(changes, effects)).toEqual([WORKFLOW_3.stages[0]!.steps[0]!.guid])
+describe('the removed settings (round 33, D20)', () => {
+  it('refuses open_items, in an add and in a patch', () => {
+    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [], open_items: 'redo' })).toMatch(/`open_items` was removed in Drillmaster 0\.29\.0/)
+    expect(refusalOfRemovedSetting({ action: 'patch', n: 1, patch: { open_items: 'go_through' } })).toMatch(/`open_items` was removed/)
+  })
+
+  it('refuses the step setting update, in the ops of an add and of a patch', () => {
+    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, update: 'minor' } }] })).toMatch(/`update` was removed in Drillmaster 0\.29\.0/)
+    expect(refusalOfRemovedSetting({ action: 'patch', n: 1, patch: { ops: [{ op: 'change_step', step: '1.1', update: 'none' }] } })).toMatch(/`update` was removed/)
+  })
+
+  it('lets a call without them through', () => {
+    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [addStep('lint', '1.1')] })).toBeUndefined()
+  })
+
+  it('applies an old staged change whose step still has update, without it', () => {
+    const old = [change('ev_a', [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, update: 'minor' } }]), change('ev_b', [{ op: 'change_step', step: '1.1', update: 'none' }])]
+    const { workflow } = applyStagedChanges(WORKFLOW_3, old)
+    expect(workflow.stages[0]!.steps.map((step) => step.name)).toEqual(['run the tests', 'lint', 'say what the pull request changes'])
+    expect(workflow.stages[0]!.steps.some((step) => 'update' in step)).toBe(false)
   })
 })
 
@@ -56,7 +72,7 @@ describe('folding the staged change', () => {
   const base: DrillmasterEvent[] = [
     { id: 'ev_0', at: at(0), type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 },
     { id: 'ev_r', at: at(1), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
-    { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', '1.1')], open_items: 'go_through', on_version: '3.0.0' },
+    { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', '1.1')], on_version: '3.0.0' },
   ]
 
   it('keeps the changes and the hand-in, and no retrospective, though one ran just before (issue #64)', () => {
@@ -67,7 +83,7 @@ describe('folding the staged change', () => {
     ])
     expect(state.staged).not.toHaveProperty('retro_ids')
     expect(state).not.toHaveProperty('openRetroId')
-    expect(state.staged).toMatchObject({ base_version: '3.0.0', changes: [{ change: 'lint', open_items: 'go_through', added_by: 'ev_1' }], hand_in: { n: 1, decided: 'approved' } })
+    expect(state.staged).toMatchObject({ base_version: '3.0.0', changes: [{ change: 'lint', added_by: 'ev_1' }], hand_in: { n: 1, decided: 'approved' } })
     expect(state.handIns).toBe(1)
   })
 
@@ -111,10 +127,10 @@ describe('folding the staged change', () => {
     expect(handInVersion(old)).toBe(applyStagedChanges(WORKFLOW_3, old.staged!.changes).workflow.version)
   })
 
-  it('keeps a version\'s go-through steps, and clears the staged change it applied', () => {
-    const state = foldState([...base, { id: 'ev_2', at: at(3), type: 'workflow_changed', workflow: { ...WORKFLOW_3, version: '3.1.0' }, reason: 'r', staged: { hand_in: 1, retro_ids: ['retro_1'], changes: [] }, go_through: ['g1'] }])
+  it('clears the staged change it applied, and reads no go-through steps of an old version', () => {
+    const state = foldState([...base, { id: 'ev_2', at: at(3), type: 'workflow_changed', workflow: { ...WORKFLOW_3, version: '3.1.0' }, reason: 'r', staged: { hand_in: 1, retro_ids: ['retro_1'], changes: [] }, go_through: ['g1'] } as unknown as DrillmasterEvent])
     expect(state.staged).toBeNull()
-    expect(state.goThrough['3.1.0']).toEqual(['g1'])
+    expect(state).not.toHaveProperty('goThrough')
     expect(state.latestStagingEvent).toBe('ev_2')
   })
 })

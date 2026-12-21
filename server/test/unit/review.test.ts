@@ -52,9 +52,9 @@ describe("reading Drillmaster's answer", () => {
     })
   })
 
-  it('rejects citing the rule, back to where Drillmaster says, never forward', () => {
-    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'no What', back_to: { stage: 1, step: 1 } }).verdict.next).toEqual({ stage: 1, step: 1 })
-    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'x', back_to: { stage: 2, step: 1 } }).verdict.next).toEqual({ stage: 1, step: 2 })
+  it('rejects citing the rule, and keeps the item at the judged step: an old back_to is not read (round 33)', () => {
+    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'no What', back_to: { stage: 1, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
+    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'x', back_to: { stage: 2, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
     expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'x' }).verdict.next).toEqual({ stage: 1, step: 2 })
   })
 
@@ -115,7 +115,7 @@ describe("Drillmaster reading Owner's words", () => {
     ].map((event, i) => ({ id: `x${i}`, at: '2026-12-10T10:00:00Z', ...event })) as DrillmasterEvent[],
   )
   const [gate] = pendingOwnerQuestions(state)
-  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
   const words = [
     { event_id: 'a1', at: 't', by: 'agent' as const, words: 'Do you approve spec A?' },
     { event_id: 'w1', at: 't', by: 'owner' as const, words: 'A is good to go' },
@@ -200,7 +200,7 @@ describe("Drillmaster reading Owner's words", () => {
 })
 
 describe('a skip Owner asked for before its step (issue #15)', () => {
-  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
   const line = (event_id: string, words: string, extra: object = {}) => ({ event_id, at: 't', by: 'owner' as const, words, own_words: words, at_step: '1.1', in_advance: true as const, ...extra })
   const asked = {
     key: 'step_skip wi_1 2.2',

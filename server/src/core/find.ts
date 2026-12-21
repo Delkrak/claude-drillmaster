@@ -4,7 +4,7 @@ import { sameKey } from './issueKey.js'
 import { parseRef, resolveRef, stepGuidAt } from './refs.js'
 import { findVersion, foldState, namedLabelsOf, WorkflowQueryError, type ProjectState, type WorkItemState } from './state.js'
 import { toSemver, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
-import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
+import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, queueOf, redoHeadOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
 import { oneLineSummaryOf } from './workItemPage.js'
 
 /**
@@ -40,6 +40,9 @@ export interface WorkItemRow {
   at?: string | null
   waiting?: WaitingFor
   waiting_for_labels?: string[]
+  /** An open work item's redo queue (round 33, D17), in the order of the workflow, and the step it redoes now. */
+  redo_queue?: string[]
+  working_step?: string
   labels: Record<string, boolean>
   started_at: string
   last_activity: string
@@ -68,7 +71,7 @@ const STALE_OWNER_NOTE =
 const DRILLMASTER_TOOL = /(?:^|__)(workflow_\w+|work_\w+|query_logs|viewer_open|drillmaster_upgrade)$/
 
 /** The decisions on a work item, which count as activity with its moves. Drillmaster's background records don't. */
-const DECISIONS: ReadonlySet<DrillmasterEvent['type']> = new Set(['gate_verdict', 'step_skip_decided', 'work_item_updated', 'work_item_delivered', 'work_item_abandoned'])
+const DECISIONS: ReadonlySet<DrillmasterEvent['type']> = new Set(['gate_verdict', 'step_skip_decided', 'work_item_updated', 'work_item_delivered', 'work_item_abandoned', 'redo_queued', 'work_item_goto'])
 
 /** One pass over the events: each work item's last activity, and when it was delivered. */
 function activityOf(events: readonly DrillmasterEvent[]) {
@@ -155,7 +158,10 @@ function candidateOf(state: ProjectState, item: WorkItemState, activity: ReturnT
   let row: WorkItemRow
   if (item.status === 'active') {
     const shown = position ? named(position.stage!, position.step!) : { stage: null, step: null }
-    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...(labelWaits.length ? { waiting_for_labels: labelWaits } : {}), ...holdingOf(item, activity.sessions), ...tail }
+    const queue = queueOf(workflow, item)
+    const head = redoHeadOf(workflow, item)
+    const redo = queue.length ? { redo_queue: queue.map((queued) => `${queued.stage}.${queued.step}`), ...(head ? { working_step: `${head.stage}.${head.step}` } : {}) } : {}
+    row = { ...common, ...shown, at: place?.at ?? null, waiting, ...(labelWaits.length ? { waiting_for_labels: labelWaits } : {}), ...redo, ...holdingOf(item, activity.sessions), ...tail }
   } else if (item.status === 'delivered') {
     row = { ...common, ...(waiting ? { waiting } : {}), ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity }
   } else {
@@ -322,7 +328,6 @@ function partsOf(workflow: WorkflowDocument) {
     instruction: step.instruction,
     gate: step.gate,
     ...(step.skippable ? { skippable: step.skippable } : {}),
-    ...(step.update ? { update: step.update } : {}),
     ...(step.if ? { if: step.if } : {}),
     report: step.report,
     rules: step.rules.map((ruleRef) => {

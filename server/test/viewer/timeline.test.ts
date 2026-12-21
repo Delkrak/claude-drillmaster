@@ -138,3 +138,30 @@ describe('work item timeline & approximate token usage', () => {
     expect(timeline.entries[0]!.blocks[0]!.kind).toBe('code')
   })
 })
+
+describe('the timeline of a redo and an upgrade (round 33, D17, T13)', () => {
+  const at = (second: number) => `2026-12-21T10:00:${String(second).padStart(2, '0')}.000Z`
+  const events: WorkItemTimelineEvent[] = [
+    { id: 'e1', at: at(1), type: 'work_item_update_told', work_item_id: 'wi_1', version: '26.0.0' },
+    { id: 'e2', at: at(2), type: 'redo_queued', work_item_id: 'wi_1', steps: [{ stage: 1, step: 2, step_guid: 'g12', name: 'say what the PR changes' }], gate: null, by: 'agent', why: 'Owner asked for a change', own_step_guid: 'g23' },
+    { id: 'e3', at: at(3), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, step_guid: 'g12', accepted: false, by: 'drillmaster', why: 'Stale.', rule: 'pr 1.1', next: { stage: 2, step: 3 }, done: false, redo: true, redo_steps: [{ stage: 1, step: 1, step_guid: 'g11', name: 'run the tests' }] },
+    { id: 'e4', at: at(4), type: 'work_item_updated', work_item_id: 'wi_1', from_version: '25.0.0', to_version: '26.0.0', kept: [], resumes_at: { stage: 1, step: 1, step_guid: 'g11' }, done: false, own_step_removed: true, withdrawn_gate: { event: 'e0', stage: 2, step: 3, step_guid: 'g23', gate: 'drillmaster' } },
+  ]
+  const entries = buildTimeline(events).entries
+  const of = (type: string) => entries.find((entry) => entry.type === type)!
+
+  it('shows the upgrade notice, the redo with who asked and why, and a redo verdict that asks for another redo', () => {
+    expect(of('work_item_update_told')).toMatchObject({ badge: 'upgrade notice', summary: 'Agent got the upgrade notice of workflow v26.0.0' })
+    expect(of('redo_queued')).toMatchObject({ badge: 'redo', category: 'lifecycle', summary: 'Redo of step 1.2: Owner asked for a change' })
+    expect(of('redo_queued').blocks[0]).toMatchObject({ kind: 'kv', items: expect.arrayContaining([{ key: 'steps', value: '1.2' }, { key: 'asked by', value: 'Agent' }]) })
+    const verdict = of('gate_verdict')
+    expect(verdict.badge).toBe('sent back · redo · drillmaster')
+    expect(verdict.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'asks to redo', value: '1.1', tone: 'sand' }]) })
+  })
+
+  it('shows an upgrade that removed the own step, with the withdrawn hand-in', () => {
+    const upgrade = of('work_item_updated')
+    expect(upgrade).toMatchObject({ badge: 'upgraded', tone: 'sand', summary: 'Moved to workflow v26.0.0 from v25.0.0, at step 1.1; the waiting hand-in was withdrawn' })
+    expect(upgrade.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'withdrawn', value: 'the hand-in of step 2.3 (not rejected)' }]) })
+  })
+})

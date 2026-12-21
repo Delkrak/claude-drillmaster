@@ -82,7 +82,7 @@ describe('work gates', () => {
     const decision = handInGate(state, state.workItems.wi_1!, { stage: 2, step: 1, self_check: [], text: 'PR #40' })
     expect(decision.answer).toMatchObject({ verdict: 'pending', gate: 'owner' })
     const pending = run([...toReview, ...asEvents(decision.events)])
-    expect(pending.workItems.wi_1!.pending_gate).toEqual({ stage: 2, step: 1, gate: 'owner', text: 'PR #40' })
+    expect(pending.workItems.wi_1!.pending_gate).toEqual({ stage: 2, step: 1, step_guid: expect.any(String), event: expect.any(String), gate: 'owner', text: 'PR #40' })
     expect(() => handInGate(pending, pending.workItems.wi_1!, { stage: 2, step: 1, self_check: [], text: 'again' })).toThrow(/pending/)
     expect(() => deliverWorkItem(pending.workItems.wi_1!, DELIVERY)).toThrow(/pending/)
   })

@@ -164,8 +164,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
    the work item.
    - **A later sitting** is a fresh session: `work_item_resume` takes the work item up by its key
      or its work item id, through the stage that session works on, with a new token that voids the
-     old one. If the step it resumes at allows an update and the workflow changed in between, the
-     work item updates first.
+     old one. The work item is always on the newest workflow version.
    - When the sitting's last stage is done, the result says so, and Agent stops there.
    - `work_item_update` changes the work item's key, title or description, saying why.
 6. For each work step, in order:
@@ -202,7 +201,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         the work is under way. Hooks only inform and remind: when something waits for Owner,
         the `UserPromptSubmit` hook reminds Agent that Drillmaster reads Owner's words when
         `work_item_status` is called.
-   4. The result shows the next step in full, or where a rejection sends the work back to.
+   4. The result shows the next step in full. A rejection keeps the work item at its step: Agent
+      fixes the work and hands it in again. A Drillmaster gate or an Owner gate can reject with a
+      redo of earlier steps (see "Redo and goto").
    5. At the end of each work stage, the work item's events are committed and pushed to its own
       branch in the Drillmaster repository.
 7. With no work stages yet (workflow `0.0.0`), each work item has one built-in step, `0.1` "do the
@@ -210,7 +211,7 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
    where needed. Owner's inputs are recorded, and the workflow grows from them.
 8. **Agent** calls `work_item_deliver` once every gate has passed, with its own post mortem, two or
    three lines: what to keep and what to change. The work item is closed, and its summary is
-   Agent's last accepted gate hand-in. **Drillmaster** writes no post mortem: in one small call in
+   Agent's last accepted gate hand-in that is not a redo. **Drillmaster** writes no post mortem: in one small call in
    the background it judges each measure the workflow defines, at the step that should have caught
    each occurrence. A call that fails is tried once more, when the next work item starts or is
    delivered.
@@ -244,10 +245,10 @@ any time. It keeps no link to a retrospective.
 
 13. **Owner** runs `/drillmaster:stage-workflow-change`. **Agent** stages each change to the
     Drillmaster workflow that **Owner** asks for or says yes to with `workflow_stage(add)`: one line
-    in Owner's words, its purpose, its workflow operations, and what it means for open work items
-    (**redo** the steps it touched, or **go through** it at the next step). `patch`, `remove` and
-    `show` shape it, and `note` gives the version a note: what Owner expects from it, or what to
-    watch. There is one staged change per project, shared by every machine, and
+    in Owner's words, its purpose, and its workflow operations. `patch`, `remove` and `show`
+    shape it. `note` gives the version a note: what Owner expects from it, or what to watch.
+    `advice` gives it redo advice: which earlier steps open work items can need to do again.
+    There is one staged change per project, shared by every machine, and
     **Owner** watches the workflow after it, marked, on the viewer's process page.
     **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
     Drillmaster workflow, or saying yes when **Agent** asked ("Do you want to change the Drillmaster
@@ -256,9 +257,9 @@ any time. It keeps no link to a retrospective.
     waits as Agent's question, on `show` and the process page, until Owner answers. A `rebase` only
     moves references: a change that would do something else is taken out and added again.
 14. **Owner** runs `/drillmaster:commit-workflow-changes` when happy with it. **Agent** hands it in
-    with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees wrong or missing, the
-    open work items it makes wait), reading the note and the current version's scoreboard. **Agent**
-    lists every change with the note and the review and asks **Owner** in its own question: "Approve workflow
+    with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees wrong or
+    missing), reading the note and the current version's scoreboard. **Agent**
+    lists every change with the note, the redo advice and the review and asks **Owner** in its own question: "Approve workflow
     0.4.0 (hand-in 4)" or "Send it back". **Owner** approves it by naming the workflow version it
     makes (or its number); a no or a change request sends it back to staging. Any edit after a
     hand-in withdraws it, and an approved hand-in is applied, never handed in again.
@@ -294,7 +295,7 @@ sequenceDiagram
         else Drillmaster gate
             DM->>Rev: rules + work reports + work traces
             Rev-->>DM: verdict citing the rule
-            DM-->>Agent: accepted / rejected, back_to
+            DM-->>Agent: accepted / rejected, with a redo
         else Owner gate
             DM-->>Agent: pending, what waits for Owner
             Agent->>Owner: the work, asked in Agent's own words
@@ -318,7 +319,7 @@ sequenceDiagram
     loop staging, over many turns
         Agent->>Owner: Do you want to change the workflow: ...?
         Owner->>Agent: a change Owner agrees
-        Agent->>DM: workflow_stage(add, change, purpose, ops, open_items)
+        Agent->>DM: workflow_stage(add, change, purpose, ops)
         DM->>Rev: did Owner ask for it, in Owner's own words?
         DM-->>Owner: the workflow after it, marked, live on the process page
     end
@@ -486,25 +487,28 @@ stay passed. Conditions written before 0.15 (`kind == 'bug'`) are read as labels
 
 **Versions** follow semver. A change to the path or its checks (a stage, step, gate or rule
 reference, whether a step can be skipped, or when it applies) is major; a change to what Agent is
-told (an instruction, a rule's text, a work item label, when a work item updates) is minor; anything
+told (an instruction, a rule's text, a work item label) is minor; anything
 else is a patch. Every event records the workflow and Drillmaster versions it was made under.
 
-**Updates.** A work item runs on the workflow version it started on. A step can allow an update
-(`"update": "patch" | "minor" | "major"`): before the step starts, if the latest version differs by
-at least that much, the work item moves to it. It keeps every step it passed or skipped that is
-unchanged (the step, its stage and the policies of its rules, matched by GUID), and resumes at the
-first one that isn't, even an earlier one. So a step added to a stage that is done doesn't call for
-a new approval, while a changed step is done again. An Owner gate that Owner already approved, and
-that the update sends the work item back through, is a Drillmaster gate from then on: Drillmaster
-judges it for Owner, with what Owner approved and what the update changed, and Owner is not asked
-again.
+**Upgrades.** Each open work item always uses the newest workflow version. When a version is
+applied, every open work item moves to it at once, also a stopped one. It stays at its step (matched
+by GUID; the step can have a new number). The work on its active step starts again: a waiting
+hand-in or skip is withdrawn, not rejected. When the new version removed the step, the work item
+keeps all its passes and goes to the first step it has not done after the last step it did that
+the new version still has. Steps the new version added before the work item are not done; the item page says so.
+Agent gets an upgrade notice one time: the old and the new version, the active step in full, what
+was withdrawn, and the redo advice of each new version. Agent decides about a redo; Drillmaster
+queues none.
 
-**Redo or go through.** Each staged change says what it means for open work items, and the version
-records it. A **redo** change updates them as above. A **go-through** change reaches them at their
-next step, whatever its update level, except a step marked `"update": "none"`. They keep the steps
-they passed, even the ones it changed, and don't go back for a step it added behind them. The
-strictest answer wins: a step any redo change touched is redone, and any redo version since the work
-item's own makes it wait for a step whose level allows the update, then take every version at once.
+**Redo and goto.** `work_item_redo` puts earlier steps in the work item's redo queue. The work item
+stays at its own step and does the queue first, in the order of the workflow, each step with its own
+gate and current text. It can not leave its step, or be delivered, while the queue has steps. A
+Drillmaster gate or an Owner gate can reject with a redo, and a step text can require one ("If Owner
+asks for a change, redo step 1.1"); a Drillmaster gate rejects when that redo was not done. A redo
+is planned work: its time, cost, hand-ins and rejections count on the step that called it, with a
+part for each redone step. `work_item_goto` moves the work item to another step, back or forward,
+and only Owner decides it, in Owner's own words. Back, the work item does that step and the steps
+after it again; forward, the steps between are passed over. A goto clears the redo queue.
 
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_item_skip` at that

@@ -5,7 +5,14 @@ import { heldItemOf, type ProjectState, type WorkItemState } from './state.js'
 import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
-import { atStep, heldNameOf, ONE_ITEM_PER_SESSION, workflowOfWorkItem } from './work.js'
+import { needsUpgradeNotice, upgradeHookLine } from './upgradeNotice.js'
+import { heldNameOf, ONE_ITEM_PER_SESSION, queueLine, workflowOfWorkItem, workingStepOf } from './work.js'
+
+/** The step a trace records: the working step, without its queue entry. */
+const workingPosition = (state: ProjectState, item: WorkItemState) => {
+  const { redo: _redo, ...position } = workingStepOf(state, item)
+  return position
+}
 
 export interface HookPayload {
   session_id?: string
@@ -178,7 +185,8 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
     type: 'work_trace',
     session_id: sessionId,
     work_item_id: workItemId,
-    ...(item ? atStep(workflowOfWorkItem(state, item), item.stage, item.step) : { stage: null, step: null }),
+    // A trace is at the step the item works on: the head of its redo queue, else its own step (round 33, D9).
+    ...(item ? workingPosition(state, item) : { stage: null, step: null }),
     hook: hookEvent,
   }
   if (payload.tool_name) {
@@ -226,6 +234,30 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context, sessionId) }
   if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
   return { events }
+}
+
+/** The hooks whose answer can carry the upgrade line (round 33, D5): the next prompt, or the next finished tool call. */
+export const UPGRADE_LINE_HOOKS: ReadonlySet<string> = new Set(['UserPromptSubmit', 'PostToolUse'])
+
+/**
+ * The version a hook of the session tells Agent about (round 33, D5): only for a session that holds
+ * an item on a newer version than Agent knows, and never in a subagent's call (the payload has
+ * `agent_id`). The caller keeps which session got the line for which version.
+ */
+export function upgradeLineVersion(state: ProjectState, hookEvent: string, payload: HookPayload): string | undefined {
+  if (!UPGRADE_LINE_HOOKS.has(hookEvent) || !payload.session_id) return undefined
+  if (typeof payload.agent_id === 'string' && payload.agent_id) return undefined
+  const item = heldItemOf(state, payload.session_id)
+  return item && needsUpgradeNotice(item) ? item.workflow_version : undefined
+}
+
+/** The hook answer with the upgrade line added to what Agent is told. */
+export function withUpgradeLine(output: Record<string, unknown> | undefined, hookEvent: string, version: string): Record<string, unknown> {
+  const specific = (output?.hookSpecificOutput ?? {}) as { additionalContext?: string }
+  return {
+    ...output,
+    hookSpecificOutput: { ...specific, hookEventName: hookEvent, additionalContext: [specific.additionalContext, upgradeHookLine(version)].filter(Boolean).join('\n') },
+  }
 }
 
 const OWNER_DECIDES =
@@ -328,7 +360,7 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
       : item?.status === 'delivered'
       ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
-        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}.`
+        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}, on workflow version ${item.workflow_version}.${item.redo.length ? ` ${queueLine(workflowOfWorkItem(state, item), item)}` : ''}`
         : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
     ...(holding ? [holding] : []),
   ]

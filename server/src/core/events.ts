@@ -44,17 +44,14 @@ export interface WorkflowChanged extends EventEnvelope {
   staged?: {
     hand_in: number
     retro_ids: string[]
-    changes: { change: string; purpose: string; open_items: OpenItems }[]
+    changes: { change: string; purpose: string }[]
     /** Before 0.24: the purpose of the experiment the version opened. */
     experiment_purpose?: string
     /** What Owner expects from the version, or what to watch (issue #66). */
     note?: string
+    /** Since 0.29.0: the redo advice of the version, which the upgrade notice gives Agent (round 33, D7). */
+    advice?: string
   }
-  /**
-   * The steps, by GUID, that this version's changes let open work items go through: touched only by
-   * go-through changes, never by a redo change. Absent: every changed step is redone, as before.
-   */
-  go_through?: string[]
 }
 
 /** A retrospective's proposal, from before Drillmaster made one plan of what Owner agreed. */
@@ -144,15 +141,11 @@ export interface PlanDecided extends EventEnvelope {
  */
 export type DecidedVia = 'prompt' | 'question' | 'chat'
 
-/** What an applied change means for open work items: redo the steps it touched, or let it go through. */
-export type OpenItems = 'redo' | 'go_through'
-
 /** One change of the staged change: what Owner and Agent agreed, as workflow operations. */
 export interface StagedChange {
   change: string
   purpose: string
   ops: unknown[]
-  open_items: OpenItems
   /** The event that added it: its new stages, steps and rules take their GUIDs from it. */
   added_by: string
 }
@@ -175,7 +168,6 @@ export interface ChangeStaged extends StagingEvent {
   change?: string
   purpose?: string
   ops?: unknown[]
-  open_items?: OpenItems
   /** The workflow version the change was checked against: the staged change's base version. */
   on_version: string
   /** Owner's words that asked for the edit, or said yes to it: the event of them, and the words, short. */
@@ -208,6 +200,8 @@ export interface StageHandedIn extends StagingEvent {
   experiment_problem?: string
   /** The workflow version the staged change makes: Owner approves the hand-in by naming it (issue #64). */
   version?: string
+  /** Since 0.29.0: the redo advice that Owner approves with the hand-in (round 33, D7). */
+  advice?: string
 }
 
 /** Owner approved, or sent back, a hand-in, in Owner's own words. */
@@ -235,7 +229,16 @@ export interface StageNoted extends StagingEvent {
   note: string
 }
 
-export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped | StageNoted
+/**
+ * Agent set the staged change's redo advice (round 33, D7): free text that tells Agent which steps an
+ * open work item can redo after the upgrade. Drillmaster queues nothing because of it. Empty removes it.
+ */
+export interface StageAdvised extends StagingEvent {
+  type: 'stage_advised'
+  advice: string
+}
+
+export type StagingEventOf = ChangeStaged | StageRebased | StageHandedIn | StageDecided | StageDropped | StageNoted | StageAdvised
 
 /** An edit of the staged change, as Agent asks for it: add, amend or remove one change. */
 export interface AskedEdit {
@@ -244,7 +247,6 @@ export interface AskedEdit {
   change?: string
   purpose?: string
   ops?: unknown[]
-  open_items?: OpenItems
 }
 
 /**
@@ -313,6 +315,8 @@ export interface TokensUsedPart {
    * without it is from before, when the step was not recorded.
    */
   step_guid?: string | null
+  /** Since 0.29.0: replies made while the item redid this step (round 33, D16); `step_guid` is then the own step they count on. */
+  redo_step_guid?: string
   usage: UsageBucket[]
 }
 
@@ -353,6 +357,8 @@ export interface ReviewerUsed extends EventEnvelope {
    * change. Written on every call from 0.27.0; a call without it is from before.
    */
   step_guid?: string | null
+  /** Since 0.29.0: the review of a redone step (round 33, D16): the own step it counts on, by its key. */
+  for_step?: string
 }
 
 export interface WorkItemStarted extends EventEnvelope {
@@ -448,7 +454,11 @@ export interface WorkItemEdited extends EventEnvelope {
   why?: string
 }
 
-/** A work item moved to a newer workflow version at an update step, keeping the steps it had done that are unchanged. */
+/**
+ * A work item moved to the newest workflow version (round 33, D1): what the writer told Agent. The
+ * fold places the item again from the state it has (D4). Before 0.29.0 an item moved at an update
+ * step, and the fold took these fields as they are (`legacyUpdated`).
+ */
 export interface WorkItemUpdated extends EventEnvelope {
   type: 'work_item_updated'
   work_item_id: string
@@ -458,9 +468,100 @@ export interface WorkItemUpdated extends EventEnvelope {
   kept: string[]
   resumes_at: Position & { step_guid?: string }
   done: boolean
+  /** Since 0.29.0: the item's own step before the move; null past its last step. */
+  from_step_guid?: string | null
+  /** Since 0.29.0: the new version removed the own step, so the item went back (D2). */
+  own_step_removed?: boolean
+  /** Since 0.29.0: the steps skipped from the new place because their `if` is false. */
+  skipped_by_condition?: { stage: number; step: number; step_guid: string; why: string }[]
+  /** Since 0.29.0: the waiting hand-in or skip the move withdrew (D3). */
+  withdrawn_gate?: { event: string; stage: number; step: number; step_guid: string | null; gate: 'drillmaster' | 'owner' }
+  withdrawn_skip?: { event: string; stage: number; step: number; step_guid: string | null; decided_by: 'drillmaster' | 'owner' }
+}
+
+/**
+ * Agent got the upgrade notice of the work item's version (round 33, D5): written with the first tool
+ * answer that gives it. Until then, a gate, skip, report or deliver call is refused once with it.
+ */
+export interface WorkItemUpdateTold extends EventEnvelope {
+  type: 'work_item_update_told'
+  work_item_id: string
+  version: string
 }
 
 export type SkipDecider = 'self' | 'drillmaster' | 'owner'
+
+/** A step of a redo (round 33, D8): by its GUID, with its number and name when it was queued. */
+export interface RedoStep {
+  stage: number
+  step: number
+  step_guid: string
+  name: string
+}
+
+/** The gate of a step, by type. A redo can set a lower one (D8): self is 1, Drillmaster is 2, Owner is 3. */
+export type GateType = 'self' | 'drillmaster' | 'owner'
+
+/**
+ * Agent put earlier steps of the work item in its redo queue (round 33, D8): work_item_redo, also for a
+ * redo Owner asked for in chat. The item does them before it leaves its own step. It has an effect only
+ * when its own-step GUID and its envelope version agree with the item in the fold (D4).
+ */
+export interface RedoQueued extends EventEnvelope {
+  type: 'redo_queued'
+  work_item_id: string
+  /** The steps put in the queue, in the order of the workflow. */
+  steps: RedoStep[]
+  /** The gate type of the queued steps; null: each step uses its own gate. */
+  gate: GateType | null
+  /** Who asked: Agent (also for a redo Owner asked for in chat). A gate's redo is in its verdict (D11). */
+  by: 'agent'
+  why: string
+  /** The own step of the item; null when the item is ready to deliver. */
+  own_step_guid: string | null
+  /** The steps of the call that were not put in the queue, and why: their `if` is false, or they are in it. */
+  not_queued?: { step: string; why: string }[]
+  /** Owner's words that made the gate higher (`redo_gate`): their event, and short. */
+  owner_words?: string
+  quote?: string
+}
+
+/** A step a goto names (round 33, D15): its numbers and its GUID when the goto was made. */
+export interface GotoStep {
+  stage: number
+  step: number
+  step_guid: string
+}
+
+/**
+ * Owner's words moved the work item to another step, back or forward (round 33, D15): work_item_goto.
+ * Back: the target and each later step is done again, its pass or skip removed. Forward: the steps
+ * between are passed over (not passed, not skipped). It withdraws the waiting hand-in or skip of the
+ * active step, and clears the whole redo queue (Q16). It has an effect only when `active_step_guid` is
+ * the active step of the item in the fold, on its envelope version (D4).
+ */
+export interface WorkItemGoto extends EventEnvelope {
+  type: 'work_item_goto'
+  work_item_id: string
+  /** The own step of the item; stage and step null when it was ready to deliver. */
+  from: { stage: number | null; step: number | null; step_guid: string | null }
+  /** The step the item worked on: the head of the redo queue, else the own step (D9). */
+  active_step_guid: string | null
+  to: GotoStep
+  direction: 'back' | 'forward'
+  /** Back: the steps from the target on that the item had passed or skipped, now to do again. */
+  again: RedoStep[]
+  /** Forward: the steps between the own step and the target, which the item passes over. */
+  passed_over: RedoStep[]
+  /** The steps the goto took out of the redo queue. */
+  cleared_queue: RedoStep[]
+  /** The waiting hand-in or skip of the active step that the goto withdrew. */
+  withdrawn?: { kind: 'gate' | 'skip'; event: string; stage: number; step: number }
+  why: string
+  /** Owner's words that allowed it (`item_goto`), short, and their event. */
+  quote: string
+  owner_words: string
+}
 
 export interface StepSkipRequested extends EventEnvelope {
   type: 'step_skip_requested'
@@ -470,6 +571,8 @@ export interface StepSkipRequested extends EventEnvelope {
   step_guid?: string
   decided_by: SkipDecider
   why: string
+  /** Since 0.29.0: a skip of a step in the redo queue, which takes it out of the queue (D13). */
+  redo?: true
 }
 
 export interface StepSkipDecided extends EventEnvelope {
@@ -487,6 +590,10 @@ export interface StepSkipDecided extends EventEnvelope {
   why: string
   next: Position
   done: boolean
+  /** Since 0.29.0: the step_skip_requested it decides; it has an effect only while that skip waits (D4). */
+  submitted_event?: string
+  /** Since 0.29.0: the decision on a step of the redo queue (D10, D13); it moves nothing. */
+  redo?: true
 }
 
 export interface SessionBound extends EventEnvelope {
@@ -567,6 +674,10 @@ export interface GateSubmitted extends EventEnvelope {
   capture_traces?: string[]
   /** From 0.15: files that show the result, stored under the event. */
   artifacts?: Artifact[]
+  /** Since 0.29.0: a hand-in of the head of the redo queue (D10); `gate` is the type the redo gave it. */
+  redo?: true
+  /** Since 0.29.0: of a redo hand-in, the own step it counts on (D16), by its key (`stepKeyOf`). */
+  for_step?: string
 }
 
 export interface InputAnswer {
@@ -615,6 +726,16 @@ export interface GateVerdict extends EventEnvelope {
   rule: string | null
   next: Position
   done: boolean
+  /** Since 0.29.0: the gate_submitted it judges; it has an effect only while that hand-in waits (D4). */
+  submitted_event?: string
+  /** Since 0.29.0: the verdict on a step of the redo queue (D10); it moves nothing. */
+  redo?: true
+  /** Since 0.29.0: a rejection that asks for a redo of earlier steps (D11): the fold puts them in the queue. */
+  redo_steps?: RedoStep[]
+  /** Since 0.29.0: a rejection because the step text required a redo that was not done (D14). */
+  missing_redo?: string[]
+  /** Since 0.29.0: of a redo verdict, the own step it counts on (D16), by its key (`stepKeyOf`). */
+  for_step?: string
 }
 
 export interface ReviewFailed extends EventEnvelope {
@@ -797,6 +918,9 @@ export type DrillmasterEvent =
   | WorkItemStarted
   | WorkItemResumed
   | WorkItemUpdated
+  | WorkItemUpdateTold
+  | RedoQueued
+  | WorkItemGoto
   | StepSkipRequested
   | StepSkipDecided
   | SessionBound
@@ -834,6 +958,7 @@ export type DrillmasterEvent =
   | StageDecided
   | StageDropped
   | StageNoted
+  | StageAdvised
   | StageAsked
   | StageAskAnswered
 

@@ -37,6 +37,10 @@ export const ITEM_MOVES: ReadonlySet<DrillmasterEvent['type']> = new Set([
   'labels_reported',
   'work_item_edited',
   'input_set',
+  // Round 33: a redo Agent queues (D8), and a goto (D15). A goto is written when Owner's words allow it,
+  // but Agent's call asks for it, and it moves the item: Owner's earlier words were about the old place.
+  'redo_queued',
+  'work_item_goto',
 ])
 
 /** The id of the work item's last move. */

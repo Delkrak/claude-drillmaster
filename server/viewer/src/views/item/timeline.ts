@@ -173,6 +173,14 @@ function formatPosition(pos: unknown): string | null {
   return null
 }
 
+/** Steps as a redo or goto names them ({stage, step}), as "1.2". */
+function stepRefsOf(raw: unknown): string[] {
+  return asArray<unknown>(raw).flatMap((entry) => {
+    const ref = formatPosition(entry)
+    return ref ? [ref] : []
+  })
+}
+
 function formatFeedbackItems(raw: unknown): { heading?: string; text: string }[] {
   return asArray<unknown>(raw).map((entry) => {
     if (typeof entry === 'string') return { text: entry }
@@ -353,7 +361,7 @@ function describeEvent(event: WorkItemTimelineEvent): {
 
       return {
         category: 'reports',
-        badge: `gate hand-in · ${gate}`,
+        badge: event.redo === true ? `redo hand-in · ${gate}` : `gate hand-in · ${gate}`,
         tone: 'neutral',
         summary: oneLine(text || `${gate} gate submitted`),
         fieldTokens: fieldBreakdownOf([
@@ -379,14 +387,20 @@ function describeEvent(event: WorkItemTimelineEvent): {
       ]
       if (via) meta.push({ key: 'via', value: via })
       if (rule) meta.push({ key: 'rule', value: rule, tone: accepted ? undefined : 'sand' })
-      if (nextPos) meta.push({ key: 'next step', value: nextPos })
-      if (event.done === true) meta.push({ key: 'gates', value: 'all done' })
+      const redo = event.redo === true
+      const redoSteps = stepRefsOf(event.redo_steps)
+      const missingRedo = asArray<string>(event.missing_redo)
+      if (redo) meta.push({ key: 'redo', value: 'a redone step: the item stays on its own step' })
+      else if (nextPos) meta.push({ key: 'next step', value: nextPos })
+      if (event.done === true && !redo) meta.push({ key: 'gates', value: 'all done' })
+      if (redoSteps.length) meta.push({ key: 'asks to redo', value: redoSteps.join(', '), tone: 'sand' })
+      if (missingRedo.length) meta.push({ key: 'redo not done', value: missingRedo.join(', '), tone: 'sand' })
       blocks.push({ kind: 'kv', label: 'verdict', items: meta })
       if (why) blocks.push({ kind: 'markdown', label: 'reason', text: why, tone: accepted ? undefined : 'sand' })
 
       return {
         category: 'reports',
-        badge: accepted ? `passed · ${by}` : `sent back · ${by}`,
+        badge: `${accepted ? 'passed' : 'sent back'}${redo ? ' · redo' : ''} · ${by}`,
         tone: accepted ? 'neutral' : 'sand',
         summary: oneLine(why || (accepted ? `Accepted by ${by}` : `Sent back by ${by}`)),
         fieldTokens: fieldBreakdownOf([['why', why]]),
@@ -434,9 +448,10 @@ function describeEvent(event: WorkItemTimelineEvent): {
       if (nextPos) meta.push({ key: 'next step', value: nextPos })
       blocks.push({ kind: 'kv', label: 'skip decision', items: meta })
       if (why) blocks.push({ kind: 'markdown', label: 'reason', text: why })
+      if (event.redo === true) blocks.push({ kind: 'kv', label: 'redo', items: [{ key: 'redo queue', value: accepted ? 'the step left the redo queue' : 'the step stays in the redo queue' }] })
       return {
         category: 'reports',
-        badge: accepted ? `skipped · ${by}` : `skip refused · ${by}`,
+        badge: `${accepted ? 'skipped' : 'skip refused'}${event.redo === true ? ' · redo' : ''} · ${by}`,
         tone: accepted ? 'neutral' : 'sand',
         summary: oneLine(why || (accepted ? `Skipped (${by})` : `Skip refused (${by})`)),
         fieldTokens: fieldBreakdownOf([['why', why]]),
@@ -547,18 +562,91 @@ function describeEvent(event: WorkItemTimelineEvent): {
       const to = asString(event.to_version) ?? '?'
       const kept = asArray<string>(event.kept)
       const resumesAt = formatPosition(event.resumes_at)
-      const meta: { key: string; value: string }[] = [
+      const meta: { key: string; value: string; tone?: 'sand' }[] = [
         { key: 'workflow', value: `v${from} → v${to}` },
         { key: 'kept steps', value: String(kept.length) },
       ]
-      if (resumesAt) meta.push({ key: 'resumes at', value: resumesAt })
-      blocks.push({ kind: 'kv', label: 'workflow update', items: meta })
+      if (resumesAt) meta.push({ key: event.own_step_removed === true ? 'goes on at' : 'at step', value: resumesAt, tone: event.own_step_removed === true ? 'sand' : undefined })
+      if (event.own_step_removed === true) meta.push({ key: 'own step', value: 'removed by the new version: the item goes on at the first step after its last completed step that it has not done', tone: 'sand' })
+      const withdrawn = (event.withdrawn_gate ?? event.withdrawn_skip) as { stage?: number; step?: number } | undefined
+      const withdrawnAt = formatPosition(withdrawn)
+      if (withdrawnAt) meta.push({ key: 'withdrawn', value: `the ${event.withdrawn_gate ? 'hand-in' : 'skip'} of step ${withdrawnAt} (not rejected)` })
+      blocks.push({ kind: 'kv', label: 'upgrade', items: meta })
+      const skipped = asArray<{ stage: number; step: number; why: string }>(event.skipped_by_condition)
+      if (skipped.length) blocks.push({ kind: 'list', label: 'skipped by condition', items: skipped.map((skip) => ({ heading: `step ${skip.stage}.${skip.step}`, text: skip.why })) })
       return {
         category: 'lifecycle',
-        badge: 'workflow updated',
-        tone: 'neutral',
-        summary: `Moved workflow v${from} → v${to} (${kept.length} steps kept)`,
+        badge: 'upgraded',
+        tone: event.own_step_removed === true ? 'sand' : 'neutral',
+        summary: `Moved to workflow v${to} from v${from}${resumesAt ? `, at step ${resumesAt}` : ''}${withdrawnAt ? `; the waiting ${event.withdrawn_gate ? 'hand-in' : 'skip'} was withdrawn` : ''}`,
         fieldTokens: fieldBreakdownOf([['kept', kept.length ? kept : undefined]]),
+        blocks,
+      }
+    }
+
+    case 'work_item_update_told': {
+      const version = asString(event.version) ?? '?'
+      blocks.push({ kind: 'kv', label: 'upgrade notice', items: [{ key: 'told Agent', value: `workflow v${version}` }] })
+      return { category: 'lifecycle', badge: 'upgrade notice', tone: 'neutral', summary: `Agent got the upgrade notice of workflow v${version}`, fieldTokens: [], blocks }
+    }
+
+    case 'redo_queued': {
+      const steps = stepRefsOf(event.steps)
+      const why = asString(event.why) ?? ''
+      const gate = asString(event.gate)
+      const quote = asString(event.quote)
+      const meta: { key: string; value: string }[] = [
+        { key: 'steps', value: steps.join(', ') },
+        { key: 'asked by', value: 'Agent' },
+        { key: 'gate', value: gate ?? "each step's own" },
+      ]
+      const notQueued = asArray<{ step: string; why: string }>(event.not_queued)
+      if (notQueued.length) meta.push({ key: 'not queued', value: notQueued.map((entry) => `${entry.step} (${entry.why})`).join('; ') })
+      blocks.push({ kind: 'kv', label: 'redo', items: meta })
+      if (why) blocks.push({ kind: 'markdown', label: 'why', text: why })
+      if (quote) blocks.push({ kind: 'markdown', label: "Owner's words for the higher gate", text: `“${quote}”` })
+      return {
+        category: 'lifecycle',
+        badge: 'redo',
+        tone: 'neutral',
+        summary: oneLine(`Redo of step ${steps.join(', ')}${why ? `: ${why}` : ''}`),
+        fieldTokens: fieldBreakdownOf([
+          ['why', why],
+          ['quote', quote],
+        ]),
+        blocks,
+      }
+    }
+
+    case 'work_item_goto': {
+      const to = formatPosition(event.to) ?? '?'
+      const from = formatPosition(event.from) ?? 'ready to deliver'
+      const direction = asString(event.direction) ?? ''
+      const why = asString(event.why) ?? ''
+      const quote = asString(event.quote) ?? ''
+      const again = stepRefsOf(event.again)
+      const passedOver = stepRefsOf(event.passed_over)
+      const cleared = stepRefsOf(event.cleared_queue)
+      const meta: { key: string; value: string; tone?: 'sand' }[] = [
+        { key: 'from', value: from },
+        { key: 'to', value: to },
+        { key: 'direction', value: direction },
+      ]
+      if (again.length) meta.push({ key: 'to do again', value: again.join(', ') })
+      if (passedOver.length) meta.push({ key: 'passed over', value: passedOver.join(', '), tone: 'sand' })
+      if (cleared.length) meta.push({ key: 'redo queue cleared', value: cleared.join(', ') })
+      blocks.push({ kind: 'kv', label: 'goto', items: meta })
+      if (quote) blocks.push({ kind: 'markdown', label: "Owner's words", text: `“${quote}”` })
+      if (why) blocks.push({ kind: 'markdown', label: 'why', text: why })
+      return {
+        category: 'lifecycle',
+        badge: `goto · ${direction}`,
+        tone: 'neutral',
+        summary: oneLine(`Goto ${from} → ${to}${quote ? `, as Owner said: “${quote}”` : ''}`),
+        fieldTokens: fieldBreakdownOf([
+          ['why', why],
+          ['quote', quote],
+        ]),
         blocks,
       }
     }

@@ -133,7 +133,7 @@ describe('the tools on a log from before 0.24 (issue #66)', () => {
   it('refuses end_experiment, experiment reflections and an old retrospective, each naming the fix', async () => {
     const { app } = await project()
     await ownerDecides(app, DIR, () => undefined)
-    const ended = await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'end it', purpose: 'p', ops: [{ op: 'end_experiment', id: 1, outcome: 'kept' }], open_items: 'redo' })
+    const ended = await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'end it', purpose: 'p', ops: [{ op: 'end_experiment', id: 1, outcome: 'kept' }] })
     expect(ended.isError).toBe(true)
     expect(ended.content[0]?.text).toMatch(/end_experiment/)
     const oldRetro = recorded.find((event) => event.type === 'retrospective_ran') as { retro_id: string }
