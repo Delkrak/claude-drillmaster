@@ -34,8 +34,8 @@ jobs:
 
   windows:
     # Windows starts git some 15 times slower than Linux, and these tests start it thousands of times:
-    # they run on 4 runners, split by each file's time (test/sequencer.ts). No typecheck or build
-    # here: neither depends on the OS, and no test needs the build.
+    # they run on 4 runners, split by each file's time (test/sequencer.ts). No typecheck here: it
+    # does not depend on the OS. The build is needed: tests that open the viewer read dist/viewer.
     name: windows, node 24 (${{ matrix.shard }})
     strategy:
       fail-fast: false
@@ -53,6 +53,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
+      - run: npm run build
       - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   windows-node-22:
@@ -75,6 +76,7 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci
+      - run: npm run build
       - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   measure:
