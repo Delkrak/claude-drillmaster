@@ -3,7 +3,6 @@
   "change": {
     "change": "Sandbox seed: a starting workflow of plan, build and deliver",
     "purpose": "a workflow to test staging changes against",
-    "open_items": "redo",
     "ops": [
       {
         "op": "add_policy",
@@ -114,8 +113,7 @@
             "rules": [],
             "report": [
               "plan"
-            ],
-            "update": "minor"
+            ]
           }
         ]
       },
@@ -131,8 +129,7 @@
             "rules": [],
             "report": [
               "commits"
-            ],
-            "update": "minor"
+            ]
           },
           {
             "name": "run the tests",
@@ -148,7 +145,6 @@
             "report": [
               "test result"
             ],
-            "update": "patch",
             "if": "not docs"
           },
           {
@@ -190,8 +186,7 @@
             "rules": [],
             "report": [
               "review outcome"
-            ],
-            "update": "none"
+            ]
           }
         ]
       },
