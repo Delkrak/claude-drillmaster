@@ -195,16 +195,16 @@ replaces them with the list of D17.
 
 Tests first in each step.
 
-1. 🟥 Merge the branch of #96. Check the plan against it. Freeze a project written by the released version
+1. 🟩 Merge the branch of #96. Check the plan against it. Freeze a project written by the released version
    as a fixture for T7.
-2. 🟥 Names, references, and showing a text: D1 to D4.
-3. 🟥 A step's rules from its text, and the order: D6 to D10. The shared fixtures and scripts change
+2. 🟩 Names, references, and showing a text: D1 to D4.
+3. 🟩 A step's rules from its text, and the order: D6 to D10. The shared fixtures and scripts change
    here (about 40 files hold `rules` lists).
-4. 🟥 Staging and hand-in: D11 to D15.
-5. 🟥 Names in all tools, prompts and messages: D5.
-6. 🟥 The conversion: D16 to D20.
-7. 🟥 The viewer: D21.
-8. 🟥 The skills, the README, the version, the bundle, and the PR against main that closes #94.
+4. 🟩 Staging and hand-in: D11 to D15.
+5. 🟩 Names in all tools, prompts and messages: D5.
+6. 🟩 The conversion: D16 to D20.
+7. 🟩 The viewer: D21.
+8. 🟩 The skills, the README, the version, the bundle, and the PR against main that closes #94.
 
 ## Tests
 
@@ -242,11 +242,11 @@ Tests first in each step.
 
 ## Verification
 
-- 🟥 **V1.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle` pass, and CI is
+- 🟩 **V1.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle` pass, and CI is
   green.
-- 🟥 **V2.** In a sandbox with the real reviewer: a gate rejects and cites a rule by its name. A rule
+- 🟩 **V2.** In a sandbox with the real reviewer: a gate rejects and cites a rule by its name. A rule
   that contains a process gets a warning, and a good rule gets none.
-- 🟥 **V3.** In a sandbox project made with the released version and then upgraded: an open work item
+- 🟩 **V3.** In a sandbox project made with the released version and then upgraded: an open work item
   goes on to its delivery. Then Agent gives the rules names, replaces the old mentions, and deletes the
   migration stage.
-- 🟥 **V4.** The sandbox and a short test guide for Owner.
+- 🟩 **V4.** The sandbox and a short test guide for Owner.
