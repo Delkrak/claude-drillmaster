@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero, type WorkflowDocument } from '../../src/core/workflow.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
-import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 // The review findings of round 17's phase 4 (issue #39), through the tools.
 
@@ -109,11 +108,11 @@ describe('a key several open work items hold', () => {
 
 describe('target_stage on a resume that moves the work item to a newer workflow version', () => {
   /** WORKFLOW_3. */
-  const v3 = migrateWorkflow(structuredClone(WORKFLOW_3))
+  const v3 = testWorkflow(structuredClone(WORKFLOW_3))
   /** v3 with a stage "check" inserted before review, which becomes stage 3. */
   const v4 = (): WorkflowDocument => {
     const workflow = structuredClone(v3)
-    const check = { guid: 'stage_check', n: 2, name: 'check', purpose: 'the change is checked', steps: [{ guid: 'step_check', n: 1, name: 'check it', instruction: 'Check it.', gate: 'self' as const, rules: [], report: [] }] }
+    const check = { guid: 'stage_check', n: 2, name: 'check', purpose: 'the change is checked', steps: [{ guid: 'step_check', n: 1, name: 'check it', instruction: 'Check it.', gate: 'self' as const, report: [] }] }
     return { ...workflow, version: '4.0.0', stages: [workflow.stages[0]!, check, { ...workflow.stages[1]!, n: 3 }] }
   }
 
@@ -121,8 +120,8 @@ describe('target_stage on a resume that moves the work item to a newer workflow 
     const { app, tool, append } = await project(dir, v3)
     const started = await tool('work_item_start', { key: '#1', title: 'CSV export', description: 'd' })
     const { agent_token: token, work_item_id: workItemId } = started.structuredContent as { agent_token: string; work_item_id: string }
-    await tool('work_item_gate', { token, step: '1.1', text: 'done', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }] })
-    await tool('work_item_gate', { token, step: '1.2', text: 'done', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'said' }] })
+    await tool('work_item_gate', { token, step: 'build "run the tests"', text: 'done', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'green' }] })
+    await tool('work_item_gate', { token, step: 'build "say what the pull request changes"', text: 'done', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'said' }] })
     expect((await app.state(dir)).workItems[workItemId]).toMatchObject({ stage: 2, step: 1, workflow_version: '3.0.0' })
     await append({ id: 'ev_v4', at: '2026-11-04T00:00:00Z', type: 'workflow_changed', workflow: v4(), reason: 'a check before review' })
     return { app, tool, workItemId }
@@ -131,10 +130,10 @@ describe('target_stage on a resume that moves the work item to a newer workflow 
   it('names the target stage in the version the work item moves to, as workflow_get lists it', async () => {
     const dir = '/projects/resume-target-v4'
     const { app, tool, workItemId } = await atReviewThenV4(dir)
-    const resumed = await tool('work_item_resume', { key: '#1', target_stage: '3' })
+    const resumed = await tool('work_item_resume', { key: '#1', target_stage: 'review' })
     expect(resumed.isError).toBeUndefined()
     // The item moved to 4.0.0 on its own step, review, which is 3.1 there (round 33, D1).
-    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 3, step: 1, session_done: false })
+    expect(resumed.structuredContent).toMatchObject({ workflow_version: '4.0.0', stage: 'review', step: 'review "Owner approves"', session_done: false })
     const event = (await app.events(dir)).findLast((candidate) => candidate.type === 'work_item_resumed')
     const review = v4().stages[2]!
     expect(event).toMatchObject({ target_stage_guid: review.guid, stage_guids: v4().stages.map((stage) => stage.guid) })
@@ -144,7 +143,7 @@ describe('target_stage on a resume that moves the work item to a newer workflow 
   it('refuses a target stage before where the work item stands in that version', async () => {
     const dir = '/projects/resume-target-v4-past'
     const { tool } = await atReviewThenV4(dir)
-    expect(textOf(await tool('work_item_resume', { key: '#1', target_stage: 'check' }))).toBe('The work item is already at stage 3, past stage 2 "check": name stage 3 or a later one as target_stage, or leave it out.')
+    expect(textOf(await tool('work_item_resume', { key: '#1', target_stage: 'check' }))).toBe('The work item is already at stage review, past stage check: name its stage or a later one as target_stage, or leave it out.')
     expect((await tool('work_item_resume', { key: '#1', target_stage: 'review' })).isError).toBeUndefined()
   })
 

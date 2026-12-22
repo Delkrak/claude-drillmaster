@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { MAX_OWNER_WORDS, namesStepInFull, ownerWordsIn } from '../../src/core/ownerWords.js'
+import { OBJECTIVE, testWorkflow } from '../helpers.js'
 
 const at = '2026-12-10T10:00:00Z'
 const asEvents = (events: object[]) => events.map((event, i) => ({ id: `e${i}`, at, ...event })) as DrillmasterEvent[]
@@ -90,23 +91,31 @@ describe("Owner's words in a question's window", () => {
 describe("Owner's words for a skip, from the start of the work item (issue #15)", () => {
   // A skip of step 2.6: its window runs from the work item's start, after Owner last decided there.
   const skipWindow = { ...gateWindow, inAdvance: true }
-  const ownerLines = (events: object[]) => ownerWordsIn(asEvents(events), skipWindow).filter((line) => line.by === 'owner')
+  const ownerLines = (events: object[]) => ownerWordsIn(asEvents([{ type: 'project_initialized', dir: '/p', workflow: NAMED }, ...events]), skipWindow).filter((line) => line.by === 'owner')
+  const NAMED = testWorkflow({
+    version: '1.0.0',
+    objective: OBJECTIVE,
+    stages: ['build', 'docs'].map((name, at) => ({ n: at + 1, name, purpose: 'p', steps: [1, 2, 3, 4, 5, 6].map((n) => ({ guid: `g${at + 1}${n}`, n, name: at === 0 && n === 1 ? 'test' : at === 1 && n === 6 ? 'README' : `other ${n}`, instruction: 'i', gate: 'self', report: [] })) })),
+    policies: [],
+    labels: [],
+    experiments: [],
+  })
   const refused = { type: 'step_skip_decided', work_item_id: 'wi_1', stage: 2, step: 6, step_guid: 'g26', accepted: false, by: 'owner', why: 'no' }
 
   it('reads every word on the work item, each with the step it was said at, marking those from before the step as in advance', () => {
     const lines = ownerLines([said(null, null, 'start #9'), said(1, 1, 'skip step 2.6 README'), tool(2, 6), said(2, 6, 'go on'), said(1, 1, 'other work item', 'wi_2')])
     expect(lines.map((line) => [line.words, line.at_step, line.in_advance])).toEqual([
       ['start #9', undefined, true],
-      ['skip step 2.6 README', '1.1', true],
-      ['go on', '2.6', undefined],
+      ['skip step 2.6 README', 'build test', true],
+      ['go on', 'docs README', undefined],
     ])
   })
 
   it('marks words from an earlier visit to the step as in advance', () => {
     const lines = ownerLines([tool(2, 6), said(2, 6, 'skip it'), tool(2, 5), tool(2, 6), said(2, 6, 'now')])
     expect(lines.map((line) => [line.words, line.at_step, line.in_advance])).toEqual([
-      ['skip it', '2.6', true],
-      ['now', '2.6', undefined],
+      ['skip it', 'docs README', true],
+      ['now', 'docs README', undefined],
     ])
   })
 
@@ -127,26 +136,27 @@ describe("Owner's words for a skip, from the start of the work item (issue #15)"
   })
 })
 
-describe('Owner naming a step in full: its number and its whole name', () => {
-  const names = (text: string) => namesStepInFull(text, 2, 2, 'README')
-  it('takes the number as a number of its own, and the name as whole words, case and punctuation aside', () => {
-    expect(names('skip step 2.2 README')).toBe(true)
-    expect(names('Skip step 2.2 readme.')).toBe(true)
-    expect(names('skip 2.2 README, please')).toBe(true)
-    expect(names('README at 2.2: skip it')).toBe(true)
-    expect(names('skip 2.2')).toBe(false)
-    expect(names('skip the README step')).toBe(false)
-    expect(names('skip step 12.2 README')).toBe(false)
-    expect(names('skip step 2.21 README')).toBe(false)
-    expect(names('skip step 2.2.1 README')).toBe(false)
-    expect(names('skip step 2.2 READMEs')).toBe(false)
+describe('Owner naming a step in full: its whole name, and its stage where two steps share the name', () => {
+  it('takes the name as whole words, case and punctuation aside', () => {
+    const names = (text: string) => namesStepInFull(text, 'README')
+    expect(names('skip step README')).toBe(true)
+    expect(names('Skip the readme.')).toBe(true)
+    expect(names('README: skip it')).toBe(true)
+    expect(names('skip it')).toBe(false)
+    expect(names('skip step READMEs')).toBe(false)
   })
 
   it('needs every word of a longer name, in order', () => {
-    expect(namesStepInFull('skip step 2.3 try it by hand', 2, 3, 'try it by hand')).toBe(true)
-    expect(namesStepInFull('Skip step 2.3 "Try it by hand"!', 2, 3, 'try it by hand')).toBe(true)
-    expect(namesStepInFull('skip 2.3 try it', 2, 3, 'try it by hand')).toBe(false)
-    expect(namesStepInFull('skip step 1.1 testing', 1, 1, 'test')).toBe(false)
-    expect(namesStepInFull('skip step 1.1', 1, 1, '')).toBe(false)
+    expect(namesStepInFull('skip step try it by hand', 'try it by hand')).toBe(true)
+    expect(namesStepInFull('Skip step "Try it by hand"!', 'try it by hand')).toBe(true)
+    expect(namesStepInFull('skip try it', 'try it by hand')).toBe(false)
+    expect(namesStepInFull('skip step testing', 'test')).toBe(false)
+    expect(namesStepInFull('skip step 1.1', '')).toBe(false)
+  })
+
+  it('needs the stage too when another stage has a step of that name', () => {
+    expect(namesStepInFull('skip README', 'README', 'docs')).toBe(false)
+    expect(namesStepInFull('skip docs README', 'README', 'docs')).toBe(true)
+    expect(namesStepInFull('in docs, skip the README', 'README', 'docs')).toBe(true)
   })
 })

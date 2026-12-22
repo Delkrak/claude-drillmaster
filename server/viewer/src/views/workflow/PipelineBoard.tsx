@@ -204,26 +204,6 @@ const styles = stylex.create({
     width: '14px',
     textAlign: 'left',
   },
-  stageNum: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontFamily: font.mono,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    lineHeight: 1,
-    height: '20px',
-    minWidth: '28px',
-    color: colors.dim,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.panelRule,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    fontVariantNumeric: 'tabular-nums',
-    flexShrink: 0,
-  },
   stageName: {
     fontSize: '16px',
     fontWeight: font.weightHeavy,
@@ -278,7 +258,6 @@ const styles = stylex.create({
     minWidth: 0,
   },
   stageSub: {
-    paddingLeft: '36px',
     marginTop: '2px',
     fontSize: '12px',
     fontWeight: font.weightMedium,
@@ -288,7 +267,8 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   stageSubCollapsible: {
-    paddingLeft: '58px',
+    // Under the stage's name, past the chevron and its gap.
+    paddingLeft: '22px',
   },
   stepRowSingleWithSub: {
     minHeight: '60px',
@@ -426,7 +406,6 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     paddingBlock: '8px',
-    paddingLeft: '42px',
     fontSize: font.sizeSm,
     fontWeight: font.weightMedium,
     color: colors.dim,
@@ -482,29 +461,6 @@ const styles = stylex.create({
   rightCellSiding: {
     paddingTop: '21px',
   },
-  stepNum: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    justifySelf: 'start',
-    fontFamily: font.mono,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    lineHeight: 1,
-    height: '20px',
-    minWidth: '32px',
-    color: colors.dim,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.panelRule,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    fontVariantNumeric: 'tabular-nums',
-  },
-  stepNumFaded: {
-    opacity: 0.45,
-  },
   stepTitleLine: {
     display: 'flex',
     flexWrap: 'wrap',
@@ -514,10 +470,9 @@ const styles = stylex.create({
     minWidth: 0,
   },
   stepNameBtn: {
-    display: 'inline-grid',
-    gridTemplateColumns: '34px auto',
-    columnGap: space.sm,
+    display: 'inline-flex',
     alignItems: 'center',
+    minWidth: 0,
     paddingBlock: '2px',
     paddingInline: '6px',
     marginBlock: '-2px',
@@ -550,7 +505,6 @@ const styles = stylex.create({
     fontWeight: font.weightMedium,
   },
   stepStatusNote: {
-    paddingLeft: '42px',
     fontSize: font.sizeXs,
     fontWeight: font.weightMedium,
     color: colors.dim,
@@ -699,7 +653,7 @@ export function PipelineBoard({
                 type="button"
                 data-testid="stage-toggle"
                 aria-expanded={isOpen}
-                aria-label={`stage ${stage.n}, ${stage.name}`}
+                aria-label={`stage ${stage.name}`}
                 onClick={(event) => {
                   event.stopPropagation()
                   toggle()
@@ -715,19 +669,17 @@ export function PipelineBoard({
               <button
                 type="button"
                 data-testid="show-stage-button"
-                aria-label={`open stage ${stage.n}, ${stage.name}`}
+                aria-label={`open stage ${stage.name}`}
                 onClick={(event) => {
                   event.stopPropagation()
                   stage.onShowStage!()
                 }}
                 {...stylex.props(styles.stageNameBtn)}
               >
-                <span {...stylex.props(styles.stageNum)}>{String(stage.n).padStart(2, '0')}</span>
                 <span {...stylex.props(styles.stageName)}>{stage.name}</span>
               </button>
             ) : (
               <span {...stylex.props(styles.stageNameStatic)}>
-                <span {...stylex.props(styles.stageNum)}>{String(stage.n).padStart(2, '0')}</span>
                 <span {...stylex.props(styles.stageName)}>{stage.name}</span>
               </span>
             )}
@@ -735,7 +687,7 @@ export function PipelineBoard({
         )
 
         const stepsList = (
-          <ol {...stylex.props(styles.stepsList)} aria-label={`steps of stage ${stage.n}, ${stage.name}`}>
+          <ol {...stylex.props(styles.stepsList)} aria-label={`steps of stage ${stage.name}`}>
             {stage.waitingRow && (
               <li data-testid="stage-waiting-row" {...stylex.props(styles.waitingRow)}>
                 <div {...stylex.props(styles.waitingLeft)}>
@@ -852,7 +804,7 @@ export function PipelineBoard({
                       <button
                         type="button"
                         data-testid={step.testId ?? 'walk-step'}
-                        aria-label={`${stage.n}.${step.n} ${step.name}`}
+                        aria-label={step.name}
                         onClick={(event) => {
                           event.stopPropagation()
                           step.onClick?.()
@@ -863,9 +815,6 @@ export function PipelineBoard({
                           isAhead && styles.stepNameAhead,
                         )}
                       >
-                        <span {...stylex.props(styles.stepNum, (isSkipped || isAhead) && styles.stepNumFaded)}>
-                          {stage.n}.{step.n}
-                        </span>
                         <span {...stylex.props(styles.stepNameText)}>{step.name}</span>
                       </button>
                       {condTokens.length > 0 && <ConditionTags tokens={condTokens} tip={condTip} testId="step-note" />}
@@ -887,7 +836,7 @@ export function PipelineBoard({
             key={stage.guid}
             id={stage.anchorId}
             data-testid={stage.testId ?? (collapsible ? 'stage-row' : 'route-stage')}
-            aria-label={`stage ${stage.n}, ${stage.name}${stage.when ? `, only when ${stage.when}` : ''}`}
+            aria-label={`stage ${stage.name}${stage.when ? `, only when ${stage.when}` : ''}`}
             onClick={collapsible ? toggle : undefined}
             {...stylex.props(
               styles.stageGroup,

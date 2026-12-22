@@ -1,3 +1,4 @@
+import { RefLinks, refHrefOf } from '../ui/refs'
 import { useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -84,12 +85,12 @@ function RedoBandView({ band, version }: { band: NonNullable<Page['redo']>; vers
       <ul style={{ margin: 0, paddingInlineStart: '18px' }}>
         {band.done.map((done) => (
           <li key={`done-${done.at}`} data-testid="redo-done">
-            step {done.step ?? '?'} {done.name}: redone {dayAndTime(done.at)}
+            step {done.step ?? done.name}: redone {dayAndTime(done.at)}
           </li>
         ))}
         {band.left.map((left) => (
           <li key={`left-${left.step}`} data-testid="redo-left">
-            {left.now ? <strong>now </strong> : null}step {left.step} {left.name} ({left.gate} gate), asked by {ASKED_BY[left.by] ?? left.by}: {left.why}
+            {left.now ? <strong>now </strong> : null}step {left.step} ({left.gate} gate), asked by {ASKED_BY[left.by] ?? left.by}: {left.why}
           </li>
         ))}
       </ul>
@@ -158,6 +159,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
   const page = loaded.status === 'ready' ? loaded.data : null
   const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data.staged) : null
   return (
+    <RefLinks.Provider value={refHrefOf(projectId, at, loadedWorkflow.status === 'ready' ? loadedWorkflow.data : null)}>
     <Shell
       title={page ? `Work item ${page.issue}` : 'Work item'}
       version={page?.workflow_version}
@@ -212,5 +214,6 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
       </Loading>
       <Tip />
     </Shell>
+    </RefLinks.Provider>
   )
 }

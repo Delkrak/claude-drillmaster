@@ -1,18 +1,20 @@
 /**
  * The `if` of a work stage or step: a condition on the work item's labels. A label's name is the
  * value Agent reported for it, true or false, and unknown while it is not reported; names join with `and`, `or` and `not`, grouped with parentheses:
- * `ui and not build`. `and` binds tighter than `or`, as in GitHub's expressions.
+ * `ui and not build`. `never` is always false. `and` binds tighter than `or`, as in GitHub's expressions.
  */
 
 export type Condition =
   | { kind: 'label'; name: string }
+  /** Always false: a stage that no work item does (round 35, D18). */
+  | { kind: 'never' }
   | { kind: 'not'; operand: Condition }
   | { kind: 'and' | 'or'; left: Condition; right: Condition }
 
 export class InvalidCondition extends Error {}
 
 /** Words a label may not be named. */
-export const CONDITION_KEYWORDS = ['and', 'or', 'not'] as const
+export const CONDITION_KEYWORDS = ['and', 'or', 'not', 'never'] as const
 export const LABEL_NAME = /^[A-Za-z_][\w-]*$/
 
 type Token = { type: 'name' | 'keyword' | 'symbol'; text: string; at: number }
@@ -75,6 +77,7 @@ export function parseCondition(text: string): Condition {
       if (!take('symbol', ')')) fail('")"')
       return inner
     }
+    if (take('keyword', 'never')) return { kind: 'never' }
     return tokens[index]?.type === 'name' ? { kind: 'label', name: tokens[index++]!.text } : fail('a label')
   }
 
@@ -89,6 +92,8 @@ export function labelsOf(condition: Condition): string[] {
   switch (condition.kind) {
     case 'label':
       return [condition.name]
+    case 'never':
+      return []
     case 'not':
       return labelsOf(condition.operand)
     default:
@@ -105,6 +110,8 @@ export type LabelValues = Readonly<Record<string, boolean | undefined>>
  */
 export function evaluateCondition(condition: Condition, labels: LabelValues): boolean | { missing: string[] } {
   switch (condition.kind) {
+    case 'never':
+      return false
     case 'label': {
       const value = labels[condition.name]
       return value === undefined ? { missing: [condition.name] } : value
@@ -131,6 +138,8 @@ export function conditionText(condition: Condition): string {
   switch (condition.kind) {
     case 'label':
       return condition.name
+    case 'never':
+      return 'never'
     case 'not':
       return `not ${condition.operand.kind === 'and' || condition.operand.kind === 'or' ? `(${conditionText(condition.operand)})` : conditionText(condition.operand)}`
     case 'and':
@@ -146,6 +155,8 @@ export function conditionInWords(condition: Condition): string {
   switch (condition.kind) {
     case 'label':
       return condition.name.replace(/[_-]+/g, ' ')
+    case 'never':
+      return 'never'
     case 'not':
       return `not ${condition.operand.kind === 'label' ? conditionInWords(condition.operand) : `(${conditionInWords(condition.operand)})`}`
     case 'and':
@@ -167,6 +178,8 @@ export function mapLabels(condition: Condition, rename: (name: string) => string
   switch (condition.kind) {
     case 'label':
       return { kind: 'label', name: rename(condition.name) }
+    case 'never':
+      return condition
     case 'not':
       return { kind: 'not', operand: mapLabels(condition.operand, rename) }
     default:

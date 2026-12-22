@@ -3,7 +3,7 @@ import path from 'node:path'
 import { expect } from 'vitest'
 import type { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
+import { pendingOwnerQuestions, shownKeyOf } from '../../src/core/questions.js'
 import { VERSION } from '../../src/version.js'
 import { ownerAsksToStage, pinByHand } from '../helpers.js'
 import { check, git, textOf, world } from './localBufferWorld.js'
@@ -28,7 +28,7 @@ export const session = async (w: World, app: Drillmaster, id = 's1', work = w.wo
   await app.idle()
   return JSON.stringify(output)
 }
-export const gate = (w: World, app: Drillmaster, token: string, work = w.work) => app.callTool(work, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+export const gate = (w: World, app: Drillmaster, token: string, work = w.work) => app.callTool(work, 'work_item_gate', { token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
 export const typesSince = async (w: World, app: Drillmaster, before: readonly DrillmasterEvent[]) => {
   const known = new Set(before.map((event) => event.id))
   return (await app.events(w.work)).filter((event) => !known.has(event.id)).map((event) => event.type)
@@ -37,11 +37,11 @@ export const typesSince = async (w: World, app: Drillmaster, before: readonly Dr
 /** A staged change, handed in, that Owner has just approved in chat: the next workflow_stage call stores that. */
 export async function approvedButNotRead(w: World, app: Drillmaster) {
   await ownerAsksToStage(app, w.work, 's1')
-  const add = await app.callTool(w.work, 'workflow_stage', { action: 'add', change: 'a check stage', purpose: 'p', ops: [{ op: 'add_stage', name: 'check', purpose: 'c', steps: [{ name: 'look', instruction: 'Look.', gate: 'self', rules: [], report: [] }] }] })
+  const add = await app.callTool(w.work, 'workflow_stage', { action: 'add', change: 'a check stage', purpose: 'p', ops: [{ op: 'add_stage', name: 'check', purpose: 'c', steps: [{ name: 'look', instruction: 'Look.', gate: 'self', report: [] }] }] })
   expect(add.isError, textOf(add)).toBeUndefined()
   const handIn = await app.callTool(w.work, 'workflow_stage', { action: 'hand_in' })
   expect(handIn.isError, textOf(handIn)).toBeUndefined()
   const question = pendingOwnerQuestions(await app.state(w.work)).find((one) => one.question.startsWith('Hand-in '))!
-  await app.hook(w.work, 'UserPromptSubmit', { session_id: 's1', prompt: `decide ${wordsKeyOf(question)}: accepted` })
+  await app.hook(w.work, 'UserPromptSubmit', { session_id: 's1', prompt: `decide ${shownKeyOf(await app.state(w.work), question)}: accepted` })
 }
 

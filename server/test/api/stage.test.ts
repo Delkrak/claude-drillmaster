@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
 import { UnavailableReviewer } from '../../src/adapters/reviewers.js'
+import { VERSION } from '../../src/version.js'
 import { Drillmaster } from '../../src/app.js'
 import { stagedEditKey, stagedEditOf } from '../../src/core/questions.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
@@ -21,12 +22,14 @@ const events = async () => (await ports.store.read(folderKey(PROJECT))) as any[]
 /** An event another machine wrote, imported just after the latest one here. */
 const imported = async (event: Record<string, unknown>) => {
   const at = new Date(Date.parse((await events()).at(-1).at) + 500).toISOString()
-  await ports.store.append(folderKey(PROJECT), { id: `other_${(await events()).length}`, at, ...event } as any)
+  await ports.store.append(folderKey(PROJECT), { id: `other_${(await events()).length}`, at, drillmaster_version: VERSION, ...event } as any)
 }
 
-const TWICE = { change: 'run the tests twice', purpose: 'flaky tests slip through', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] }
-const LINT = { change: 'lint before the PR', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: '1', after: '1.1', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] }
-const DESCRIBE = { change: 'describe the PR better', purpose: 'Owner asked what it does', ops: [{ op: 'change_step', step: '1.3', instruction: 'Say what the PR changes and why.' }] }
+const TWICE = { change: 'run the tests twice', purpose: 'flaky tests slip through', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }] }
+const LINT = { change: 'lint before the PR', purpose: 'Owner fixed lint', ops: [{ op: 'add_step', stage: 'build', after: 'build "run the tests"', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] }
+const DESCRIBE = { change: 'describe the PR better', purpose: 'Owner asked what it does', ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Say what the PR changes and why. Follow {{rule pr described}}.' }] }
+/** DESCRIBE, with a change of the step LINT adds. */
+const DESCRIBE_AND_LINT = { ...DESCRIBE, ops: [...DESCRIBE.ops, { op: 'change_step', step: 'build lint', report: ['lint output'] }] }
 
 beforeAll(async () => {
   ports = testPorts()
@@ -52,10 +55,10 @@ describe('the staged change, edit by edit', () => {
 
   it('stages each change on the ones before it, and refuses an edit that makes a later one point elsewhere', async () => {
     await stage({ action: 'add', ...LINT })
-    expect(await stage({ action: 'add', ...DESCRIBE })).toMatchObject({ after_version: '4.0.0', level: 'major' })
-    expect(await stage({ action: 'remove', n: 2 })).toMatch(/Change 2 \("describe the PR better"\) doesn't apply: There is no step 1\.3/)
-    const lintLast = [{ op: 'add_step', stage: '1', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }]
-    expect(await stage({ action: 'patch', n: 2, patch: { ops: lintLast } })).toMatch(/This edit makes change 3 \("describe the PR better"\) touch other stages, steps or rules than before/)
+    expect(await stage({ action: 'add', ...DESCRIBE_AND_LINT })).toMatchObject({ after_version: '4.0.0', level: 'major' })
+    expect(await stage({ action: 'remove', n: 2 })).toMatch(/Change 2 \("describe the PR better"\) doesn't apply: There is no step build lint/)
+    const otherLint = [{ op: 'change_step', step: 'build "run the tests"', name: 'lint' }]
+    expect(await stage({ action: 'patch', n: 2, patch: { ops: otherLint } })).toMatch(/This edit makes change 3 \("describe the PR better"\) touch other stages, steps or rules than before/)
     expect(await stage({ action: 'patch', n: 1, patch: { change: 'run the tests twice, always' } })).toMatchObject({ changes: [{ change: 'run the tests twice, always' }, { change: 'lint before the PR' }, { change: 'describe the PR better' }] })
     expect(await stage({ action: 'patch', n: 9, patch: { change: 'x' } })).toMatch(/There is no change 9: the staged change has 3/)
   })
@@ -96,32 +99,32 @@ describe('the staged change, edit by edit', () => {
     // An approved hand-in is applied, not handed in again: that would throw Owner's approval away (issue #64).
     expect(await stage({ action: 'hand_in' })).toMatch(/^Owner approved workflow 4\.0\.0 \(hand-in 2\): apply it \(workflow_stage apply\), as \/drillmaster:commit-workflow-changes does/)
     expect((await stage({ action: 'show' })).hand_in).toMatchObject({ n: 2, version: '4.0.0', decided: 'approved' })
-    // Another machine applied a version that takes step 1.1 out: change 1 now points at the wrong step.
-    const moved = applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'remove_step', step: '1.1' })])
+    // Another machine applied a version that takes step build "run the tests" out: change 1 has no step now.
+    const moved = applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'remove_step', step: 'build "run the tests"' })])
     await imported({ type: 'workflow_changed', workflow: moved, reason: 'from another machine' })
     expect(await stage({ action: 'apply' })).toMatch(/The workflow changed under the staged change \(3\.0\.0 to 4\.0\.0\)/)
     expect(await stage({ action: 'show' })).toMatchObject({ workflow_moved: { from: '3.0.0', to: '4.0.0' } })
     expect(await stage({ action: 'hand_in' })).toMatch(/rebase first/)
 
-    // Re-pointing change 1 at the step that is now 1.1 would change what it does: refused.
+    // Pointing change 1 at another step would change what it does: refused.
     expect(
       await stage({
         action: 'rebase',
         changes: [
-          { n: 1, ops: [{ op: 'change_step', step: '1.1', instruction: 'Write the PR description, twice.' }] },
-          { n: 2, ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] },
-          { n: 3, ops: [{ op: 'change_step', step: '1.2', instruction: 'Say what the PR changes and why.' }] },
+          { n: 1, ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }] },
+          { n: 2, ops: [{ op: 'add_step', stage: 'build', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] },
+          { n: 3, ops: DESCRIBE_AND_LINT.ops },
         ],
       }),
-    ).toMatch(/^Not rebased: on workflow 4\.0\.0, change 1 \("run the tests twice, always"\), change 2 \("lint before the PR"\) would do something else than it did on 3\.0\.0\. A rebase only moves references\./)
+    ).toMatch(/^Not rebased: on workflow 4\.0\.0, change 1 \("run the tests twice, always"\), change 2 \("lint before the PR"\), change 3 \("describe the PR better"\) would do something else than it did on 3\.0\.0\. A rebase only moves references\./)
     expect((await stage({ action: 'show' })).staged_on).toBe('3.0.0')
     // The way out: take them out (the last first, so none points elsewhere) and add them again on
     // the new workflow, each with Owner's yes.
     await stage({ action: 'remove', n: 3 })
     await stage({ action: 'remove', n: 2 })
     expect(await stage({ action: 'remove', n: 1 })).toMatchObject({ staged: null })
-    await stage({ action: 'add', ...DESCRIBE, ops: [{ op: 'change_step', step: '1.1', instruction: 'Say what the PR changes and why.' }] })
-    const lintFirst = { ...LINT, ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] }
+    await stage({ action: 'add', ...DESCRIBE, ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Say what the PR changes and why. Follow {{rule pr described}} and {{rule test green}}.' }] })
+    const lintFirst = { ...LINT, ops: [{ op: 'add_step', stage: 'build', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] }
     const rebased = await stage({ action: 'add', ...lintFirst })
     expect(rebased).toMatchObject({ staged_on: '4.0.0', hand_in: null, changes: [{ change: 'describe the PR better' }, { change: 'lint before the PR' }] })
     expect(rebased).not.toHaveProperty('workflow_moved')
@@ -136,6 +139,8 @@ describe('the staged change, edit by edit', () => {
 })
 
 describe("staging only on Owner's own words", () => {
+  /** The workflow has no step that runs the tests now. */
+  const TWICE = { change: 'run the tests twice', purpose: 'flaky tests slip through', ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Run npm test twice, then describe the PR. Follow {{rule pr described}} and {{rule test green}}.' }] }
   const says = (prompt: string) => app.hook(PROJECT, 'UserPromptSubmit', { session_id: 's1', prompt })
   const staged = async () => (await app.state(PROJECT)).staged
 
@@ -278,7 +283,7 @@ describe("Agent's question waits for Owner", () => {
     expect(await call(add(LINT))).toMatch(/^Not staged: Drillmaster did not find Owner asking.*It waits as your question: workflow_stage show and the viewer's process page show it/)
     expect(await call({ action: 'show' })).toMatchObject({
       staged: null,
-      waiting_question: { ask: 'Do you want to change the Drillmaster workflow: lint before the PR?', edit: 'add', change: 'lint before the PR', does: ['new step 1.2 "lint"', 'moved step 1.3 "say what the pull request changes" (was step 1.2)'] },
+      waiting_question: { ask: 'Do you want to change the Drillmaster workflow: lint before the PR?', edit: 'add', change: 'lint before the PR', does: ['new step build lint'] },
     })
   })
 
@@ -311,16 +316,16 @@ describe("Agent's question waits for Owner", () => {
     readerFindsNothing()
     expect(await call(add(DESCRIBE))).toMatch(/^Not staged/)
     await says(OWNER_ASKS_TO_STAGE)
-    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }] }
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', name: 'test it' }] }
     expect(await call(add(other))).toMatch(/^Owner agreed to change the Drillmaster workflow: describe the PR better in chat.*It is staged\. Not staged: .*already used to stage "describe the PR better"; a yes stages one change/)
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better'])
     expect((await call({ action: 'show' })).waiting_question).toMatchObject({ change: 'name the PR after the issue' })
   })
 
   it('stages the waiting edit and the one Agent stages in one call, when Owner named both', async () => {
-    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', name: 'test it' }] }
+    const other = { change: 'name the PR after the issue', purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', name: 'test it' }] }
     const ask = (await asks.state(DIR)).stageAsk!
-    const third = { change: 'number the PR', purpose: 'p', ops: [{ op: 'change_step', step: '1.2', name: 'lint it' }] }
+    const third = { change: 'number the PR', purpose: 'p', ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', name: 'lint it' }] }
     const line = await says('name the PR after the issue, and number the PR')
     asksPorts.reviewer.enqueue('owner_words', {
       decided: [
@@ -335,10 +340,10 @@ describe("Agent's question waits for Owner", () => {
   })
 
   it("names what a patch changes, shows its operations whole, and refuses operations too long to show", async () => {
-    const ops = [{ op: 'change_step', step: '1.1', instruction: `Run npm test twice. ${'x'.repeat(9_000)}` }]
+    const ops = [{ op: 'change_step', step: 'build "run the tests"', instruction: `Run npm test twice. ${'x'.repeat(9_000)}` }]
     expect(await call({ action: 'patch', n: 2, patch: { ops } })).toMatch(/Ask Owner: "Do you want to change the staged change "run the tests twice": its workflow operations, to the ones below\?"/)
     expect((await asks.state(DIR)).stageAsk!.staging.ops).toEqual(ops)
-    const tooLong = [{ op: 'change_step', step: '1.1', instruction: 'x'.repeat(10_001) }]
+    const tooLong = [{ op: 'change_step', step: 'build "run the tests"', instruction: 'x Follow {{rule test green}}.'.repeat(10_001) }]
     expect(await call({ action: 'patch', n: 2, patch: { ops: tooLong } })).toMatch(/longer than 10000 characters.*Split it/)
     await says('yes, those operations')
     // The waiting question names the call as Agent makes it now.

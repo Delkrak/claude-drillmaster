@@ -3,9 +3,8 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { decideOwnerQuestion, pendingOwnerQuestions } from '../../src/core/questions.js'
 import { foldState } from '../../src/core/state.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
-import { WORKFLOW_3 } from '../helpers.js'
+import { WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const at = '2026-11-09T10:00:00Z'
 /** An input Owner set, before labels: its labels are Agent's now. */
@@ -16,11 +15,11 @@ const MOOD = {
     { value: 'high', description: 'Owner needs it' },
   ],
   guid: 'guid-input',
-  set_at: '1.1',
+  set_at: 'build "run the tests"',
   by: 'owner',
   instruction: 'How much is this worth to you?',
 }
-const WORKFLOW: WorkflowDocument = migrateWorkflow({ ...WORKFLOW_3, version: '1.0.0', labels: undefined, inputs: [MOOD] })
+const WORKFLOW: WorkflowDocument = testWorkflow({ ...WORKFLOW_3, version: '1.0.0', labels: undefined, inputs: [MOOD] })
 const asEvents = (events: object[]) => events.map((event, i) => ({ id: `x${i}`, at, ...event })) as DrillmasterEvent[]
 
 const base = asEvents([
@@ -32,7 +31,7 @@ const base = asEvents([
   { type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false },
   { type: 'gate_submitted', work_item_id: 'wi_1', stage: 2, step: 1, gate: 'owner', self_check: [], text: 'PR #40' },
 ])
-const GATE_QUESTION = 'Owner gate of wi_1 (#7), step 2.1 "Owner approves": is this what Owner wants? A rejection can name earlier steps to do again.'
+const GATE_QUESTION = 'Owner gate of wi_1 (#7), step review "Owner approves": is this what Owner wants? A rejection can name earlier steps to do again.'
 
 const hook = (events: DrillmasterEvent[], hookEvent: string, payload: Record<string, unknown>) => handleHook(foldState(events), hookEvent, { session_id: 's1', ...payload }, false)
 const ask = (events: DrillmasterEvent[], toolUseId: string, input: Record<string, unknown>) =>
@@ -52,7 +51,7 @@ describe("Owner's pending questions", () => {
     const preview = gate.decides_on
     expect(preview).toContain('## What Agent reports\nPR #40')
     expect(preview).toContain('## Assumptions Agent made\n- CSV uses ; as separator')
-    expect(preview).toContain('## The rules it must meet\n- pr 1.1: the PR says what it changes (verified by reading the PR description)')
+    expect(preview).toContain('## The rules it must meet\n- pr described: the PR says what it changes (verified by reading the PR description)')
   })
 
   it('waits for Owner on the latest hand-in of the staged change, with every change, the review and how it is judged', () => {
@@ -62,7 +61,7 @@ describe("Owner's pending questions", () => {
     const handIn = asEvents([
       { id: 'st_2', type: 'change_staged', base: 'st_1', edit: 'add', change: 'time it', purpose: 'see speed', ops: [], open_items: 'go_through', on_version: '1.0.0' },
     ])
-    const handed = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'Step 1.2 has no rule.' }])
+    const handed = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'Step build "say what the pull request changes" has no rule.' }])
     const waiting = pendingOwnerQuestions(foldState([...base, ...staged, ...handIn, ...handed])).filter((question) => question.kind === 'staged_change')
     expect(waiting).toEqual([
       expect.objectContaining({
@@ -72,7 +71,7 @@ describe("Owner's pending questions", () => {
         decides_on: expect.stringContaining('## The changes (2)\n1. add a lint step: Owner fixed lint\n2. time it: see speed\n'),
       }),
     ])
-    expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep 1.2 has no rule.")
+    expect(waiting[0]!.decides_on).toContain("## Drillmaster's review\nStep build \"say what the pull request changes\" has no rule.")
     expect(waiting[0]!.decides_on).not.toMatch(/experiment|aiming for|How it is judged/)
     // A hand-in from before 0.24 planned an experiment: it is withdrawn, and asks nothing (issue #66).
     const oldHandIn = asEvents([{ id: 'st_3', type: 'stage_handed_in', base: 'st_2', hand_in: 1, review: 'r', experiment: { measure: 'm', purpose: 'p' } }])
@@ -148,7 +147,7 @@ describe("Owner decides in Owner's own words; the hooks only record and remind",
     expect(accepted.events[0]).toMatchObject({ type: 'gate_verdict', accepted: true, by: 'owner', via: 'chat', owner_words: 'x9', why: 'Owner accepted in chat: "ship it"', done: true })
     const rejected = decideOwnerQuestion(state, gate!, { decision: 'rejected', owner_words: 'x9', quote: 'rename the file' })
     expect(rejected.events[0]).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'owner', via: 'chat', why: 'Owner rejected in chat: "rename the file"', next: { stage: 2, step: 1 } })
-    expect(rejected.lines).toEqual(['Owner rejected the Owner gate of step 2.1 in chat: "rename the file". Do what Owner asks, and hand the gate in again.'])
+    expect(rejected.lines).toEqual(['Owner rejected the Owner gate of step review "Owner approves" in chat: "rename the file". Do what Owner asks, and hand the gate in again.'])
   })
 })
 

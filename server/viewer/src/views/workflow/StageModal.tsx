@@ -194,14 +194,14 @@ export function StageModal({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={`Stage ${stage.n}, ${stage.name}`}
+        aria-label={`Stage ${stage.name}`}
         data-testid="stage-popup"
         onClick={(event) => event.stopPropagation()}
         {...stylex.props(styles.dialog)}
       >
         <header {...stylex.props(styles.head)}>
           <p {...stylex.props(styles.eyebrow)}>
-            Stage {String(stage.n).padStart(2, '0')} · {stage.name}
+            Stage {stage.name}
           </p>
           {prev ? (
             <button

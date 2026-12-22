@@ -2,7 +2,9 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { REPORT_KINDS } from '../../src/core/events.js'
 import { foldState } from '../../src/core/state.js'
-import { fullLog, type FullLog } from '../fixtures/fullLog.js'
+import { FULL_LOG_WORKFLOW, fullLog, type FullLog } from '../fixtures/fullLog.js'
+
+const ruleGuid = (policy: string, rule: string) => FULL_LOG_WORKFLOW.policies.find((candidate) => candidate.name === policy)!.rules.find((candidate) => candidate.name === rule)!.guid
 
 let log: FullLog
 let byId: Map<string, any>
@@ -42,9 +44,9 @@ describe('the full log fixture (round 31)', () => {
   })
 
   it('holds gate verdicts with one and two rules, a Drillmaster rejection, a failed review, and an Owner gate decided in chat', () => {
-    expect(marked('oneRuleVerdict')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'agent', rule: 'test 1.1' })
-    expect(marked('twoRuleVerdict')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'owner', via: 'chat', rule: 'test 1.1, pr 1.1', work_item_id: log.items.gated.id })
-    expect(marked('drillmasterRejection')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'drillmaster', rule: 'pr 1.1' })
+    expect(marked('oneRuleVerdict')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'agent', rule: ruleGuid('test', 'green') })
+    expect(marked('twoRuleVerdict')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'owner', via: 'chat', rule: `${ruleGuid('test', 'green')}, ${ruleGuid('pr', 'described')}`, work_item_id: log.items.gated.id })
+    expect(marked('drillmasterRejection')).toMatchObject({ type: 'gate_verdict', accepted: false, by: 'drillmaster', rule: ruleGuid('pr', 'described') })
     expect(marked('drillmasterAccepted')).toMatchObject({ type: 'gate_verdict', accepted: true, by: 'drillmaster' })
     expect(marked('reviewFailed')).toMatchObject({ type: 'review_failed', work_item_id: log.items.gated.id, error: expect.any(String) })
     expect(marked('ownerGateSubmitted')).toMatchObject({ type: 'gate_submitted', gate: 'owner', stage: 2, step: 1 })
@@ -117,7 +119,7 @@ describe('the full log fixture (round 31)', () => {
     expect(marked('toolFailure')).toMatchObject({ hook: 'PostToolUseFailure', tool: 'Read', error: true })
     const gateCall = marked('gateCallTrace')
     expect(gateCall).toMatchObject({ hook: 'PostToolUse', tool: 'mcp__plugin_drillmaster_drillmaster__work_item_gate', work_item_id: log.items.gated.id })
-    expect(JSON.parse(gateCall.input)).toMatchObject({ step: '1.1', token: '[redacted]' })
+    expect(JSON.parse(gateCall.input)).toMatchObject({ step: 'build "reproduce the bug"', token: '[redacted]' })
   })
 
   it("holds Agent's tokens and Drillmaster's reviewer calls: one booked to two items, one failed", () => {

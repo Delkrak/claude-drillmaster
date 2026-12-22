@@ -57,24 +57,24 @@ describe('records of the full log', () => {
     expect(records.map((record) => record.items)).toEqual([[`#1 (${log.items.gated.id})`]])
   })
 
-  it("steps are named in the record's own version, by GUID, after the renumbering too", () => {
+  it("steps are named by GUID, on every version", () => {
     const moved = recordsOf({ items: [log.items.moved.id], kinds: ['gate_verdict'] })
     const onOne = moved.filter((record) => record.version === '1.0.0').map((record) => record.step)
     const onTwo = moved.filter((record) => record.version === '2.0.0').map((record) => record.step)
-    expect(onOne).toContain('1.2 run the tests')
-    expect(onTwo).toContain('1.4 say what the PR changes')
+    expect(onOne).toContain('build "run the tests"')
+    expect(onTwo).toContain('build "say what the PR changes"')
   })
 
-  it('an event with numbers alone is named by its numbers', () => {
+  it('an event with a position alone is named by the step that stood there in its version', () => {
     const [started] = recordsOf({ items: [log.items.gated.id], kinds: ['item_started'] })
-    expect(started!.step).toBe('1.1')
+    expect(started!.step).toBe('build "reproduce the bug"')
   })
 
   it("a gate call's tool_call is placed at the step its input names, not where the item moved after it", () => {
     const [call] = recordsOf({ ids: [log.marks.gateCallTrace!] })
     expect(call!.kind).toBe('tool_call')
     const input = JSON.parse(call!.input as string) as { step: string }
-    expect(call!.step!.startsWith(`${input.step} `)).toBe(true)
+    expect(call!.step).toBe(input.step)
   })
 
   it("a start's label check is under the item that start made", () => {

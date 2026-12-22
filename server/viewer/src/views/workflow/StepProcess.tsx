@@ -1,7 +1,7 @@
 import * as stylex from '@stylexjs/stylex'
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
-import type { AfterStep, RemovedStage, StepProcess } from '../../types'
+import type { AfterStep, RemovedStage, RemovedStep, StepProcess } from '../../types'
 import { HighlightText } from '../../ui/HighlightText'
 import { ConditionTags, LabelTag, tokenizeConditionString } from '../../ui/LabelTag'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
@@ -83,14 +83,6 @@ const styles = stylex.create({
     letterSpacing: '0.06em',
     textTransform: 'uppercase',
     marginRight: space.xs,
-  },
-  stageNumber: {
-    fontSize: '34px',
-    fontWeight: font.weightHeavy,
-    lineHeight: 1,
-    color: colors.dim,
-    fontVariantNumeric: 'tabular-nums',
-    textAlign: 'center',
   },
   stageText: {
     display: 'grid',
@@ -255,13 +247,6 @@ const styles = stylex.create({
     minHeight: '56px',
     backgroundColor: colors.diffRemovedTint,
   },
-  removedNumber: {
-    color: colors.diffRemovedInk,
-    backgroundColor: colors.diffRemovedBg,
-    borderColor: colors.diffRemovedBorder,
-    textDecoration: 'line-through',
-    textDecorationColor: colors.diffRemoved,
-  },
   removedName: {
     color: colors.diffRemovedInk,
     textDecoration: 'line-through',
@@ -289,21 +274,6 @@ const styles = stylex.create({
     gap: space.md,
     marginLeft: 'auto',
     flexShrink: 0,
-  },
-  stepNumber: {
-    fontFamily: font.mono,
-    color: colors.line,
-    backgroundColor: colors.surfaceBand,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    paddingBlock: '1px',
-    fontSize: font.sizeXs,
-    fontWeight: font.weightHeavy,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
   },
   stepNumberWas: {
     fontFamily: font.mono,
@@ -672,9 +642,9 @@ const styles = stylex.create({
   },
   rule: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(44px, max-content) minmax(0, 65ch)',
-    columnGap: space.md,
-    alignItems: 'baseline',
+    gridTemplateColumns: 'minmax(0, 65ch)',
+    rowGap: space.xs,
+    justifyItems: 'start',
   },
   ruleNew: {
     backgroundColor: colors.diffAddedTint,
@@ -717,13 +687,10 @@ const styles = stylex.create({
     fontWeight: font.weightMedium,
     lineHeight: 1.45,
   },
-  ruleNumber: {
-    fontFamily: font.mono,
+  ruleName: {
     color: colors.dim,
     fontSize: font.sizeSm,
     fontWeight: font.weightHeavy,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
   },
   ruleBody: {
     display: 'grid',
@@ -868,6 +835,7 @@ export interface ShownStep {
   process: StepProcess
   mark?: AfterStep['mark']
   was_at?: string | null
+  was_n?: number | null
   was?: AfterStep['was']
 }
 
@@ -929,18 +897,18 @@ interface StepMetaDiff {
 }
 
 function ruleEntriesOf(process: StepProcess, before: StepProcess | null): RuleEntry[] {
-  const beforeByRef = new Map((before?.rules ?? []).map((rule) => [rule.ref, rule]))
-  const currentRefs = new Set(process.rules.map((rule) => rule.ref))
+  const beforeByGuid = new Map((before?.rules ?? []).map((rule) => [rule.guid, rule]))
+  const currentGuids = new Set(process.rules.map((rule) => rule.guid))
   const entries: RuleEntry[] = process.rules.map((rule) => {
     if (!before) return { kind: 'live', rule, mark: null, was: null }
-    const old = beforeByRef.get(rule.ref) ?? null
+    const old = beforeByGuid.get(rule.guid) ?? null
     if (!old) return { kind: 'live', rule, mark: 'new', was: null }
     if (old.rule !== rule.rule || old.verified_by !== rule.verified_by) return { kind: 'live', rule, mark: 'changed', was: old }
     return { kind: 'live', rule, mark: null, was: null }
   })
   if (before) {
     for (const old of before.rules) {
-      if (!currentRefs.has(old.ref)) entries.push({ kind: 'removed', rule: old })
+      if (!currentGuids.has(old.guid)) entries.push({ kind: 'removed', rule: old })
     }
   }
   return entries
@@ -1187,8 +1155,8 @@ export function Policies({
                 if (entry.kind === 'removed') {
                   return (
                     <li key={`gone-${rule.ref}`} {...stylex.props(styles.rule, styles.ruleRemoved)} data-testid="rule">
-                      <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
-                        §<HighlightText text={rule.id} query={highlight} />
+                      <span {...stylex.props(styles.ruleName)} data-testid="rule-name">
+                        <HighlightText text={rule.name} query={highlight} />
                       </span>
                       <div {...stylex.props(styles.ruleBody)}>
                         <div {...stylex.props(styles.ruleMarkRow)}>
@@ -1198,7 +1166,7 @@ export function Policies({
                           <Markdown text={rule.rule} highlight={highlight} />
                         </div>
                         <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                          ✓ <HighlightText text={rule.verified_by} query={highlight} />
+                          ✓ <InlineMarkdown text={rule.verified_by} allowLinks highlight={highlight} />
                         </p>
                       </div>
                     </li>
@@ -1216,8 +1184,8 @@ export function Policies({
                     )}
                     data-testid="rule"
                   >
-                    <span {...stylex.props(styles.ruleNumber)} data-testid="rule-number">
-                      §<HighlightText text={rule.id} query={highlight} />
+                    <span {...stylex.props(styles.ruleName)} data-testid="rule-name">
+                      <HighlightText text={rule.name} query={highlight} />
                     </span>
                     <div {...stylex.props(styles.ruleBody)}>
                       {entry.mark === 'new' && (
@@ -1237,7 +1205,7 @@ export function Policies({
                         </div>
                       ) : (
                         <p {...stylex.props(styles.checkedBy)} data-testid="rule-checked-by">
-                          ✓ <HighlightText text={rule.verified_by} query={highlight} />
+                          ✓ <InlineMarkdown text={rule.verified_by} allowLinks highlight={highlight} />
                         </p>
                       )}
                     </div>
@@ -1555,14 +1523,13 @@ export function TrackRail({
   )
 }
 
-type ProcessStageRow = { kind: 'step'; step: ShownStep } | { kind: 'removed'; ref: string; name: string }
+type ProcessStageRow = { kind: 'step'; step: ShownStep } | ({ kind: 'removed' } & RemovedStep)
 
-function inPlace(steps: ShownStep[], removed: { ref: string; name: string }[]): ProcessStageRow[] {
-  const nOf = (ref: string) => Number(ref.split('.')[1])
-  const oldNumberOf = (step: ShownStep) => (step.mark === 'new' ? null : step.was_at ? nOf(step.was_at) : step.n)
+function inPlace(steps: ShownStep[], removed: RemovedStep[]): ProcessStageRow[] {
+  const oldNumberOf = (step: ShownStep) => (step.mark === 'new' ? null : (step.was_n ?? step.n))
   const rows: ProcessStageRow[] = steps.map((step) => ({ kind: 'step', step }))
-  for (const gone of [...removed].sort((a, b) => nOf(a.ref) - nOf(b.ref))) {
-    const next = rows.findIndex((row) => row.kind === 'step' && (oldNumberOf(row.step) ?? 0) > nOf(gone.ref))
+  for (const gone of [...removed].sort((a, b) => a.n - b.n)) {
+    const next = rows.findIndex((row) => row.kind === 'step' && (oldNumberOf(row.step) ?? 0) > gone.n)
     rows.splice(next === -1 ? rows.length : next, 0, { kind: 'removed', ...gone })
   }
   return rows
@@ -1593,7 +1560,7 @@ export function StageSteps({
     was?: { name: string; purpose: string; when: string | null } | null
   }
   steps: ShownStep[]
-  removed?: { ref: string; name: string }[]
+  removed?: RemovedStep[]
   openSteps: ReadonlySet<string>
   onToggleStep: (guid: string) => void
   onToggleStage: (guids: string[], open: boolean) => void
@@ -1617,7 +1584,7 @@ export function StageSteps({
   const stageWhenChanged = Boolean(stageWas && stageWas.when !== stage.when)
 
   return (
-    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.n}, ${stage.name}`}>
+    <section id={stageAnchorId(stage.n)} {...stylex.props(styles.stage)} data-testid="stage-steps" aria-label={`stage ${stage.name}`}>
       <header
         {...stylex.props(
           styles.stageTop,
@@ -1626,9 +1593,7 @@ export function StageSteps({
           isRemovedStage && styles.stageTopRemoved,
         )}
       >
-        <span {...stylex.props(styles.stageNumber, isRemovedStage && styles.removedName)} aria-hidden>
-          {stage.n}
-        </span>
+        <span aria-hidden />
         <div {...stylex.props(styles.stageText)}>
           <h2 {...stylex.props(styles.stageHead)}>
             {stageNameChanged && stageWas ? (
@@ -1688,7 +1653,6 @@ export function StageSteps({
               <li key={`removed-${row.ref}`} {...stylex.props(styles.step)} data-testid="step-removed">
                 <TrackRail spec={spec} stop={<GateStop kind="removed" size={18} />} />
                 <div {...stylex.props(styles.removedRow, !spec.isFirst && styles.stepContentDivider)}>
-                  <span {...stylex.props(styles.stepNumber, styles.removedNumber)}>{row.ref}</span>
                   <span {...stylex.props(styles.stepName, styles.removedName)}>
                     <HighlightText text={row.name} query={highlight} />
                   </span>
@@ -1700,14 +1664,13 @@ export function StageSteps({
           return (
             <StepRow
               key={row.step.guid}
-              stageN={stage.n}
               stageName={stage.name}
               step={row.step}
               trackSpec={spec}
               open={openSteps.has(row.step.guid)}
               onToggle={() => onToggleStep(row.step.guid)}
               linkHash={stepHref?.(row.step.guid)}
-              onOpenHistory={onOpenHistory ? () => onOpenHistory(row.step.guid, `${stage.n}.${row.step.n} ${row.step.name}`) : undefined}
+              onOpenHistory={onOpenHistory ? () => onOpenHistory(row.step.guid, row.step.name) : undefined}
               hasStaged={hasStaged}
               highlight={highlight}
               readingLineTop={readingLineTop}
@@ -1720,7 +1683,6 @@ export function StageSteps({
 }
 
 function StepRow({
-  stageN,
   stageName,
   step,
   trackSpec,
@@ -1732,7 +1694,6 @@ function StepRow({
   highlight,
   readingLineTop,
 }: {
-  stageN: number
   stageName: string
   step: ShownStep
   trackSpec: TrackSpec
@@ -1789,7 +1750,7 @@ function StepRow({
   }
 
   return (
-    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${stageN}.${step.n}, ${step.name}`}>
+    <li id={stepAnchorId(step.guid)} {...stylex.props(styles.step)} data-testid="step-line" aria-label={`step ${step.name}`}>
       <TrackRail
         spec={trackSpec}
         stop={
@@ -1818,12 +1779,9 @@ function StepRow({
         >
           <div {...stylex.props(styles.line1)}>
             <div {...stylex.props(styles.line1Left)}>
-              <span {...stylex.props(styles.stepNumber)}>
-                {stageN}.{step.n}
-              </span>
               {step.was_at && (
                 <span {...stylex.props(styles.stepNumberWas)} data-testid="step-was-at">
-                  {step.was_at}
+                  was in {step.was_at}
                 </span>
               )}
               <h3 {...stylex.props(styles.stepName)}>
@@ -1879,13 +1837,13 @@ function StepRow({
                 data-testid="reading-line"
               >
                 <span {...stylex.props(styles.readingStage)}>
-                  {stageN} {stageName}
+                  {stageName}
                 </span>
                 <span {...stylex.props(styles.readingSep)} aria-hidden>
                   &gt;
                 </span>
                 <span {...stylex.props(styles.readingStep)}>
-                  {stageN}.{step.n} {step.name}
+                  {step.name}
                 </span>
               </div>
             )}

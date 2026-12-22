@@ -97,7 +97,7 @@ describe('filters', () => {
     expect(refusal({ kinds: ['verdicts'] })).toMatch(/no record kind "verdicts".*gate_verdict/)
     expect(refusal({ items: ['#99'] })).toMatch(/no work item "#99".*#1 \(wi_1\)/)
     expect(refusal({ steps: ['9.9'] })).toMatch(/No workflow version has a step "9.9".*run the tests/)
-    expect(refusal({ rules: ['nope 1.1'] })).toMatch(/no rule "nope 1.1".*pr 1.1/)
+    expect(refusal({ rules: ['nope 1.1'] })).toMatch(/no rule "nope 1.1".*pr described/)
     expect(refusal({ versions: ['9.0.0'] })).toMatch(/no workflow version 9.0.0.*1.0.0/)
     expect(refusal({ sessions: ['nobody'] })).toMatch(/No event of session nobody.*sessions:/)
     expect(refusal({ retro: 'retro_9' })).toMatch(/no retrospective retro_9.*retro_1/)
@@ -127,18 +127,18 @@ describe('filters', () => {
     expect(twoItems.items).toEqual([`#1 (${log.items.gated.id})`, `#2 (${log.items.skipped.id})`])
   })
 
-  it('steps by number and by name, against each record’s own version', () => {
-    const byNumber = run({ kinds: ['gate_verdict'], steps: ['1.3'], limit: 200 }).records
-    expect(byNumber.length).toBeGreaterThan(0)
-    expect(byNumber.every((record) => record.step!.startsWith('1.3 '))).toBe(true)
+  it('steps by reference and by name alone, against each record’s own version', () => {
+    const byRef = run({ kinds: ['gate_verdict'], steps: ['step build "say what the PR changes"'], limit: 200 }).records
+    expect(byRef.length).toBeGreaterThan(0)
+    expect(byRef.every((record) => record.step === 'build "say what the PR changes"')).toBe(true)
     const byName = run({ kinds: ['gate_verdict'], steps: ['run the tests'], limit: 200 }).records
-    expect(new Set(byName.map((record) => record.step))).toEqual(new Set(['1.2 run the tests', '1.3 run the tests']))
+    expect(new Set(byName.map((record) => record.step))).toEqual(new Set(['build "run the tests"']))
   })
 
   it('rules, accepted, failed, report kinds, tools, sessions and versions narrow', () => {
-    const citing = run({ kinds: ['gate_verdict'], rules: ['pr 1.1'], limit: 200 }).records
+    const citing = run({ kinds: ['gate_verdict'], rules: ['pr described'], limit: 200 }).records
     expect(citing.length).toBeGreaterThan(0)
-    expect(citing.every((record) => (record.rules as string[]).includes('pr 1.1'))).toBe(true)
+    expect(citing.every((record) => (record.rules as string[]).includes('pr described'))).toBe(true)
     expect(run({ kinds: ['gate_verdict'], accepted: false, limit: 200 }).records.every((record) => record.accepted === false)).toBe(true)
     expect(run({ kinds: ['tool_call'], failed: true, limit: 200 }).records.every((record) => record.failed === true)).toBe(true)
     expect(run({ kinds: ['report'], report_kinds: ['impediment'] }).records.map((record) => record.report_kind)).toEqual(['impediment'])
@@ -199,10 +199,10 @@ describe('filters', () => {
 describe('views', () => {
   it('counts by rule counts a two-rule hand-in under both', () => {
     // Only a hand-in names two rules: an Owner verdict names its step's as step_rules (D34).
-    const twoRules = run({ kinds: ['gate_submitted'], rules: ['pr 1.1'], limit: 200 }).records.find((record) => (record.self_check as unknown[]).length === 2)!
+    const twoRules = run({ kinds: ['gate_submitted'], rules: ['pr described'], limit: 200 }).records.find((record) => (record.self_check as unknown[]).length === 2)!
     const answer = run({ ids: [twoRules.id], view: 'counts', count_by: 'rule' })
     expect(answer.total).toBe(1)
-    expect(answer.rows!.map((row) => row.rule).sort()).toEqual(['pr 1.1', 'test 1.1'])
+    expect(answer.rows!.map((row) => row.rule).sort()).toEqual(['pr described', 'test green'])
     expect(answer.note).toMatch(/counts once under each/)
   })
 

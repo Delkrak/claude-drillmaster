@@ -2,27 +2,26 @@ import { describe, expect, it } from 'vitest'
 import { folderKey } from '../../src/adapters/projects.js'
 import { Drillmaster, TOOLS } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
+import { pendingOwnerQuestions, shownKeyOf } from '../../src/core/questions.js'
 import { lastMoveOf } from '../../src/core/work.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { KEEPER_WRITTEN } from '../fixtures/keeperShaped.js'
-import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helpers.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts, testWorkflow } from '../helpers.js'
 
 // Issue #46: agents find work items and the parts of the workflow, and read any work item's status.
 
 const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 type Row = { work_item_id: string; key: string | null; state: string; waiting?: string }
 
-/** Stage 1 build (1.1 write it, a self gate), stage 2 review (2.1 Owner approves). */
-const WORKFLOW: WorkflowDocument = migrateWorkflow({
+/** Stage build build (1.1 write it, a self gate), stage review review (2.1 Owner approves). */
+const WORKFLOW: WorkflowDocument = testWorkflow({
   version: '1.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
-    { n: 1, name: 'build', purpose: 'it works', steps: [{ n: 1, name: 'write it', instruction: 'Write it.', gate: 'self', rules: ['test 1.1'], report: ['what you did'] }] },
-    { n: 2, name: 'review', purpose: 'Owner accepts it', steps: [{ n: 1, name: 'Owner approves', instruction: 'Ask Owner.', gate: 'owner', rules: [], report: ['the PR'] }] },
+    { n: 1, name: 'build', purpose: 'it works', steps: [{ n: 1, name: 'write it', instruction: 'Write it. Follow {{rule test green}}.', gate: 'self', report: ['what you did'] }] },
+    { n: 2, name: 'review', purpose: 'Owner accepts it', steps: [{ n: 1, name: 'Owner approves', instruction: 'Ask Owner.', gate: 'owner', report: ['the PR'] }] },
   ],
-  policies: [{ name: 'test', rules: [{ id: '1.1', rule: 'the tests pass', verified_by: 'running npm test' }] }],
+  policies: [{ name: 'test', rules: [{ name: 'green', rule: 'the tests pass', verified_by: 'running npm test' }] }],
   labels: [{ name: 'bug', description: 'it fixes a bug' }],
   tool_captures: [],
   experiments: [],
@@ -45,14 +44,14 @@ async function project(dir: string) {
   }
   /** Hands in 1.1 and the Owner gate at 2.1, which then waits for Owner. */
   const toOwnerGate = async (token: string) => {
-    await json('work_item_gate', { token, step: '1.1', text: 'done', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }] })
-    await json('work_item_gate', { token, step: '2.1', text: 'please look' })
+    await json('work_item_gate', { token, step: 'build "write it"', text: 'done', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'green' }] })
+    await json('work_item_gate', { token, step: 'review "Owner approves"', text: 'please look' })
   }
   const deliver = async (token: string) => json('work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
   /** Owner approves the work item's pending Owner gate, in the session given. */
   const ownerApproves = async (id: string, session: string) => {
     const question = pendingOwnerQuestions(await app.state(dir)).find((candidate) => 'work_item_id' in candidate && candidate.work_item_id === id)!
-    await app.hook(dir, 'UserPromptSubmit', { session_id: session, prompt: `decide ${wordsKeyOf(question)}: accepted` })
+    await app.hook(dir, 'UserPromptSubmit', { session_id: session, prompt: `decide ${shownKeyOf(await app.state(dir), question)}: accepted` })
   }
   /** Owner says to abandon the work item, in the session given, and Agent abandons it. */
   const abandon = async (id: string, session: string) => {
@@ -89,7 +88,7 @@ describe('work_item_find, as a tool', () => {
 
   it('refuses an unknown at entry and label name, and values the schema does not list', async () => {
     const { tool } = await project('/projects/find-refusals')
-    expect(textOf(await tool('work_item_find', { at: ['9'] }))).toMatch(/There is no stage or step "9"[^]*1 build \(1\.1 write it\); 2 review \(2\.1 Owner approves\)/)
+    expect(textOf(await tool('work_item_find', { at: ['9'] }))).toMatch(/There is no stage or step "9"[^]*build \(build "write it"\); review \(review "Owner approves"\)/)
     expect(textOf(await tool('work_item_find', { labels: { nonsense: true } }))).toMatch(/no label "nonsense"[^]*bug/)
     expect((await tool('work_item_find', { states: ['open'] })).isError).toBe(true)
     expect((await tool('work_item_find', { waiting: ['someone'] })).isError).toBe(true)
@@ -118,15 +117,15 @@ describe('work_item_find, as a tool', () => {
 describe('workflow_find, as a tool', () => {
   it('returns a rule with the steps that check it, and refuses a call with neither refs nor text', async () => {
     const { json, tool } = await project('/projects/workflow-find')
-    expect(await json('workflow_find', { refs: ['rule test 1.1'] })).toEqual({
+    expect(await json('workflow_find', { refs: ['rule test green'] })).toEqual({
       version: '1.0.0',
-      parts: [{ kind: 'rule', ref: 'rule test 1.1', policy: 'policy test', rule: 'the tests pass', verified_by: 'running npm test', checked_by: [{ ref: 'step 1.1', name: 'write it', gate: 'self' }] }],
+      parts: [{ kind: 'rule', ref: 'rule test green', policy: 'policy test', rule: 'the tests pass', verified_by: 'running npm test', checked_by: [{ ref: 'step build "write it"', name: 'write it', gate: 'self' }] }],
     })
-    expect((await json('workflow_find', { text: 'owner' })).parts.map((part: { ref: string }) => part.ref)).toEqual(['stage 2', 'step 2.1'])
+    expect((await json('workflow_find', { text: 'owner' })).parts.map((part: { ref: string }) => part.ref)).toEqual(['stage review', 'step review "Owner approves"'])
     expect(textOf(await tool('workflow_find', {}))).toMatch(/workflow_get describes the whole workflow/)
     expect(textOf(await tool('workflow_find', { refs: ['tool work_item_gate'] }))).toMatch(/names a Drillmaster tool/)
-    expect(textOf(await tool('workflow_find', { refs: ['rule test 9.9'] }))).toMatch(/There is no rule "test 9\.9" in workflow 1\.0\.0/)
-    expect((await json('workflow_find', { refs: ['stage 1'], version: 1 })).version).toBe('1.0.0')
+    expect(textOf(await tool('workflow_find', { refs: ['rule test 9.9'] }))).toMatch(/There is no rule test 9\.9 in workflow 1\.0\.0/)
+    expect((await json('workflow_find', { refs: ['stage build'], version: 1 })).version).toBe('1.0.0')
   })
 })
 
@@ -137,15 +136,15 @@ describe('work_item_status by token, key or work item id', () => {
     const byToken = await json('work_item_status', { token })
     expect(await json('work_item_status', { key: 'kee-4' })).toEqual(byToken)
     expect(await json('work_item_status', { work_item_id: id })).toEqual(byToken)
-    expect(byToken).toMatchObject({ work_item_id: id, key: 'KEE-4', status: 'active', stage: 1, step: 1 })
+    expect(byToken).toMatchObject({ work_item_id: id, key: 'KEE-4', status: 'active', stage: 'build', step: 'build "write it"' })
   })
 
   it('with step or stage, also what was captured there', async () => {
     const { json, start } = await project('/projects/status-step')
     const { token } = await start('KEE-5', 'Export')
     await json('work_item_report', { token, kind: 'decision', text: 'halfway', why: 'it is' })
-    expect((await json('work_item_status', { key: 'KEE-5', step: '1.1' })).captured.reports).toEqual([expect.objectContaining({ text: 'halfway' })])
-    expect((await json('work_item_status', { key: 'KEE-5', stage: '1' })).captured.reports).toHaveLength(1)
+    expect((await json('work_item_status', { key: 'KEE-5', step: 'build "write it"' })).captured.reports).toEqual([expect.objectContaining({ text: 'halfway' })])
+    expect((await json('work_item_status', { key: 'KEE-5', stage: 'build' })).captured.reports).toHaveLength(1)
   })
 
   it('by key: the open item, else the abandoned one that keeps the key, else the delivered one', async () => {
@@ -199,7 +198,7 @@ describe('work_item_status by token, key or work item id', () => {
       await toOwnerGate(token)
       await ownerApproves(id, 's_KEE-10')
       const status = await json('work_item_status', by === 'token' ? { token } : by === 'key' ? { key: 'KEE-10' } : { work_item_id: id })
-      expect(status.decided_in_chat).toEqual([expect.stringMatching(/^Owner approved the Owner gate of step 2\.1 in chat/)])
+      expect(status.decided_in_chat).toEqual([expect.stringMatching(/^Owner approved the Owner gate of step review "Owner approves" in chat/)])
       expect(status).toMatchObject({ pending_gate: null, gates_done: true })
       // The session working on it sees the gate passed, with the same token.
       const own = await json('work_item_status', { token })

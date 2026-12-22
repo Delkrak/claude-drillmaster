@@ -50,7 +50,7 @@ describe('a call of before 0.15, refused with the call to make now', () => {
     expect(textOf(await tool('work_item_resume', { issue: '#1' }))).toMatch(/^work_item_resume takes no issue now: a work item resumes by its `key`, or by its `work_item_id`\./)
     const { token } = await start({ key: '#1', title: 'CSV export' })
     expect(textOf(await tool('work_item_report', { token, kind: 'decision', text: 't', chosen: 'a', by: 'Agent', why: 'w' }))).toMatch(/^work_item_report takes no chosen, by now: the report's `text` says it/)
-    expect(textOf(await tool('work_item_gate', { token, step: '1.1', text: 't', self_check: [] }))).toMatch(/^work_item_gate takes no self_check now: the self checks are `self_check_report`\./)
+    expect(textOf(await tool('work_item_gate', { token, step: 'build "run the tests"', text: 't', self_check: [] }))).toMatch(/^work_item_gate takes no self_check now: the self checks are `self_check_report`\./)
     expect(textOf(await tool('work_item_deliver', { token, keep: [], change: [], experiment_reflections: [] }))).toMatch(/^work_item_deliver takes no keep, change, experiment_reflections now: the post mortem goes in `post_mortem`/)
     expect(textOf(await tool('work_item_status', { token, last: 3 }))).toMatch(/^work_item_status takes no last now/)
   })
@@ -133,13 +133,13 @@ describe('a workflow with no stages: the built-in step 0.1 (issue #39)', () => {
   it('starts, resumes and gates the work at step 0.1, then delivers with the hand-in as the summary', async () => {
     const { start, tool } = await project('/projects/built-in', workflowZero(OBJECTIVE as never))
     const { started, token } = await start({ key: '#1', title: 'CSV export' })
-    expect(started.structuredContent).toMatchObject({ stage: 0, step: 1, done: false })
+    expect(started.structuredContent).toMatchObject({ stage: 'the work', step: '0.1', done: false })
     expect(textOf(started)).toContain('## Work step 0.1: do the work')
     expect(textOf(await tool('work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM }))).toMatch(/Every work gate must pass/)
     const resumed = await tool('work_item_resume', { key: '#1' })
-    expect(resumed.structuredContent).toMatchObject({ stage: 0, step: 1 })
+    expect(resumed.structuredContent).toMatchObject({ stage: 'the work', step: '0.1' })
     const { agent_token: now } = resumed.structuredContent as { agent_token: string }
-    expect((await tool('work_item_status', { token: now })).structuredContent).toMatchObject({ stage: 0, step: 1, gates_done: false })
+    expect((await tool('work_item_status', { token: now })).structuredContent).toMatchObject({ stage: 'the work', step: '0.1', gates_done: false })
     const gated = await tool('work_item_gate', { token: now, step: '0.1', text: 'CSV export, with a header line' })
     expect(gated.structuredContent).toMatchObject({ verdict: 'accepted', done: true })
     expect(textOf(gated)).toContain('Deliver the work item with your post mortem: work_item_deliver(')
@@ -178,10 +178,10 @@ describe("the hook's work item pattern, against every refusal (issue #39)", () =
       ['work_item_update', { token, patch: { key: named } }],
       ['work_item_update', { token, patch: { title: named } }],
       ['work_item_update', { token, patch: { key: 'KEE-12' } }],
-      ['work_item_gate', { token, step: '1.1', text: 'done' }],
+      ['work_item_gate', { token, step: 'build "run the tests"', text: 'done' }],
       ['work_item_gate', { token, step: named, text: 'done' }],
-      ['work_item_gate', { token: named, step: '1.1', text: 'done' }],
-      ['work_item_skip', { token, step: '1.1', why: named }],
+      ['work_item_gate', { token: named, step: 'build "run the tests"', text: 'done' }],
+      ['work_item_skip', { token, step: 'build "run the tests"', why: named }],
       ['work_item_report', { token, kind: 'decision', text: named, chosen: named }],
       ['work_item_report', { token, kind: 'impediment', text: 't', step: named }],
       ['work_item_report', { token, kind: 'impediment', text: 't', artifacts: [named] }],
@@ -204,13 +204,13 @@ describe('work_item_status says more about one item (issue #74)', () => {
     expect(open.tokens).toMatchObject({ drillmaster_calls: expect.any(Number) })
     expect(open).not.toHaveProperty('measures')
     expect(open).not.toHaveProperty('post_mortem')
-    await tool('work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'all green' }] })
-    await tool('work_item_gate', { token, step: '1.2', text: 'pr text', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'it says what' }] })
-    const postMortem = { keep: [{ refs: ['step 1.1'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] }
+    await tool('work_item_gate', { token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'all green' }] })
+    await tool('work_item_gate', { token, step: 'build "say what the pull request changes"', text: 'pr text', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'it says what' }] })
+    const postMortem = { keep: [{ refs: ['step build "run the tests"'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] }
     expect((await tool('work_item_deliver', { token, post_mortem: postMortem })).isError).toBeUndefined()
     const delivered = (await tool('work_item_status', { work_item_id: workItemId })).structuredContent as Record<string, any>
     expect(delivered.measures).toMatchObject({ version: WORKFLOW_3.version, values: expect.objectContaining({ gate_rejections_per_item: 0 }), occurrences: expect.any(Object) })
-    expect(delivered.post_mortem).toEqual({ keep: [{ refs: ['step 1.1'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] })
+    expect(delivered.post_mortem).toEqual({ keep: [{ refs: ['step build "run the tests"'], text: 'the tests caught it' }], change: [{ refs: [], text: 'say the PR text sooner' }] })
     expect(delivered.tokens).toHaveProperty('drillmaster')
   })
 })

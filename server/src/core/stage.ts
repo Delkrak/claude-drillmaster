@@ -1,24 +1,39 @@
 import { z } from 'zod'
 import { workflowEdits } from './changesPage.js'
 import type { StagedChange } from './events.js'
-import { guidFromSeed } from './refs.js'
+import { guidFromSeed, rulesOfStep } from './refs.js'
 import { findVersion, type ProjectState } from './state.js'
-import { applyWorkflowOps, InvalidChange, levelOfOps, WorkflowOp } from './retro.js'
+import { applyWorkflowOps, gateChanges, InvalidChange, levelOfChange, whyNotReady, WorkflowOp, type MakeGuid } from './retro.js'
 import { canonicalJson, stepUnchanged } from './updates.js'
 import { bumpVersion, type VersionLevel, type WorkflowDocument } from './workflow.js'
 
-/** What one staged change did to the workflow: the GUIDs of what it added, changed or removed. */
+/**
+ * What one staged change did to the workflow: the GUIDs of what it added, changed or removed, its
+ * level, and which rules a step's gate checks more or no longer (round 35, D9): `rules` by GUID, to
+ * compare, and `gates` in words.
+ */
 export interface ChangeEffect {
   touched: string[]
   steps: string[]
+  rules: string[]
+  gates: string[]
+  level: VersionLevel
 }
 
 const parseOps = (ops: unknown[]) => z.array(WorkflowOp).min(1).parse(ops)
 
-/** New stages, steps and rules of a change take GUIDs from the event that added it, so every reading agrees. */
-const guidsOf = (change: Pick<StagedChange, 'added_by'>) => {
-  let count = 0
-  return () => guidFromSeed(`${change.added_by}#${count++}`)
+/**
+ * New parts of a change take GUIDs from the event that added it, their kind and their name (round 35,
+ * D11), so every reading agrees, and another new part before them changes none.
+ */
+const guidsOf = (change: Pick<StagedChange, 'added_by'>): MakeGuid => {
+  const made = new Map<string, number>()
+  return (kind, name) => {
+    const part = `${kind} ${name}`
+    const times = (made.get(part) ?? 0) + 1
+    made.set(part, times)
+    return guidFromSeed(`${change.added_by}#${part}${times > 1 ? `#${times}` : ''}`)
+  }
 }
 
 const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => step.guid))
@@ -34,7 +49,10 @@ function partsOf(workflow: WorkflowDocument) {
       parts.set(step.guid, canonicalJson(stepRest))
     }
   }
-  for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.name, ...rule }))
+  for (const policy of workflow.policies) {
+    parts.set(policy.guid, canonicalJson({ policy: policy.name }))
+    for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.guid, ...rule }))
+  }
   for (const label of workflow.labels) parts.set(label.guid, canonicalJson(label))
   for (const capture of workflow.tool_captures) parts.set(capture.guid, canonicalJson(capture))
   // The project's own key format has no GUID: there is one, or none (issue #39).
@@ -45,12 +63,20 @@ function partsOf(workflow: WorkflowDocument) {
 /** The key pattern among the parts a change touched, which are otherwise GUIDs. */
 const KEY_PATTERN_PART = 'key_pattern'
 
-export function effectOf(before: WorkflowDocument, after: WorkflowDocument): ChangeEffect {
+/** The rules each step's gate checks, by GUID. */
+const rulesByStep = (workflow: WorkflowDocument) => new Map(workflow.stages.flatMap((stage) => stage.steps.map((step) => [step.guid, rulesOfStep(workflow, step).map((rule) => rule.guid)] as const)))
+
+export function effectOf(before: WorkflowDocument, after: WorkflowDocument, ops: readonly WorkflowOp[]): ChangeEffect {
   const partsBefore = partsOf(before)
   const partsAfter = partsOf(after)
   const touched = [...new Set([...partsBefore.keys(), ...partsAfter.keys()])].filter((guid) => partsBefore.get(guid) !== partsAfter.get(guid)).sort()
   const steps = [...new Set([...stepsOf(before), ...stepsOf(after)])].filter((guid) => !stepUnchanged(before, after, guid)).sort()
-  return { touched, steps }
+  const [rulesBefore, rulesAfter] = [rulesByStep(before), rulesByStep(after)]
+  const rules = [...rulesAfter].flatMap(([step, guids]) => {
+    const was = rulesBefore.get(step) ?? []
+    return [...guids.filter((guid) => !was.includes(guid)).map((guid) => `${step} +${guid}`), ...was.filter((guid) => !guids.includes(guid)).map((guid) => `${step} -${guid}`)]
+  })
+  return { touched, steps, rules: rules.sort(), gates: gateChanges(before, after).map((change) => change.line), level: levelOfChange(before, after, ops) }
 }
 
 export interface StagedResult {
@@ -73,7 +99,7 @@ export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pic
     try {
       ops = parseOps(change.ops)
       const after = { ...applyWorkflowOps(workflow, ops, guidsOf(change)), version: base.version }
-      effects.push(effectOf(workflow, after))
+      effects.push(effectOf(workflow, after, ops))
       workflow = after
     } catch (error) {
       const why = error instanceof z.ZodError ? z.prettifyError(error) : (error as Error).message
@@ -81,14 +107,14 @@ export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pic
     }
     allOps.push(...ops)
   }
-  const level = levelOfOps(allOps)
+  const level = levelOfChange(base, workflow, allOps)
   return { workflow: { ...workflow, version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects }
 }
 
 /**
  * Checks an edit of the staged change: every change must still apply, and every change after the
- * edited one must touch the same stages, steps and rules as before it. A step reference is a number,
- * so an edit that adds or removes a step can make a later change hit another step: that is refused,
+ * edited one must touch the same stages, steps and rules as before it. A reference is a name,
+ * so an edit that renames or removes a part can make a later change hit another one: that is refused,
  * naming the changes whose references to fix. `checkFrom` is the first change in `after` that must be
  * unchanged in effect: after an amended one, or where a removed one was.
  */
@@ -102,11 +128,11 @@ export function checkEdit(base: WorkflowDocument, before: readonly StagedChange[
     .filter(({ index }) => index >= checkFrom)
     .filter(({ change, effect }) => {
       const was = effectByAdd.get(change.added_by)
-      return was && was.touched.join() !== effect.touched.join()
+      return was && (was.touched.join() !== effect.touched.join() || was.rules.join() !== effect.rules.join())
     })
   if (drifted.length) {
     throw new InvalidChange(
-      `This edit makes ${drifted.map(({ index, change }) => `change ${index + 1} ("${change.change}")`).join(', ')} touch other stages, steps or rules than before: their references are numbers, and this edit moves what they point at. Patch them first, or make this edit last.`,
+      `This edit makes ${drifted.map(({ index, change }) => `change ${index + 1} ("${change.change}")`).join(', ')} touch other stages, steps or rules than before: this edit changes what their names point at, or which rules their steps check. Patch them first, or make this edit last.`,
     )
   }
   return result
@@ -131,8 +157,9 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
   try {
     const before = changes.length ? applyStagedChanges(base, changes).workflow : base
     const after = applyStagedChanges(base, asked).workflow
-    const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
-    return edits.length ? edits : ['changes no stage, step or rule (only the objective, labels or captures, or the words about it)']
+    const gates = gateChanges(before, after).map((change) => change.line)
+    const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.kind !== 'step' && edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
+    return edits.length || gates.length ? [...edits, ...gates] : ['changes no stage, step or rule (only the objective, labels or captures, or the words about it)']
   } catch (error) {
     return { error: (error as Error).message }
   }
@@ -143,15 +170,19 @@ type Part = Record<string, unknown>
 /** Everything in the workflow a change can touch, by GUID or name; a stage or step also says where it is. */
 function placedParts(workflow: WorkflowDocument) {
   const parts = new Map<string, Part>()
+  const rules = rulesByStep(workflow)
   workflow.stages.forEach((stage, stageIndex) => {
     const { steps, n: _n, ...rest } = stage
     parts.set(stage.guid, { ...rest, after: workflow.stages[stageIndex - 1]?.guid ?? null })
     steps.forEach((step, stepIndex) => {
       const { n: _stepN, ...stepRest } = step
-      parts.set(step.guid, { ...stepRest, in: stage.guid, after: steps[stepIndex - 1]?.guid ?? null })
+      parts.set(step.guid, { ...stepRest, rules: rules.get(step.guid)!, in: stage.guid, after: steps[stepIndex - 1]?.guid ?? null })
     })
   })
-  for (const policy of workflow.policies) for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.name, ...rule })
+  for (const policy of workflow.policies) {
+    parts.set(policy.guid, { name: policy.name })
+    for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.guid, ...rule })
+  }
   for (const label of workflow.labels) parts.set(label.guid, { ...label })
   for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture })
   parts.set('objective', { objective: workflow.objective })
@@ -207,7 +238,7 @@ export function checkRebase(oldBase: WorkflowDocument, oldChanges: readonly Stag
     return changes.map((change) => {
       const ops = parseOps(change.ops)
       const next = { ...applyWorkflowOps(workflow, ops, guidsOf(change)), version: base.version }
-      const did = { did: canonicalJson(whatChangeDid(workflow, next)), level: levelOfOps(ops) }
+      const did = { did: canonicalJson(whatChangeDid(workflow, next)), level: levelOfChange(workflow, next, ops) }
       workflow = next
       return did
     })
@@ -222,6 +253,9 @@ export function checkRebase(oldBase: WorkflowDocument, oldChanges: readonly Stag
   }
   return result
 }
+
+/** Why the workflow the staged changes make can't be handed in or applied (round 35, D13); undefined when it can. */
+export const whyStagedNotReady = (state: ProjectState, after: WorkflowDocument) => whyNotReady(after, [...state.versions].reverse())
 
 /**
  * The workflow version the current hand-in makes, which Owner approves by naming (issue #64): stored

@@ -3,7 +3,7 @@ import { complaintsByTool } from './drillmasterPage.js'
 import type { Artifact, DrillmasterEvent, MeasureJudgement, WorkTrace } from './events.js'
 import type { Feedback } from './feedback.js'
 import { ownerInputsOf } from './ownerInputs.js'
-import { refOfGuid, stepGuidAt } from './refs.js'
+import { BUILT_IN_STEP_NAME, refInVersions, stepGuidAt, stepGuidOfCall } from './refs.js'
 import { itemJoiningStartRecord } from './review.js'
 import type { ProjectState } from './state.js'
 import { GATE_TOOL_NAME, FINISHED_CALL_HOOKS, shownToolName } from './toolCalls.js'
@@ -123,8 +123,15 @@ export interface StepPlace {
   guid?: string
   stage?: number
   step?: number
-  /** Numbers to find by their GUID in the record's own version: a gate call names its step by them. */
+  /** Numbers to find by their GUID in the record's own version. */
   resolve?: true
+  /** The step as a gate call named it, read in the record's own version. */
+  named?: string
+}
+
+/** A step among a record's fields: named at query time, as the record's own step is. */
+export interface StepField {
+  at_step: StepPlace
 }
 
 /**
@@ -174,7 +181,9 @@ export const FULL_ONLY_FIELDS: ReadonlySet<string> = new Set(['output', 'capture
 const placeOf = (event: { step_guid?: string; stage?: number | null; step?: number | null }): StepPlace | undefined =>
   event.step_guid ? { guid: event.step_guid } : typeof event.stage === 'number' && typeof event.step === 'number' ? { stage: event.stage, step: event.step } : undefined
 
-const positionOf = (position: { stage: number | null; step: number | null }) => (position.stage === null ? null : `${position.stage}.${position.step}`)
+const stepField = (at: { stage: number; step: number; step_guid?: string | null }): StepField => ({ at_step: at.step_guid ? { guid: at.step_guid } : { stage: at.stage, step: at.step, resolve: true } })
+
+const positionOf = (position: { stage: number | null; step: number | null; step_guid?: string | null }) => (position.stage === null || position.step === null ? null : stepField({ ...position, stage: position.stage, step: position.step }))
 
 /** A redo's hand-in, verdict or skip (round 33, D17): `redo: true`. */
 const redoFields = (event: { redo?: true }) => (event.redo ? { redo: true } : {})
@@ -292,8 +301,8 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             resumes_at: positionOf(event.resumes_at),
             done: event.done,
             ...(event.own_step_removed ? { own_step_removed: true } : {}),
-            ...(event.skipped_by_condition?.length ? { skipped_by_condition: event.skipped_by_condition.map((skip) => ({ step: `${skip.stage}.${skip.step}`, why: skip.why })) } : {}),
-            ...(event.withdrawn_gate ? { withdrawn: { kind: 'gate', step: `${event.withdrawn_gate.stage}.${event.withdrawn_gate.step}`, gate: event.withdrawn_gate.gate } } : event.withdrawn_skip ? { withdrawn: { kind: 'skip', step: `${event.withdrawn_skip.stage}.${event.withdrawn_skip.step}` } } : {}),
+            ...(event.skipped_by_condition?.length ? { skipped_by_condition: event.skipped_by_condition.map((skip) => ({ step: stepField(skip), why: skip.why })) } : {}),
+            ...(event.withdrawn_gate ? { withdrawn: { kind: 'gate', step: stepField(event.withdrawn_gate), gate: event.withdrawn_gate.gate } } : event.withdrawn_skip ? { withdrawn: { kind: 'skip', step: stepField(event.withdrawn_skip) } } : {}),
           },
           { version: toSemver(event.to_version), step: placeOf(event.resumes_at) },
         ),
@@ -305,7 +314,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
         head(
           'redo_queued',
           {
-            steps: event.steps.map((step) => `${step.stage}.${step.step}`),
+            steps: event.steps.map(stepField),
             gate: event.gate,
             by: event.by,
             why: event.why,
@@ -321,12 +330,12 @@ function project(event: DrillmasterEvent): BaseRecord[] {
           'goto',
           {
             from: positionOf(event.from),
-            to: `${event.to.stage}.${event.to.step}`,
+            to: stepField(event.to),
             direction: event.direction,
-            again: event.again.map((step) => `${step.stage}.${step.step}`),
-            passed_over: event.passed_over.map((step) => `${step.stage}.${step.step}`),
-            cleared_queue: event.cleared_queue.map((step) => `${step.stage}.${step.step}`),
-            ...(event.withdrawn ? { withdrawn: { kind: event.withdrawn.kind, step: `${event.withdrawn.stage}.${event.withdrawn.step}` } } : {}),
+            again: event.again.map(stepField),
+            passed_over: event.passed_over.map(stepField),
+            cleared_queue: event.cleared_queue.map(stepField),
+            ...(event.withdrawn ? { withdrawn: { kind: event.withdrawn.kind, step: stepField(event.withdrawn) } } : {}),
             why: event.why,
             quote: event.quote,
           },
@@ -371,7 +380,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             next: positionOf(event.next),
             done: event.done,
             ...redoFields(event),
-            ...(event.redo_steps?.length ? { redo_steps: event.redo_steps.map((step) => `${step.stage}.${step.step}`) } : {}),
+            ...(event.redo_steps?.length ? { redo_steps: event.redo_steps.map(stepField) } : {}),
             ...(event.missing_redo?.length ? { missing_redo: event.missing_redo } : {}),
           },
           { step: placeOf(event), facets: { ...(owners ? {} : { rules }), accepted: event.accepted, by: event.by } },
@@ -400,7 +409,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head(
           'labels_needed',
-          { labels: event.labels.map((label) => ({ guid: label.guid, name: label.name })), needed_by: event.needed_by },
+          { labels: event.labels.map((label) => ({ guid: label.guid, name: label.name })), needed_by: { kind: event.needed_by.kind, name: event.needed_by.name } },
           { step: placeOf(event), ...(event.work_item_id ? {} : event.key !== undefined ? { join_key: event.key } : {}) },
         ),
       ]
@@ -579,8 +588,7 @@ function gateCallStep(event: WorkTrace): StepPlace | undefined {
   try {
     const named = (JSON.parse(event.input) as { step?: unknown }).step
     if (typeof named !== 'string') return undefined
-    const match = /^(?:step\s+)?(\d+)\.(\d+)$/.exec(named.trim())
-    return match ? { stage: Number(match[1]), step: Number(match[2]), resolve: true } : undefined
+    return { named: named.trim() }
   } catch {
     return undefined
   }
@@ -740,21 +748,19 @@ function retrospectiveRecords(events: readonly DrillmasterEvent[], state: Projec
   return records
 }
 
-/** A step's label in a version: "1.2 Name" by its GUID, else its numbers; null when no version has it. */
+/** A step's name now, by its GUID (round 35, D19), so a renamed step stays one; by its numbers in the record's version when it has none. Null when no version has it. */
 export function stepLabelOf(place: StepPlace, version: WorkflowDocument | undefined, versionsNewestFirst: readonly WorkflowDocument[]): string | null {
-  if (place.guid) {
-    for (const candidate of [...(version ? [version] : []), ...versionsNewestFirst]) {
-      const ref = refOfGuid(candidate, place.guid)
-      if (ref?.kind === 'step') return `${ref.name} ${ref.title}`
-    }
-    return null
+  const named = (guid: string) => refInVersions([...versionsNewestFirst, ...(version ? [version] : [])], guid)?.name ?? null
+  if (place.guid) return named(place.guid)
+  if (place.named !== undefined) {
+    if (place.named.replace(/^step\s+/, '') === BUILT_IN_STEP_NAME) return BUILT_IN_STEP_NAME
+    const guid = version && stepGuidOfCall(version, place.named)
+    return guid ? named(guid) : null
   }
   if (place.stage === undefined || place.step === undefined) return null
-  const numbers = `${place.stage}.${place.step}`
-  // An event before GUIDs, or at the built-in step 0.1, is named by its numbers alone.
-  const guid = place.resolve && version ? stepGuidAt(version, place.stage, place.step) : undefined
-  const ref = guid ? refOfGuid(version!, guid) : undefined
-  return ref ? `${ref.name} ${ref.title}` : numbers
+  if (place.stage === 0) return BUILT_IN_STEP_NAME
+  const guid = version && stepGuidAt(version, place.stage, place.step)
+  return guid ? named(guid) : null
 }
 
 /** The item a start's record joins (`labelRecordsOf`), found in the query's own events. */

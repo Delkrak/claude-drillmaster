@@ -3,6 +3,7 @@
 // enforcing steps, copy link, and rule history.
 
 import * as stylex from '@stylexjs/stylex'
+import { RefLinks, refHrefOf } from '../ui/refs'
 import { useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -58,26 +59,17 @@ const styles = stylex.create({
   },
   policyTop: {
     display: 'grid',
-    gridTemplateColumns: '56px minmax(0, 1fr) auto',
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
     columnGap: space.sm,
     alignItems: 'center',
     paddingBlock: space.lg,
-    paddingLeft: space.md,
-    paddingRight: space.xl,
+    paddingInline: space.xl,
     backgroundColor: colors.surfaceBand,
     borderBottomWidth: shape.borderWidth,
     borderBottomStyle: 'solid',
     borderBottomColor: colors.rule,
     borderTopLeftRadius: shape.radiusLg,
     borderTopRightRadius: shape.radiusLg,
-  },
-  policyNumber: {
-    fontSize: '30px',
-    fontWeight: font.weightHeavy,
-    lineHeight: 1,
-    color: colors.dim,
-    fontVariantNumeric: 'tabular-nums',
-    textAlign: 'center',
   },
   policyName: {
     margin: 0,
@@ -116,12 +108,11 @@ const styles = stylex.create({
   },
   ruleHeader: {
     display: 'grid',
-    gridTemplateColumns: '56px minmax(0, 1fr) auto',
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
     columnGap: space.sm,
     alignItems: 'start',
     paddingBlock: space.lg,
-    paddingLeft: space.md,
-    paddingRight: space.xl,
+    paddingInline: space.xl,
     backgroundColor: { default: 'transparent', ':hover': colors.ground },
     cursor: 'pointer',
   },
@@ -129,25 +120,12 @@ const styles = stylex.create({
     borderBottomLeftRadius: shape.radiusLg,
     borderBottomRightRadius: shape.radiusLg,
   },
-  ruleBadgeCol: {
-    display: 'flex',
-    justifyContent: 'center',
-    paddingTop: '1px',
-  },
-  ruleBadge: {
-    fontFamily: font.mono,
-    color: colors.line,
-    backgroundColor: colors.surfaceBand,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: '4px',
-    paddingInline: '6px',
-    paddingBlock: '1px',
-    fontSize: font.sizeXs,
+  ruleName: {
+    margin: 0,
+    marginBottom: space.xs,
+    color: colors.dim,
+    fontSize: font.sizeSm,
     fontWeight: font.weightHeavy,
-    fontVariantNumeric: 'tabular-nums',
-    whiteSpace: 'nowrap',
   },
   ruleProse: {
     minWidth: 0,
@@ -171,8 +149,7 @@ const styles = stylex.create({
   specBox: {
     marginTop: 0,
     marginBottom: space.lg,
-    marginLeft: '76px',
-    marginRight: space.xl,
+    marginInline: space.xl,
     paddingBlock: space.lg,
     paddingInline: space.lg,
     backgroundColor: colors.ground,
@@ -267,6 +244,7 @@ const styles = stylex.create({
 })
 
 const policyAnchorId = (name: string) => `policy-${name}`
+const ruleAnchorId = (guid: string) => `rule-${guid}`
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
 function Chevron({ open }: { open: boolean }) {
@@ -277,44 +255,16 @@ function Chevron({ open }: { open: boolean }) {
   )
 }
 
-/** Client fallback when an older API snapshot omits `page.policies`: reconstruct from step rules. */
-function derivePolicies(page: WorkflowPage): WorkflowPagePolicy[] {
-  if (page.policies) return page.policies
-  const byPolicy = new Map<string, Map<string, WorkflowPagePolicy['rules'][number]>>()
-  for (const stage of page.stages) {
-    for (const step of stage.steps) {
-      const stepEntry = { ref: `${stage.n}.${step.n}`, step_guid: step.guid, stage_n: stage.n, step_n: step.n, stage_name: stage.name, step_name: step.name }
-      for (const r of step.process.rules) {
-        let rules = byPolicy.get(r.policy)
-        if (!rules) {
-          rules = new Map()
-          byPolicy.set(r.policy, rules)
-        }
-        const existing = rules.get(r.id)
-        if (existing) {
-          if (!existing.steps.some((s) => s.ref === stepEntry.ref)) existing.steps.push(stepEntry)
-        } else {
-          rules.set(r.id, { guid: '', id: r.id, ref: r.ref, rule: r.rule, verified_by: r.verified_by, steps: [stepEntry] })
-        }
-      }
-    }
-  }
-  return [...byPolicy.entries()].map(([name, rules]) => ({
-    guid: '',
-    name,
-    rules: [...rules.values()],
-  }))
-}
-
 function PoliciesContent({
   projectId,
   at,
-  selectedPolicy,
+  selected,
   page,
 }: {
   projectId: string
   at: string | null
-  selectedPolicy: string | null
+  /** What the address names: a policy's name or GUID, or a rule's GUID. */
+  selected: string | null
   page: WorkflowPage
 }) {
   const [query, setQuery] = useState('')
@@ -326,7 +276,9 @@ function PoliciesContent({
   const [actionBarHeight, setActionBarHeight] = useState(0)
   const [mobileHeader, setMobileHeader] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 960 : false))
 
-  const allPolicies = useMemo(() => derivePolicies(page), [page])
+  const allPolicies = page.policies
+  const selectedPolicy = allPolicies.find((p) => p.name === selected || p.guid === selected || p.rules.some((r) => r.guid === selected))
+  const selectedRule = selectedPolicy?.rules.find((r) => r.guid === selected)
   const needle = query.trim().toLowerCase()
 
   useEffect(() => {
@@ -368,11 +320,10 @@ function PoliciesContent({
         if (p.name.toLowerCase().includes(needle)) return p
         const matchedRules = p.rules.filter(
           (r) =>
-            r.id.toLowerCase().includes(needle) ||
             r.ref.toLowerCase().includes(needle) ||
             r.rule.toLowerCase().includes(needle) ||
             r.verified_by.toLowerCase().includes(needle) ||
-            r.steps.some((s) => s.step_name.toLowerCase().includes(needle) || s.ref.includes(needle)),
+            r.steps.some((s) => s.ref.toLowerCase().includes(needle)),
         )
         return matchedRules.length > 0 ? { ...p, rules: matchedRules } : null
       })
@@ -386,7 +337,7 @@ function PoliciesContent({
       for (const r of p.rules) {
         if (
           !searchClosedRules.has(r.ref) &&
-          (r.verified_by.toLowerCase().includes(needle) || r.steps.some((s) => s.step_name.toLowerCase().includes(needle) || s.ref.includes(needle)))
+          (r.verified_by.toLowerCase().includes(needle) || r.steps.some((s) => s.ref.toLowerCase().includes(needle)))
         ) {
           set.add(r.ref)
         }
@@ -456,8 +407,9 @@ function PoliciesContent({
 
   useEffect(() => {
     if (!selectedPolicy) return
-    scrollToBelowBar(policyAnchorId(selectedPolicy))
-  }, [selectedPolicy])
+    if (selectedRule) setOpenRules((prev) => new Set(prev).add(selectedRule.ref))
+    scrollToBelowBar(selectedRule ? ruleAnchorId(selectedRule.guid) : policyAnchorId(selectedPolicy.name))
+  }, [selectedPolicy?.guid, selectedRule?.guid])
 
   const visibleCaptures = useMemo(() => {
     if (!needle) return page.tool_captures
@@ -467,9 +419,8 @@ function PoliciesContent({
   }, [page.tool_captures, needle])
 
   const jumpItems: ActionBarJumpItem[] = [
-    ...allPolicies.map((p, index) => ({
+    ...allPolicies.map((p) => ({
       id: policyAnchorId(p.name),
-      number: index + 1,
       label: p.name,
       meta: `${p.rules.length} ${p.rules.length === 1 ? 'rule' : 'rules'}`,
     })),
@@ -518,17 +469,15 @@ function PoliciesContent({
 
       <div {...stylex.props(styles.policiesStack)}>
         {visiblePolicies.map((p) => {
-          const policyIndex = allPolicies.findIndex((candidate) => candidate.name === p.name) + 1
           return (
             <section
               key={p.name}
               id={policyAnchorId(p.name)}
               data-testid="policy-card"
               aria-label={`policy ${p.name}`}
-              {...stylex.props(styles.policyCard, selectedPolicy === p.name && styles.policyCardSelected)}
+              {...stylex.props(styles.policyCard, selectedPolicy?.guid === p.guid && styles.policyCardSelected)}
             >
               <header {...stylex.props(styles.policyTop)}>
-                <span {...stylex.props(styles.policyNumber)}>{policyIndex}</span>
                 <h3 {...stylex.props(styles.policyName)}>
                   <HighlightText text={p.name} query={needle} />
                 </h3>
@@ -541,6 +490,7 @@ function PoliciesContent({
                   return (
                     <li
                       key={r.ref}
+                      id={ruleAnchorId(r.guid)}
                       data-testid="policy-rule"
                       {...stylex.props(styles.ruleItem, idx > 0 && styles.ruleDivider)}
                     >
@@ -552,18 +502,16 @@ function PoliciesContent({
                         }}
                         {...stylex.props(styles.ruleHeader, isLast && !isOpen && styles.ruleItemLastHeader)}
                       >
-                        <div {...stylex.props(styles.ruleBadgeCol)}>
-                          <span {...stylex.props(styles.ruleBadge)}>
-                            §<HighlightText text={r.id} query={needle} />
-                          </span>
-                        </div>
                         <div {...stylex.props(styles.ruleProse)}>
+                          <p {...stylex.props(styles.ruleName)} data-testid="policy-rule-name">
+                            <HighlightText text={r.name} query={needle} />
+                          </p>
                           <Markdown text={r.rule} emphasizeFirstSentence fullWidth highlight={needle} />
                         </div>
                         <button
                           type="button"
                           aria-expanded={isOpen}
-                          aria-label={`${isOpen ? 'close' : 'open'} details for ${p.name} §${r.id}`}
+                          aria-label={`${isOpen ? 'close' : 'open'} details for ${r.ref}`}
                           onClick={() => toggleRule(r.ref)}
                           {...stylex.props(styles.chevronBtn)}
                         >
@@ -580,8 +528,8 @@ function PoliciesContent({
                                 {r.guid && (
                                   <button
                                     type="button"
-                                    aria-label={`history of ${p.name} §${r.id}`}
-                                    onClick={() => setHistoryTarget({ guid: r.guid, label: `${p.name} §${r.id}`, eyebrow: 'Rule History' })}
+                                    aria-label={`history of ${r.ref}`}
+                                    onClick={() => setHistoryTarget({ guid: r.guid, label: `${r.ref}`, eyebrow: 'Rule History' })}
                                     {...stylex.props(styles.pillAction)}
                                   >
                                     history ›
@@ -612,7 +560,7 @@ function PoliciesContent({
                                 {r.steps.map((s) => (
                                   <a key={s.ref} href={href.process(projectId, at, s.step_guid)} {...stylex.props(styles.stepLink)}>
                                     <span {...stylex.props(styles.stepRef)}>
-                                      <HighlightText text={s.ref} query={needle} />
+                                      <HighlightText text={s.stage_name} query={needle} />
                                     </span>
                                     <span>
                                       <HighlightText text={s.step_name} query={needle} />
@@ -656,14 +604,16 @@ export function PoliciesPage({ projectId, at, policy }: { projectId: string; at:
   const version = page?.workflow_version
   const staged = page ? stagedIndicatorOf(page.staged) : null
   return (
+    <RefLinks.Provider value={refHrefOf(projectId, at, loaded.status === 'ready' ? loaded.data : null)}>
     <Shell
       title="Policies"
       version={version}
       aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.policies(projectId)} currentPage="policies" staged={staged} />}
     >
       <Loading loaded={loaded}>
-        {(ready) => <PoliciesContent projectId={projectId} at={at} selectedPolicy={policy} page={ready} />}
+        {(ready) => <PoliciesContent projectId={projectId} at={at} selected={policy} page={ready} />}
       </Loading>
     </Shell>
+    </RefLinks.Provider>
   )
 }

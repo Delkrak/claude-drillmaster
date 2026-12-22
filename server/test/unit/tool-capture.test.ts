@@ -3,12 +3,11 @@ import type { DrillmasterEvent, WorkTrace } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { applyWorkflowOps } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { WorkflowDocument } from '../../src/core/workflow.js'
-import { WORKFLOW_3 } from '../helpers.js'
+import { WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const TESTS_CAPTURE = { name: 'tests', command: 'npm (run )?test', keep: '|~ `^# (tests|pass|fail) ` | pattern `# <what> <count>`' }
-const WITH_CAPTURE = migrateWorkflow({ ...WORKFLOW_3, tool_captures: [TESTS_CAPTURE] })
+const WITH_CAPTURE = testWorkflow({ ...WORKFLOW_3, tool_captures: [TESTS_CAPTURE] })
 const at = '2026-11-09T10:00:00Z'
 const events = [{ id: 'e0', at, type: 'project_initialized', dir: '/p', workflow: WITH_CAPTURE }] as DrillmasterEvent[]
 const NODE_TEST = ['ok 1 - header', 'not ok 2 - quotes', '# tests 2', '# pass 1', '# fail 1', 'password=hunter2', ''].join('\n')

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { placeItem, type PlacedItem } from '../../src/core/placement.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
+import { testWorkflow } from '../helpers.js'
 
 // Round 33, T2: where an open work item goes when it moves to the newest workflow version (D2).
 
@@ -10,7 +10,7 @@ type StepSpec = string | { name: string; if?: string; gate?: 'self' | 'drillmast
 
 /** A workflow of these stages, each a list of steps; a step's GUID is its name. */
 function workflowOf(version: string, stages: StepSpec[][], labels: string[] = []): WorkflowDocument {
-  return migrateWorkflow({
+  return testWorkflow({
     version,
     objective: { text: 'o', measures: [] },
     stages: stages.map((steps, index) => ({
@@ -20,7 +20,7 @@ function workflowOf(version: string, stages: StepSpec[][], labels: string[] = []
       purpose: 'p',
       steps: steps.map((spec, at) => {
         const step = typeof spec === 'string' ? { name: spec } : spec
-        return { guid: step.name, n: at + 1, name: step.name, instruction: 'i', gate: step.gate ?? 'self', rules: [], report: [], ...(step.if ? { if: step.if } : {}) }
+        return { guid: step.name, n: at + 1, name: step.name, instruction: 'i', gate: step.gate ?? 'self', report: [], ...(step.if ? { if: step.if } : {}) }
       }),
     })),
     policies: [],
@@ -53,7 +53,7 @@ describe('placeItem (round 33, D2)', () => {
 
   it('keeps the item on a changed step: the step is the same step, by GUID', () => {
     const from = workflowOf('1.0.0', [['a', 'b']])
-    const to = migrateWorkflow({ ...from, version: '1.1.0', stages: [{ ...from.stages[0]!, steps: from.stages[0]!.steps.map((step) => (step.guid === 'b' ? { ...step, instruction: 'new text' } : step)) }] })
+    const to = testWorkflow({ ...from, version: '1.1.0', stages: [{ ...from.stages[0]!, steps: from.stages[0]!.steps.map((step) => (step.guid === 'b' ? { ...step, instruction: 'new text' } : step)) }] })
     expect(placeItem(from, to, item(1, 2, ['a']))).toMatchObject({ stage: 1, step: 2, step_guid: 'b', passed_step_guids: ['a'] })
   })
 

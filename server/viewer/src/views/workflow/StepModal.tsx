@@ -112,20 +112,6 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.sm,
   },
-  stepNum: {
-    fontFamily: font.mono,
-    fontSize: font.sizeXs,
-    fontWeight: font.weightHeavy,
-    color: colors.line,
-    backgroundColor: colors.surface,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: '4px',
-    paddingInline: '6px',
-    paddingBlock: '1px',
-    fontVariantNumeric: 'tabular-nums',
-  },
   title: {
     margin: 0,
     fontSize: '18px',
@@ -244,7 +230,7 @@ export function StepModal({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={`${stage.n}.${step.n} ${step.name}`}
+        aria-label={step.name}
         data-testid="step-popup"
         onClick={(event) => event.stopPropagation()}
         {...stylex.props(styles.dialog)}
@@ -253,7 +239,7 @@ export function StepModal({
           <div {...stylex.props(styles.headTop)}>
             <p {...stylex.props(styles.eyebrow)}>
               {workItem ? `${workItem.issue} · ` : ''}
-              {String(stage.n).padStart(2, '0')} · {stage.name}
+              {stage.name}
             </p>
             {prev ? (
               <button
@@ -278,9 +264,6 @@ export function StepModal({
           </div>
           <div {...stylex.props(styles.titleRow)}>
             <GateStop kind={kind} size={18} />
-            <span {...stylex.props(styles.stepNum)}>
-              {stage.n}.{step.n}
-            </span>
             <h2 {...stylex.props(styles.title)}>{step.name}</h2>
             {conditionLabel && <ConditionTags tokens={tokenizeConditionString(conditionLabel)} tip={conditionTip} size="md" />}
           </div>

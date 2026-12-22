@@ -24,9 +24,8 @@
           {
             "n": 1,
             "name": "write the code and its test",
-            "instruction": "Write the function, and a test for it under test/. Run npm test until it is green.",
+            "instruction": "Write the function, and a test for it under test/. Run npm test until it is green. Follow {{rule test green}}.",
             "gate": "self",
-            "rules": ["test 1.1"],
             "report": ["the test output"]
           }
         ]
@@ -39,37 +38,34 @@
           {
             "n": 1,
             "name": "push a branch",
-            "instruction": "Commit the change on a branch named issue-<number>, and push the branch to origin.",
+            "instruction": "Commit the change on a branch named issue-<number>, and push the branch to origin. Follow {{rule git pushed}}.",
             "gate": "self",
-            "rules": ["git 1.1"],
             "report": ["the branch name"]
           },
           {
             "n": 2,
             "name": "Owner review",
-            "instruction": "Show Owner the branch: what changed, and how it was tested. Then ask Owner to approve it.",
+            "instruction": "Show Owner the branch: what changed, and how it was tested. Then ask Owner to approve it. Follow {{rule test green}} and {{rule git pushed}}.",
             "gate": "owner",
-            "rules": ["test 1.1", "git 1.1"],
             "report": ["what Owner should look at"]
           },
           {
             "n": 3,
             "name": "merge",
-            "instruction": "Merge the branch into main, and push main to origin.",
+            "instruction": "Merge the branch into main, and push main to origin. Follow {{rule git merged}}.",
             "gate": "self",
-            "rules": ["git 1.2"],
             "report": ["the merge commit"]
           }
         ]
       }
     ],
     "policies": [
-      { "name": "test", "rules": [{ "id": "1.1", "rule": "every new function has a test under test/, and npm test passes", "verified_by": "the npm test output" }] },
+      { "name": "test", "rules": [{ "name": "green", "rule": "every new function has a test under test/, and npm test passes", "verified_by": "the npm test output" }] },
       {
         "name": "git",
         "rules": [
-          { "id": "1.1", "rule": "the change is on its own branch, pushed to origin", "verified_by": "git log origin/<branch>" },
-          { "id": "1.2", "rule": "main on origin holds the change", "verified_by": "git log origin/main" }
+          { "name": "pushed", "rule": "the change is on its own branch, pushed to origin", "verified_by": "git log origin/<branch>" },
+          { "name": "merged", "rule": "main on origin holds the change", "verified_by": "git log origin/main" }
         ]
       }
     ],

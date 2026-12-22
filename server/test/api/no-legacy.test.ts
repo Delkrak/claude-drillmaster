@@ -48,13 +48,12 @@ const oldLog = convertLog(writtenLog)
 const LEGACY_KEYS = /"(experiments?|experiment_reflections|experiment_problem|findings|decisions|problems|ungrouped|placed_why|after_delivery|old|outcome|hypothesis|baseline_sd)"/
 
 describe('a log from before 0.24 shows nothing 0.24 no longer has (issue #66)', () => {
-  it('withdraws the hand-in that planned an experiment: it asks Owner nothing, and a late decision on it is ignored', () => {
+  it('stages nothing of before 0.31, asks Owner nothing about it, and ignores a late decision on it', () => {
     const state = foldState(oldLog)
-    expect(state.staged!.hand_in).toBeNull()
-    expect(state.staged!.changes).toHaveLength(1)
+    expect(state.staged).toBeNull()
     expect(pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')).toEqual([])
     const decided = foldState([...oldLog, { id: 'old_yes', at: later(5), type: 'stage_decided', base: 'old_hand_in', hand_in: 1, approved: true, by: 'owner', via: 'chat', quote: 'yes' } as DrillmasterEvent])
-    expect(decided.staged!.hand_in).toBeNull()
+    expect(decided.staged).toBeNull()
     expect(decided.handIns).toBe(1)
   })
 
@@ -113,17 +112,17 @@ describe('the tools on a log from before 0.24 (issue #66)', () => {
     return { ports, app: new Drillmaster(ports) }
   }
 
-  it('loads it, applies the staged change it left once handed in again, and writes no legacy field', async () => {
+  it('loads it, applies a change on it, and writes no legacy field', async () => {
     const { app, ports } = await project()
     // As the app reads it, Agent's old post mortem has no experiment reflections, in either shape.
     const timeline = workItemView(await app.events(DIR), firstItem!)!.timeline
     expect(timeline.filter((event) => event.type === 'post_mortem_written')).toHaveLength(2)
     expect(JSON.stringify(timeline)).not.toMatch(LEGACY_KEYS)
-    const applied = await stageAndApply(app, ports.reviewer, DIR, [{ change: 'say more in step 1.1', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run the tests, and say what they cover.' }] }], { sessionId: SESSION })
+    const applied = await stageAndApply(app, ports.reviewer, DIR, [{ change: 'say more at capture', ops: [{ op: 'change_step', step: '"capture" "write down what is wrong or wanted"', instruction: 'Say what is wrong, and what should happen.' }] }], { sessionId: SESSION })
     expect(applied.isError).toBeUndefined()
     const events = await app.events(DIR)
     const changed = events.filter((event) => event.type === 'workflow_changed').at(-1)!
-    expect(changed.type === 'workflow_changed' && changed.staged?.changes.map((change) => change.change)).toEqual(['end the old experiment', 'say more in step 1.1'])
+    expect(changed.type === 'workflow_changed' && changed.staged?.changes.map((change) => change.change)).toEqual(['say more at capture'])
     expect(projectView('p', events)!.workflow).not.toHaveProperty('experiments')
     expect(events.find((event) => event.type === 'stage_handed_in' && event.id !== 'old_hand_in')).not.toHaveProperty('experiment')
     const retro = await app.callTool(DIR, 'workflow_retrospective', {})

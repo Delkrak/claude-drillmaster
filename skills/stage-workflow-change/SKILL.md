@@ -26,7 +26,7 @@ what matters. Names, references and values stay plain.
 
 1. **See where it stands:** `workflow_stage({action: "show"})`. There is one staged change per
    project, shared by every machine: carry on with it. Read the part Owner talks about with
-   `workflow_get` or `workflow_find` (`step 1.1`, `rule pr 1.1`), so a change names what it changes.
+   `workflow_get` or `workflow_find` (`step build "run the tests"`, `rule pr described`), so a change names what it changes.
 2. **Stage each change to the Drillmaster workflow as Owner asks for it:**
    `workflow_stage({action: "add", change, purpose, ops})`.
    - **Owner's yes comes first.** Drillmaster stages a change (and patches or removes one) only
@@ -49,8 +49,19 @@ what matters. Names, references and values stay plain.
      - When the project's ticket keys aren't `KEE-2132`, `#12` or `owner/repo#12`,
        `set_key_pattern` sets the project's own key format.
      - A step text can require a redo of earlier steps in a case, in plain words: "If Owner asks
-       for a change, redo step 1.1." Agent then gets the `work_item_redo` call with the step, and
+       for a change, redo {{step build "run the tests"}}." Agent then gets the `work_item_redo` call with the step, and
        a Drillmaster gate rejects when the redo was not done.
+
+   - **References.** Every stage, step, policy and rule has a name, and every text of the workflow
+     names one as `{{stage build}}`, `{{step build "run the tests"}}`, `{{rule pr described}}` or
+     `{{policy pr}}`: a name with a space goes in quotes. The reference follows its part when that is
+     renamed or moved. Write `\{{` for braces that are no reference.
+   - **A step's text decides which rules its gate checks:** the rules it references, and each rule
+     of a policy it references with `{{policy pr}}`. There is no separate list of rules.
+   - **A policy says what must be true, and contains no process.** The step gives the order of work
+     and references the rules. When Owner's idea mixes them, propose a rule and a step.
+   - A reference can name a part that a later change adds. The hand-in is refused while a reference
+     names nothing or a removed part, or while no step uses a rule. `show` lists what is left to fix.
 
    Each open work item moves to the new version as soon as it is applied, and stays at its step.
    Drillmaster queues no redo because of a change. To tell open work items which earlier steps they

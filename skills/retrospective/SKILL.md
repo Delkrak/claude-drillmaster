@@ -37,7 +37,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    - each version applied since: `workflow_get({version})`, and `{view: "measures", versions: [v]}`;
    - rejections by rule, then their whys: `{retro_items, kinds: ["gate_verdict"], accepted: false,
      view: "counts", count_by: "rule"}`, then the same in `view: "records"`;
-   - what Agent handed in at a step: `{kinds: ["gate_submitted"], items: [k], steps: ["1.2"]}`;
+   - what Agent handed in at a step: `{kinds: ["gate_submitted"], items: [k], steps: ["build \"run the tests\""]}`;
    - skips and their whys: `{retro, kinds: ["skip"]}`;
    - Owner's words: `{retro, kinds: ["owner_words"], roles: ["input"], after_delivery: false,
      view: "counts", count_by: "item"}`, the words with `view: "records"`, corrections after
@@ -58,7 +58,7 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    - labels Drillmaster disagreed with: `{retro, kinds: ["labels"], accepted: false}`;
    - stops, take-overs and refused take-ups: `{retro, kinds: ["holding"]}`;
    - a conversation: `{sessions: [s], kinds: ["owner_words", "agent_message"], from, to}`. Say what you see and why, ask what you need to know, and propose changes to the
-   workflow, each naming what it is about (`step 1.2`, `rule pr 1.1`, ...). A proposal that names
+   workflow, each naming what it is about (`step build "run the tests"`, `rule pr described`, ...). A proposal that names
    a `tool` is feedback on Drillmaster itself, which the workflow can't change. Stage nothing,
    and call no `workflow_stage` here.
 4. **Record your analysis and proposals** once the talk is done:

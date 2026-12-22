@@ -1,15 +1,13 @@
 import { conditionInWords, labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
-import { stepGuidAt } from './refs.js'
-import { z } from 'zod'
+import { policiesInOrder, readable, ruleName, rulesOfStep, stageRef, stepGuidAt, stepName, stepRef, writeNames } from './refs.js'
 import { pendingOwnerQuestions } from './questions.js'
-import { levelOfOps, WorkflowOp } from './retro.js'
 import { applyStagedChanges, handInVersion, stagedAskEffect } from './stage.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
-import { stepUnchanged } from './updates.js'
+import { movedSteps, stepUnchanged } from './updates.js'
 import { BUILT_IN_STEP, firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
-import { findRule, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
+import { MIGRATION_STAGE_GUID, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 export interface WorkItemRef {
   work_item_id: string
@@ -35,7 +33,7 @@ export interface StepProcess {
   /** The labels its stage's and its own `if` name, which tell whether it applies. */
   labels: { name: string; description: string }[]
   /** Its rules in full. */
-  rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
+  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string }[]
 }
 
 export interface WorkflowPageStep {
@@ -58,8 +56,10 @@ export interface WorkflowPageStep {
 /** A step of the workflow after the staged change, marked by how the staged change made it. */
 export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_here' | 'marks' | 'reviews'> {
   mark: 'new' | 'changed' | 'moved' | null
-  /** Where a moved or changed step was, as a step number. */
+  /** How a step was named, when it has another name now. */
   was_at: string | null
+  /** Its place in its stage before the staged change, which a removed step is drawn by. */
+  was_n: number | null
   /** A changed step's process as it is now. */
   was: (StepProcess & { name: string }) | null
 }
@@ -89,14 +89,27 @@ export interface AfterStage {
   was: { name: string; purpose: string; when: string | null } | null
   steps: AfterStep[]
   /** The steps the staged change takes out of this stage, as they are now. */
-  removed: { ref: string; name: string }[]
+  removed: RemovedStep[]
+}
+
+/** A step the staged change takes out: `n` is its place in its stage, which is not shown. */
+export interface RemovedStep {
+  ref: string
+  name: string
+  n: number
+}
+
+/** What a reference in a text names. */
+export interface RefLink {
+  kind: 'stage' | 'step' | 'rule' | 'policy'
+  guid: string
 }
 
 /** A stage the staged change takes out, as it is now, with its steps. */
 export interface RemovedStage {
   n: number
   name: string
-  steps: { ref: string; name: string }[]
+  steps: RemovedStep[]
 }
 
 /** The staged change, as the band at the top of the page names it. */
@@ -143,7 +156,7 @@ export interface WorkflowPageStage {
 
 export interface WorkflowPagePolicyRule {
   guid: string
-  id: string
+  name: string
   ref: string
   rule: string
   verified_by: string
@@ -161,6 +174,8 @@ export interface WorkflowPage {
   workflow_version: string
   stages: WorkflowPageStage[]
   policies: WorkflowPagePolicy[]
+  /** What each reference in a text of the workflow is to, now and after the staged change. */
+  links: Record<string, RefLink>
   delivered: number
   /** Work items Owner had abandoned (issue #44): closed early, at no step. */
   abandoned: number
@@ -200,10 +215,7 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
     skippable: step.skippable ?? null,
     when: conditionTextInWords(step.if),
     labels: [...new Set([stage.if, step.if].flatMap((condition) => (condition ? labelsOf(parseCondition(condition)) : [])))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? '' })),
-    rules: step.rules.map((ref) => {
-      const rule = findRule(workflow, ref)
-      return rule ? { ref, policy: rule.policy, id: rule.id, rule: rule.rule, verified_by: rule.verified_by } : { ref, policy: ref.split(' ')[0] ?? ref, id: ref.split(' ')[1] ?? '', rule: '(no such rule)', verified_by: '' }
-    }),
+    rules: rulesOfStep(workflow, step),
   }
 }
 
@@ -212,41 +224,60 @@ const capturesOf = (workflow: WorkflowDocument) => workflow.tool_captures.map(({
 const workflowMeasuresOf = (workflow: WorkflowDocument): WorkflowPageMeasure[] =>
   workflow.measures.map(({ name, short, color, definition, show }) => ({ name, short, color, definition, show }))
 
+/** The policies in the order the steps use them, each rule with its steps (round 35, D8): without the rules no step uses. The migration step uses none. */
 function policiesOf(workflow: WorkflowDocument): WorkflowPagePolicy[] {
-  const stepsByRuleRef = new Map<string, WorkflowPagePolicyRule['steps']>()
-  for (const stage of workflow.stages) {
-    for (const step of stage.steps) {
-      const entry = { ref: `${stage.n}.${step.n}`, step_guid: step.guid, stage_n: stage.n, step_n: step.n, stage_name: stage.name, step_name: step.name }
-      for (const ref of step.rules) {
-        const list = stepsByRuleRef.get(ref) ?? []
-        list.push(entry)
-        stepsByRuleRef.set(ref, list)
-      }
-    }
-  }
-  return workflow.policies.map((policy) => ({
-    guid: policy.guid,
-    name: policy.name,
-    rules: policy.rules.map((rule) => {
-      const ref = `${policy.name} ${rule.id}`
-      return {
-        guid: rule.guid,
-        id: rule.id,
-        ref,
-        rule: rule.rule,
-        verified_by: rule.verified_by,
-        steps: stepsByRuleRef.get(ref) ?? [],
-      }
-    }),
-  }))
+  const steps = workflow.stages
+    .filter((stage) => stage.guid !== MIGRATION_STAGE_GUID)
+    .flatMap((stage) =>
+      stage.steps.map((step) => ({
+        rules: new Set(rulesOfStep(workflow, step).map((rule) => rule.guid)),
+        entry: { ref: stepName(workflow, stage.n, step.n), step_guid: step.guid, stage_n: stage.n, step_n: step.n, stage_name: stage.name, step_name: step.name },
+      })),
+    )
+  const { policies, used } = policiesInOrder(workflow)
+  return policies
+    .map((policy) => ({
+      guid: policy.guid,
+      name: policy.name,
+      rules: policy.rules
+        .filter((rule) => used.has(rule.guid))
+        .map((rule) => ({
+          guid: rule.guid,
+          name: rule.name,
+          ref: ruleName(policy, rule),
+          rule: rule.rule,
+          verified_by: rule.verified_by,
+          steps: steps.filter((step) => step.rules.has(rule.guid)).map((step) => step.entry),
+        })),
+    }))
+    .filter((policy) => policy.rules.length)
+}
+
+/** Each part a text can refer to, by how the reference is written (round 35, D21). A rule no step uses is on no page. */
+function linksOf(workflow: WorkflowDocument): Record<string, RefLink> {
+  const { policies, used } = policiesInOrder(workflow)
+  return Object.fromEntries([
+    ...workflow.stages.flatMap((stage): [string, RefLink][] => [
+      [stageRef(stage), { kind: 'stage', guid: stage.guid }],
+      ...stage.steps.map((step): [string, RefLink] => [stepRef(workflow, { stage: stage.n, step: step.n }), { kind: 'step', guid: step.guid }]),
+    ]),
+    ...policies
+      .filter((policy) => policy.rules.some((rule) => used.has(rule.guid)))
+      .flatMap((policy): [string, RefLink][] => [
+        [`policy ${writeNames(policy.name)}`, { kind: 'policy', guid: policy.guid }],
+        ...policy.rules.filter((rule) => used.has(rule.guid)).map((rule): [string, RefLink] => [`rule ${ruleName(policy, rule)}`, { kind: 'rule', guid: rule.guid }]),
+      ]),
+  ])
 }
 
 function stepsOf(workflow: WorkflowDocument) {
-  return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: `${stage.n}.${step.n}` })))
+  return workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, ref: stepName(workflow, stage.n, step.n) })))
 }
 
 /** The workflow after the staged change, each stage, step and measure marked against the workflow it is staged on. */
-function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable<WorkflowPage['after']> {
+function afterView(storedBase: WorkflowDocument, storedAfter: WorkflowDocument): NonNullable<WorkflowPage['after']> {
+  const [base, after] = [readable(storedBase), readable(storedAfter)]
+  const moved = movedSteps(base, after)
   const before = stepsOf(base)
   const afterSteps = new Set(stepsOf(after).map(({ step }) => step.guid))
   const baseMeasures = workflowMeasuresOf(base)
@@ -270,10 +301,11 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
     key_pattern: after.key_pattern ?? null,
     removed_stages: base.stages
       .filter((stage) => !after.stages.some((candidate) => candidate.guid === stage.guid))
-      .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: `${stage.n}.${step.n}`, name: step.name })) })),
+      .map((stage) => ({ n: stage.n, name: stage.name, steps: stage.steps.map((step) => ({ ref: stepName(base, stage.n, step.n), name: step.name, n: step.n })) })),
     stages: after.stages.map((stage) => {
       const earlierStage = base.stages.find((candidate) => candidate.guid === stage.guid)
-      const stageMark = !earlierStage ? 'new' : earlierStage.name !== stage.name || earlierStage.purpose !== stage.purpose || earlierStage.if !== stage.if ? 'changed' : null
+      const [storedEarlier, stored] = [storedBase, storedAfter].map((workflow) => workflow.stages.find((candidate) => candidate.guid === stage.guid))
+      const stageMark = !earlierStage ? 'new' : earlierStage.name !== stage.name || storedEarlier!.purpose !== stored!.purpose || earlierStage.if !== stage.if ? 'changed' : null
       return {
         n: stage.n,
         guid: stage.guid,
@@ -283,11 +315,10 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
         when: conditionTextInWords(stage.if),
         mark: stageMark,
         was: stageMark === 'changed' && earlierStage ? { name: earlierStage.name, purpose: earlierStage.purpose, when: conditionTextInWords(earlierStage.if) } : null,
-        removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: `${earlierStage.n}.${step.n}`, name: step.name })) : [],
+        removed: earlierStage ? earlierStage.steps.filter((step) => !afterSteps.has(step.guid)).map((step) => ({ ref: stepName(base, earlierStage.n, step.n), name: step.name, n: step.n })) : [],
         steps: stage.steps.map((step): AfterStep => {
           const earlier = before.find((candidate) => candidate.step.guid === step.guid)
-          const ref = `${stage.n}.${step.n}`
-          const changed = earlier !== undefined && !stepUnchanged(base, after, step.guid)
+          const changed = earlier !== undefined && !stepUnchanged(storedBase, storedAfter, step.guid)
           return {
             n: step.n,
             guid: step.guid,
@@ -297,8 +328,9 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
             when: conditionTextInWords(step.if),
             alternative: alternativeOf(after, step.if),
             process: processOf(after, stage, step),
-            mark: !earlier ? 'new' : changed ? 'changed' : earlier.ref !== ref ? 'moved' : null,
-            was_at: earlier && earlier.ref !== ref ? earlier.ref : null,
+            mark: !earlier ? 'new' : changed ? 'changed' : moved.has(step.guid) ? 'moved' : null,
+            was_at: earlier && earlier.stage.guid !== stage.guid ? earlier.stage.name : null,
+            was_n: earlier ? earlier.step.n : null,
             was: changed ? { name: earlier.step.name, ...processOf(base, earlier.stage, earlier.step) } : null,
           }
         }),
@@ -308,10 +340,10 @@ function afterView(base: WorkflowDocument, after: WorkflowDocument): NonNullable
 }
 
 /** The band and the after view of the staged change, if something is staged. */
-function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'> {
+function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after' | 'links'> {
   const staged = state.staged
   const workflow = state.workflow
-  if (!staged || !workflow) return { staged: null, after: null }
+  if (!staged || !workflow) return { staged: null, after: null, links: {} }
   const base = findVersion(state, staged.base_version) ?? workflow
   let applied: ReturnType<typeof applyStagedChanges> | undefined
   let problem: string | null = null
@@ -333,10 +365,7 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
         n: index + 1,
         change: change.change,
         purpose: change.purpose,
-        level: (() => {
-          const ops = z.array(WorkflowOp).safeParse(change.ops)
-          return ops.success ? levelOfOps(ops.data) : '?'
-        })(),
+        level: applied?.effects[index]?.level ?? '?',
       })),
       hand_in: handIn
         ? { n: handIn.n, version: handInVersion(state) ?? null, review: handIn.review, decided: handIn.decided, waiting_for_owner: waiting }
@@ -344,6 +373,7 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
       note: staged.note ?? null,
     },
     after: applied ? afterView(base, applied.workflow) : null,
+    links: applied ? linksOf(readable(applied.workflow)) : {},
   }
 }
 
@@ -365,7 +395,7 @@ const conditionTextInWords = (condition: string | undefined) => (condition ? con
 export function workflowPageView(events: readonly DrillmasterEvent[], at?: string): WorkflowPage | undefined {
   const eventsUntilAt = at ? events.filter((event) => event.at <= at) : events
   const state = foldState(eventsUntilAt)
-  const workflow = state.workflow
+  const workflow = state.workflow && readable(state.workflow)
   if (!workflow) return undefined
 
   const stages: WorkflowPageStage[] = workflow.stages.map((stage) => ({
@@ -488,6 +518,7 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     for (const step of stage.steps) inKeyOrder(step.marks)
   }
 
+  const staged = stagedViews(state)
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     workflow_version: workflow.version,
@@ -502,7 +533,8 @@ export function workflowPageView(events: readonly DrillmasterEvent[], at?: strin
     no_step: inKeyOrder(noStep),
     tool_captures: capturesOf(workflow),
     key_pattern: workflow.key_pattern ?? null,
-    ...stagedViews(state),
+    ...staged,
+    links: { ...staged.links, ...linksOf(workflow) },
     asked: askedBand(state),
   }
 }

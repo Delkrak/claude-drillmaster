@@ -21,8 +21,8 @@ const tool = async (name: string, args: unknown) => {
 const hook = (event: string, payload: Record<string, unknown>) => post(`/hooks/${event}`, { project: PROJECT, payload: { session_id: SESSION, ...payload } })
 const state = async () => (await (await fetch(`${server.url}/state?project=${encodeURIComponent(PROJECT)}`)).json()) as any
 
-const testRule = { id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }
-const BUILD_STAGE = { op: 'add_stage', name: 'build', purpose: 'the change works', steps: [{ name: 'run the tests', instruction: 'Run npm test and fix what is red.', gate: 'self', rules: ['test 1.1'], report: ['test result'] }] }
+const testRule = { name: 'green', rule: 'the tests run green before a PR', verified_by: 'the test output' }
+const BUILD_STAGE = { op: 'add_stage', name: 'build', purpose: 'the change works', steps: [{ name: 'run the tests', instruction: 'Run npm test and fix what is red. Follow {{rule test green}}.', gate: 'self', report: ['test result'] }] }
 const OWNER_FRICTION = { name: 'owner friction', short: 'OF', color: 'orange', definition: 'Owner had to correct or add to the work.', show: true }
 
 beforeAll(async () => {
@@ -71,8 +71,8 @@ describe('the improvement loop', () => {
     // Workflow 0.0.0 has no stages: its built-in step 0.1 is the gate to pass before delivery.
     expect((await tool('work_item_report', { token, action: 'deliver' })).value).toMatch(/Every work gate must pass/)
     expect((await tool('work_item_gate', { token, step: '0.1', text: 'CSV export, tests green' })).value).toMatchObject({ verdict: 'accepted', done: true })
-    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step 1.1'], text: 'x' }], change: [] } })
-    expect(unknownRef.value).toBe('There is no step 1.1 in workflow 0.0.0.')
+    const unknownRef = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [{ refs: ['step build "run the tests"'], text: 'x' }], change: [] } })
+    expect(unknownRef.value).toBe('There is no step build "run the tests" in workflow 0.0.0. It has no stages: its one step is the built-in step 0.1.')
     // Experiment reflections went with the experiments (issue #66): sent by an older Agent, they are refused with the fix.
     const reflections = await tool('work_item_report', { token, action: 'deliver', post_mortem: { keep: [], change: [], experiment_reflections: [] } })
     expect(reflections.value).toMatch(/post_mortem is \{keep, change\}; drop experiment_reflections\./)
@@ -186,17 +186,17 @@ describe('the improvement loop', () => {
     expect(changed.workflow.experiments).toEqual([])
     expect((await tool('workflow_get', {})).value.scoreboard).toMatchObject({ version: '1.0.0', note: 'Owner stops asking for the tests', delivered: [] })
     expect((await tool('workflow_stage', { action: 'apply' })).value).toMatch(/Nothing is staged/)
-    const stage = await tool('workflow_get', { stage: 1 })
-    expect(stage.value.steps[0]).toMatchObject({ n: '1.1', name: 'run the tests', instruction: 'Run npm test and fix what is red.', gate: 'self' })
+    const stage = await tool('workflow_get', { stage: 'build' })
+    expect(stage.value.steps[0]).toMatchObject({ step: 'build "run the tests"', name: 'run the tests', instruction: expect.stringMatching(/^Run npm test and fix what is red\./), gate: 'self' })
     expect((await tool('workflow_get', { version: '0.0.0', full: true })).value.workflow.stages).toEqual([])
     expect((await tool('workflow_get', { version: 0, full: true })).value.workflow.stages).toEqual([])
   })
 
   it('starts the next work item on the new workflow', async () => {
     const next = await tool('work_item_report', { action: 'start', key: '#3', title: 'the work item under test' })
-    expect(next.value).toMatchObject({ stage: 1, step: 1, workflow_version: '1.0.0' })
-    expect(next.text).toContain('## Work step 1.1: run the tests')
+    expect(next.value).toMatchObject({ stage: 'build', step: 'build "run the tests"', workflow_version: '1.0.0' })
+    expect(next.text).toContain('## Work step run the tests')
     expect(next.text).toContain('Run npm test and fix what is red.')
-    expect(next.text).toContain('`test 1.1`: the tests run green before a PR. Verified by: the test output.')
+    expect(next.text).toContain('`test green`: the tests run green before a PR. Verified by: the test output.')
   })
 })

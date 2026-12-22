@@ -33,7 +33,6 @@ export interface TimelineEntry {
   /** 'sand' only when something was refused, sent back, failed, or waits on / came from Owner rejection. */
   tone: 'neutral' | 'sand'
   stepRef: string | null
-  stepName: string | null
   summary: string
   tokens: number
   chars: number
@@ -168,12 +167,11 @@ function fieldBreakdownOf(fields: readonly [string, unknown][]): FieldTokenBreak
 
 function formatPosition(pos: unknown): string | null {
   if (!pos || typeof pos !== 'object') return null
-  const { stage, step } = pos as { stage?: number | null; step?: number | null }
-  if (typeof stage === 'number' && typeof step === 'number') return `${stage}.${step}`
-  return null
+  const { step } = pos as { step?: string | null }
+  return typeof step === 'string' ? step : null
 }
 
-/** Steps as a redo or goto names them ({stage, step}), as "1.2". */
+/** The steps a redo or goto names, each as a text refers to it: `build "write tests"`. */
 function stepRefsOf(raw: unknown): string[] {
   return asArray<unknown>(raw).flatMap((entry) => {
     const ref = formatPosition(entry)
@@ -481,10 +479,10 @@ function describeEvent(event: WorkItemTimelineEvent): {
     }
 
     case 'work_item_resumed': {
-      const stageGuids = asArray<string>(event.stage_guids)
+      const stages = asArray<string>(event.stages)
       const tookOverFrom = asString(event.took_over_from)
       const items: { key: string; value: string; tone?: 'sand' }[] = [
-        { key: 'scope', value: stageGuids.length > 0 ? `${stageGuids.length} stages` : 'all remaining stages' },
+        { key: 'scope', value: stages.length > 0 ? stages.join(', ') : 'all remaining stages' },
       ]
       if (tookOverFrom) items.push({ key: 'took over from', value: tookOverFrom, tone: 'sand' })
       blocks.push({ kind: 'kv', label: 'resumed', items })
@@ -568,12 +566,12 @@ function describeEvent(event: WorkItemTimelineEvent): {
       ]
       if (resumesAt) meta.push({ key: event.own_step_removed === true ? 'goes on at' : 'at step', value: resumesAt, tone: event.own_step_removed === true ? 'sand' : undefined })
       if (event.own_step_removed === true) meta.push({ key: 'own step', value: 'removed by the new version: the item goes on at the first step after its last completed step that it has not done', tone: 'sand' })
-      const withdrawn = (event.withdrawn_gate ?? event.withdrawn_skip) as { stage?: number; step?: number } | undefined
+      const withdrawn = (event.withdrawn_gate ?? event.withdrawn_skip) as { step?: string } | undefined
       const withdrawnAt = formatPosition(withdrawn)
       if (withdrawnAt) meta.push({ key: 'withdrawn', value: `the ${event.withdrawn_gate ? 'hand-in' : 'skip'} of step ${withdrawnAt} (not rejected)` })
       blocks.push({ kind: 'kv', label: 'upgrade', items: meta })
-      const skipped = asArray<{ stage: number; step: number; why: string }>(event.skipped_by_condition)
-      if (skipped.length) blocks.push({ kind: 'list', label: 'skipped by condition', items: skipped.map((skip) => ({ heading: `step ${skip.stage}.${skip.step}`, text: skip.why })) })
+      const skipped = asArray<{ step: string; why: string }>(event.skipped_by_condition)
+      if (skipped.length) blocks.push({ kind: 'list', label: 'skipped by condition', items: skipped.map((skip) => ({ heading: `step ${skip.step}`, text: skip.why })) })
       return {
         category: 'lifecycle',
         badge: 'upgraded',
@@ -889,12 +887,10 @@ export function buildTimeline(
   events: readonly WorkItemTimelineEvent[],
   options?: {
     at?: string | null
-    stepNames?: ReadonlyMap<string, string>
     startLabelRecords?: readonly ItemLabelRecord[]
   },
 ): TimelineSummary {
   const at = options?.at ?? null
-  const stepNames = options?.stepNames
 
   const existingKeys = new Set(events.map((e) => `${e.type}@${e.at}`))
   const extraStartEvents = (options?.startLabelRecords ?? [])
@@ -930,14 +926,12 @@ export function buildTimeline(
     byCategory[described.category].count += 1
     byCategory[described.category].tokens += tokens
 
-    const stepRef = typeof event.stage === 'number' && typeof event.step === 'number' ? `${event.stage}.${event.step}` : null
-    const stepName = (event.step_guid && stepNames?.get(event.step_guid)) || (stepRef && stepNames?.get(stepRef)) || null
+    const stepRef = typeof event.step === 'string' ? event.step : null
 
     const searchText = [
       described.badge,
       described.summary,
       stepRef ?? '',
-      stepName ?? '',
       event.type,
       asString(event.tool) ?? '',
       asString(event.prompt) ?? '',
@@ -958,7 +952,6 @@ export function buildTimeline(
       badge: described.badge,
       tone: described.tone,
       stepRef,
-      stepName,
       summary: described.summary,
       tokens,
       chars,

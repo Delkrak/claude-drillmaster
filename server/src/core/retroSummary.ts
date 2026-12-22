@@ -1,10 +1,11 @@
+import { ruleNamesOf, stepNameOf, type Versions } from './refs.js'
 import { complaintsByTool } from './drillmasterPage.js'
 import type { DrillmasterEvent } from './events.js'
 import { measureDeliveredItems, rejectionsByRule, STEP_NOT_RECORDED } from './measures.js'
 import { ownerInputsOf } from './ownerInputs.js'
 import { scoreboardLines, scoreboardsOf, stepLabel } from './scoreboards.js'
 import type { ProjectState, WorkItemState } from './state.js'
-import { holdingOf, sessionsLastActive } from './work.js'
+import { holdingOf, sessionsLastActive, workflowOfWorkItem } from './work.js'
 
 /** How many entries each list of the summary shows; the rest are counted (issue #66). */
 export const SUMMARY_LIST_CAP = 30
@@ -24,7 +25,7 @@ function capped(lines: readonly string[]) {
   return lines.length > SUMMARY_LIST_CAP ? [...lines.slice(0, SUMMARY_LIST_CAP), `- and ${lines.length - SUMMARY_LIST_CAP} more`] : [...lines]
 }
 
-const stepOf = (stage: number | null, step: number | null) => (stage === null ? 'delivery' : `step ${stage}.${step}`)
+const stepOf = (versions: Versions, at: { stage: number | null; step: number | null }) => (at.stage === null ? 'delivery' : `step ${stepNameOf(versions, at)}`)
 
 /** An open item: stopped, or held by a session and when it was last active (issue #54). */
 function holdingNote(item: WorkItemState, lastActive: ReadonlyMap<string, string>) {
@@ -34,9 +35,9 @@ function holdingNote(item: WorkItemState, lastActive: ReadonlyMap<string, string
 }
 
 /** A stopped item: where and when, and why, or that its session left it without a stop. */
-function stoppedLine(item: WorkItemState) {
+function stoppedLine(state: ProjectState, item: WorkItemState) {
   const stopped = item.stopped!
-  const at = stopped.stage === null ? 'delivery' : `step ${stopped.stage}.${stopped.step}`
+  const at = stepOf([workflowOfWorkItem(state, item)], stopped)
   return `- ${item.issue} (${item.work_item_id}) at ${at}, ${stopped.implicit ? `left without a stop, ${stopped.at}` : stopped.at}: ${short(stopped.why)}`
 }
 
@@ -60,12 +61,12 @@ export function retroSummary(state: ProjectState, events: readonly DrillmasterEv
   const items = Object.values(state.workItems)
   const abandonedLines = items
     .filter((item) => item.status === 'abandoned' && since(item.abandoned!.at))
-    .map((item) => `- ${item.issue} (${item.work_item_id}) at ${stepOf(item.abandoned!.stage, item.abandoned!.step)}: ${short(item.abandoned!.why)}`)
+    .map((item) => `- ${item.issue} (${item.work_item_id}) at ${stepOf([workflowOfWorkItem(state, item)], item.abandoned!)}: ${short(item.abandoned!.why)}`)
   const open = items.filter((item) => item.status === 'active')
-  const stoppedLines = open.filter((item) => item.stopped && since(item.stopped.at)).map(stoppedLine)
+  const stoppedLines = open.filter((item) => item.stopped && since(item.stopped.at)).map((item) => stoppedLine(state, item))
   const lastActive = sessionsLastActive(events)
   const refusedTakeUps = events.filter((event) => event.type === 'take_up_refused' && since(event.at)).length
-  const openLines = open.map((item) => `- ${item.issue} (${item.work_item_id}) at ${stepOf(item.stage, item.step)}, on workflow ${item.workflow_version}${holdingNote(item, lastActive)}`)
+  const openLines = open.map((item) => `- ${item.issue} (${item.work_item_id}) at ${stepOf([workflowOfWorkItem(state, item)], item)}, on workflow ${item.workflow_version}${holdingNote(item, lastActive)}`)
 
   const rejectionsByStep = new Map<string, number>()
   for (const item of delivered) {
@@ -76,11 +77,11 @@ export function retroSummary(state: ProjectState, events: readonly DrillmasterEv
   }
   const byCount = <T extends [string, number]>(entries: T[]) => entries.sort((a, b) => b[1] - a[1])
   const stepRejectionLines = byCount([...rejectionsByStep.entries()]).map(([step, count]) => `- ${step}: ${count}`)
-  const ruleRejectionLines = byCount(Object.entries(rejectionsByRule(delivered))).map(([rule, count]) => `- rule ${rule}: ${count}`)
+  const ruleRejectionLines = byCount(Object.entries(rejectionsByRule(delivered))).map(([rule, count]) => `- rule ${ruleNamesOf(versionsNewestFirst, rule)}: ${count}`)
 
   const skips = new Map<string, { asked: number; accepted: number; declined: number }>()
   const skipOf = (stage: number, step: number, guid: string | undefined) => {
-    const label = guid ? stepLabel(versionsNewestFirst, workflow, guid) : `${stage}.${step}`
+    const label = guid ? stepLabel(versionsNewestFirst, workflow, guid) : stepNameOf(versionsNewestFirst, { stage, step })
     let counts = skips.get(label)
     if (!counts) skips.set(label, (counts = { asked: 0, accepted: 0, declined: 0 }))
     return counts

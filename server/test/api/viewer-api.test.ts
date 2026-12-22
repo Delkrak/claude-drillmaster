@@ -27,7 +27,7 @@ beforeAll(async () => {
   const token = started.agent_token
   await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'do #9' })
   await call({ token, action: 'report', kind: 'impediment', text: 'no fixtures' })
-  await call({ token, action: 'gate', step: '1.1', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' })
+  await call({ token, action: 'gate', step: 'build "run the tests"', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'green' }], text: 'green' })
 })
 afterAll(() => server.close())
 
@@ -68,9 +68,9 @@ describe('viewer API', () => {
     const status = (await app.callTool(DIR, 'work_item_status', { work_item_id: item.work_item_id })).structuredContent as Record<string, unknown>
     expect(status.working_seconds).toBe(page.working_seconds)
     expect(status.steps).toEqual([
-      { stage: '1', name: 'build', working_seconds: page.stages[0].working_seconds, tokens: 0, cost: 0 },
-      { step: '1.1', name: 'run the tests', working_seconds: first.working_seconds, tokens: 0, cost: 0 },
-      { step: '1.2', name: 'say what the pull request changes', working_seconds: second.working_seconds, tokens: 0, cost: 0 },
+      { stage: 'build', name: 'build', working_seconds: page.stages[0].working_seconds, tokens: 0, cost: 0 },
+      { step: 'build "run the tests"', name: 'run the tests', working_seconds: first.working_seconds, tokens: 0, cost: 0 },
+      { step: 'build "say what the pull request changes"', name: 'say what the pull request changes', working_seconds: second.working_seconds, tokens: 0, cost: 0 },
     ])
   })
 
@@ -86,7 +86,7 @@ describe('viewer API', () => {
   it("follows a component of the workflow by its GUID: its versions and what happened at it", async () => {
     const guid = WORKFLOW_3.stages[0]!.steps[0]!.guid
     const { body } = await get(`/api/projects/${ID}/history/${guid}`)
-    expect(body).toMatchObject({ kind: 'step', current: { ref: 'step 1.1', title: 'run the tests' } })
+    expect(body).toMatchObject({ kind: 'step', current: { ref: 'step build "run the tests"', title: 'run the tests' } })
     expect(body.versions.map((version: any) => [version.version, version.change])).toEqual([['3.0.0', 'added']])
     expect(body.activity.map((entry: any) => entry.text)).toEqual(['impediment: no fixtures', 'accepted by agent: Self check passed.'])
     expect((await get(`/api/projects/${ID}/history/nothing`)).status).toBe(404)
@@ -107,13 +107,13 @@ describe('viewer API', () => {
 
   it('gives every step its process and rules, and the workflow after a staged change, marked', async () => {
     expect((await get(`/api/projects/${ID}/workflow`)).body.stages[0].steps[0].process.rules).toEqual([
-      { ref: 'test 1.1', policy: 'test', id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' },
+      { ref: 'test green', policy: 'test', guid: expect.any(String), name: 'green', rule: 'the tests run green before a PR', verified_by: 'the test output' },
     ])
     await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'change the workflow so' })
-    await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'test twice', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] })
+    await app.callTool(DIR, 'workflow_stage', { action: 'add', change: 'test twice', purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }] })
     const page = (await get(`/api/projects/${ID}/workflow`)).body
     expect(page.staged).toMatchObject({ base_version: '3.0.0', after_version: '3.1.0', changes: [{ n: 1, change: 'test twice' }] })
-    expect(page.after.stages[0].steps[0]).toMatchObject({ mark: 'changed', process: { instruction: 'Run npm test twice.' }, was: { instruction: 'Run npm test and fix what is red.' } })
+    expect(page.after.stages[0].steps[0]).toMatchObject({ mark: 'changed', process: { instruction: expect.stringMatching(/^Run npm test twice\. Follow /) }, was: { instruction: expect.stringMatching(/^Run npm test and fix what is red\./) } })
     await app.hook(DIR, 'UserPromptSubmit', { session_id: 's1', prompt: 'change the workflow so' })
     await app.callTool(DIR, 'workflow_stage', { action: 'remove', n: 1 })
     expect((await get(`/api/projects/${ID}/workflow`)).body).toMatchObject({ staged: null, after: null })
@@ -175,7 +175,7 @@ describe('viewer API', () => {
     const { body } = await get(`/api/projects/${ID}`)
     expect(body.workflow.version).toBe('3.0.0')
     expect(body.versions.map((v: any) => v.version)).toEqual(['0.0.0', '1.0.0', '2.0.0', '3.0.0'])
-    expect(body.work_items[0]).toMatchObject({ issue: '#9: CSV export', status: 'active', stage: 1, step: 2, reports: 2, added_steps: 0 })
+    expect(body.work_items[0]).toMatchObject({ issue: '#9: CSV export', status: 'active', stage: 'build', step: 'build "say what the pull request changes"', reports: 2, added_steps: 0 })
     expect(body.measures[0]).toMatchObject({ name: 'owner_friction_per_item', all: null })
     expect(body.retrospectives).toEqual([])
   })

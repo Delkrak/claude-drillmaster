@@ -49,8 +49,8 @@ describe("Drillmaster's one call judges the workflow's measures (issue #66)", ()
     const ownerPrompt = events.find((candidate) => candidate.type === 'work_trace')!
     const answer = {
       measured: [
-        { measure: 'policy friction', occurrences: [{ step: '1.1', events: [ownerPrompt.id, 'e_elsewhere'], why: 'a test rule should have caught it' }, { step: null, events: [], why: 'no step covers it' }] },
-        { measure: 'happiness', occurrences: [{ step: '1.1', events: [], why: 'not a measure' }] },
+        { measure: 'policy friction', occurrences: [{ step: 'build "run the tests"', events: [ownerPrompt.id, 'e_elsewhere'], why: 'a test rule should have caught it' }, { step: null, events: [], why: 'no step covers it' }] },
+        { measure: 'happiness', occurrences: [{ step: 'build "run the tests"', events: [], why: 'not a measure' }] },
       ],
     }
     expect(readMeasuresAnswer(answer, workflow, itemEventIds)).toEqual([
@@ -104,7 +104,7 @@ describe('a workflow version\'s scoreboard', () => {
     const lines = scoreboardLines(scoreboardOf(events, workflow.version)!).join('\n')
     expect(lines).toContain('- policy friction: 1, 1 items so far')
     expect(lines).toContain('- process friction: 1, 1 items so far')
-    expect(lines).toContain('- 1.1 run the tests: 0 rejections, policy friction 1')
+    expect(lines).toContain('- build "run the tests": 0 rejections, policy friction 1')
     expect(lines).toContain('- no step covers it: 0 rejections, process friction 1')
     // The fixture's rejection names no step, as a verdict before 0.9 did.
     expect(lines).toContain('- step not recorded: 1 rejections')

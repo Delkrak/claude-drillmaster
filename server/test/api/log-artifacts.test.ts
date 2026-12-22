@@ -58,7 +58,7 @@ describe('query_logs reads an artifact (issue #74)', () => {
     expect(textOf(await w.read('#1', 'b.md'))).toBe(`Work item ${first.work_item_id} has no artifact b.md. Its artifacts: ${a} (text/markdown, 1 bytes).`)
     const both = await w.app.callTool(w.work, 'query_logs', { artifact: { item: '#1', name: a }, kinds: ['report'] })
     expect(textOf(both)).toMatch(/takes nothing else.*not with kinds/)
-    await w.app.callTool(w.work, 'work_item_gate', { token: first.agent_token, step: '1.1', text: 'done', self_check_report: [] })
+    await w.app.callTool(w.work, 'work_item_gate', { token: first.agent_token, step: 'build "write it"', text: 'done', self_check_report: [] })
     const delivered = await w.app.callTool(w.work, 'work_item_deliver', { token: first.agent_token, post_mortem: { keep: [], change: [] } })
     expect(delivered.isError, textOf(delivered)).toBeUndefined()
     await w.start('#1')

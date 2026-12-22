@@ -15,7 +15,7 @@ import { ScriptedReviewer } from '../src/adapters/reviewers.js'
 import { inTimeOrder, MemoryStore } from '../src/adapters/stores.js'
 import { Drillmaster } from '../src/app.js'
 import type { DrillmasterEvent } from '../src/core/events.js'
-import { pendingOwnerQuestions, wordsKeyOf } from '../src/core/questions.js'
+import { pendingOwnerQuestions, shownKeyOf } from '../src/core/questions.js'
 import { EMPTY_POST_MORTEM, withOwnerWordsJudge } from '../test/helpers.js'
 
 /** A key no copy keeps: each copy's key is #1, #2 and so on. */
@@ -63,11 +63,12 @@ async function oneLife(seed: DrillmasterEvent[], traces: number) {
   const ownerApproves = async (id: string, token: string) => {
     const question = pendingOwnerQuestions(await app.state(dir)).find((candidate) => 'work_item_id' in candidate && candidate.work_item_id === id)
     if (!question) throw new Error(`No Owner question waits for ${id}.`)
-    await app.hook(dir, 'UserPromptSubmit', { session_id: SESSION, prompt: `decide ${wordsKeyOf(question)}: accepted` })
+    await app.hook(dir, 'UserPromptSubmit', { session_id: SESSION, prompt: `decide ${shownKeyOf(await app.state(dir), question)}: accepted` })
     // Agent asks for the gate's verdict, which takes Owner's words.
     await json('work_item_status', { token })
   }
-  const accepted = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => ({ rule: `${prefix} ${i + 1}`, accepted: true, evidence: 'checked' }))
+  const { policies } = (await app.state(dir)).workflow!
+  const accepted = (policy: string) => policies.find(({ name }) => name === policy)!.rules.map(({ name }) => ({ rule: `${policy} "${name}"`, accepted: true, evidence: 'checked' }))
 
   await app.hook(dir, 'SessionStart', { session_id: SESSION, source: 'startup' })
   await app.hook(dir, 'UserPromptSubmit', { session_id: SESSION, prompt: `work on ${LIFE_KEY}` })
@@ -83,16 +84,16 @@ async function oneLife(seed: DrillmasterEvent[], traces: number) {
   await app.hook(dir, 'PostToolUse', { session_id: SESSION, tool_name: 'mcp__drillmaster__work_item_start', tool_input: { key: LIFE_KEY }, tool_response: { work_item_id: id } })
   const pairs = Math.max(1, Math.round(traces / 2))
   await traceSome(Math.floor(pairs / 2))
-  await json('work_item_gate', { token, step: '1.2', text: 'The issue, restated.' })
-  await json('work_item_gate', { token, step: '1.3', text: 'The plan.' })
+  await json('work_item_gate', { token, step: 'plan "restate the issue"', text: 'The issue, restated.' })
+  await json('work_item_gate', { token, step: 'plan "agree the plan"', text: 'The plan.' })
   await ownerApproves(id, token)
   await traceSome(Math.ceil(pairs / 2))
-  await json('work_item_gate', { token, step: '2.1', text: 'The commits.' })
+  await json('work_item_gate', { token, step: 'build "write the code"', text: 'The commits.' })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
-  await json('work_item_gate', { token, step: '2.2', text: 'All green.', self_check_report: accepted('tests', 5) })
+  await json('work_item_gate', { token, step: 'build "run the tests"', text: 'All green.', self_check_report: accepted('tests') })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
-  await json('work_item_gate', { token, step: '3.1', text: 'The PR.', self_check_report: accepted('review', 4) })
-  await json('work_item_gate', { token, step: '3.2', text: 'Please review the PR.' })
+  await json('work_item_gate', { token, step: 'deliver "open the PR"', text: 'The PR.', self_check_report: accepted('review') })
+  await json('work_item_gate', { token, step: 'deliver "Owner reviews the PR"', text: 'Please review the PR.' })
   await ownerApproves(id, token)
   await json('work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
   const state = await app.state(dir)

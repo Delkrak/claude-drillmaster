@@ -44,5 +44,7 @@ To stop the support of an old form, delete its conversion. Its events then becom
 
 - `index.ts`: the conversions in order, the current event types, and the `deprecated` event.
 - `before029.ts`: the conversion of 0.29.0, for all data from 0.28 and earlier.
+- `before031.ts`: the conversion of 0.31.0, for all data from 0.30 and earlier: numbers become names,
+  and lists of rules become references.
 - `workflow.ts`, `inputs.ts`, `oldConditions.ts`, `conditionLabels.ts`: old workflow documents, with
   the inputs and conditions that labels replaced.

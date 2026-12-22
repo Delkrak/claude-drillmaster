@@ -20,12 +20,14 @@ import {
   stepLabelOf,
   type BaseRecord,
   type RecordKind,
+  type StepPlace,
 } from './records.js'
-import { stepLabel } from './scoreboards.js'
+import { BUILT_IN_STEP_NAME, InvalidReference, policiesInOrder, resolveRef, ruleName, ruleNamesOf, stepName } from './refs.js'
+import { STEP_GONE, stepLabel } from './scoreboards.js'
 import type { ProjectState } from './state.js'
 import { whatCallDid } from './toolCalls.js'
 import { currentToolName } from './toolNames.js'
-import type { WorkflowDocument } from './workflow.js'
+import { MIGRATION_STEP_GUID, type WorkflowDocument } from './workflow.js'
 import { toSemver } from './versions.js'
 
 /**
@@ -217,7 +219,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
   checkVersions(log, query.versions)
   checkSessions(log, query.sessions)
   const stepMatch = stepMatcherOf(log, query.steps)
-  checkRules(log, query.rules)
+  const ruleMatch = ruleMatcherOf(log, query.rules)
 
   const named = query.kinds ? expandKinds(query.kinds) : undefined
   const { kinds, leftOutKinds, sumKinds } = kindsOf(query, named)
@@ -239,7 +241,7 @@ export function queryLog(log: QueryLog, query: LogQuery) {
     if (query.item_less && itemIds.length > 0) return undefined
     if (query.versions && !(base.version && query.versions.includes(base.version))) return undefined
     if (query.sessions && !(base.session && query.sessions.includes(base.session))) return undefined
-    if (query.rules && !(base.facets.rules ?? []).some((rule) => query.rules!.includes(rule))) return undefined
+    if (ruleMatch && !(base.facets.rules ?? []).some(ruleMatch)) return undefined
     if (query.accepted !== undefined && base.facets.accepted !== query.accepted) return undefined
     if (query.failed !== undefined && base.facets.failed !== query.failed) return undefined
     if (query.report_kinds && !(base.facets.report_kind && query.report_kinds.includes(base.facets.report_kind))) return undefined
@@ -480,37 +482,62 @@ function checkSessions(log: QueryLog, sessions: readonly string[] | undefined) {
   }
 }
 
-function checkRules(log: QueryLog, rules: readonly string[] | undefined) {
-  if (!rules) return
-  const known = new Set(log.state.versions.flatMap((version) => version.policies.flatMap((policy) => policy.rules.map((rule) => `${policy.name} ${rule.id}`))))
-  for (const event of log.events) {
-    if (event.type === 'gate_verdict' && event.rule) for (const rule of event.rule.split(', ')) known.add(rule)
-    if (event.type === 'gate_submitted') for (const check of event.self_check) known.add(check.rule)
-  }
-  for (const rule of rules) {
-    if (known.has(rule)) continue
-    const latest = log.state.workflow?.policies.flatMap((policy) => policy.rules.map((entry) => `${policy.name} ${entry.id}`)) ?? []
-    refuse(`There is no rule "${rule}". Rules are named "<policy> <id>", e.g. "pr 1.1". ${latest.length ? `The latest workflow's rules: ${latest.join(', ')}.` : 'The latest workflow has no rules.'}`)
-  }
+/** The GUIDs of the parts a name or reference names, in any workflow version: a renamed one keeps its records (round 35, D19). */
+function guidsNamed(log: QueryLog, kind: 'step' | 'rule', named: string) {
+  return new Set(
+    log.state.versions.flatMap((version) => {
+      try {
+        return [resolveRef(version, named, { impliedKind: kind }).guid].filter((guid): guid is string => !!guid)
+      } catch (error) {
+        if (error instanceof InvalidReference) return []
+        throw error
+      }
+    }),
+  )
 }
 
-/** `steps`: "1.2" or a step's exact name, against each record's own step (D5). A step no version knows is refused. */
+/** `rules`: "pr naming", as any version named it. A rule no version knows is refused. */
+function ruleMatcherOf(log: QueryLog, rules: readonly string[] | undefined): ((stored: string) => boolean) | undefined {
+  if (!rules) return undefined
+  const recorded = new Set<string>()
+  for (const event of log.events) {
+    if (event.type === 'gate_verdict' && event.rule) for (const rule of event.rule.split(', ')) recorded.add(rule)
+    if (event.type === 'gate_submitted') for (const check of event.self_check) recorded.add(check.rule)
+  }
+  const wanted = new Set<string>()
+  for (const rule of rules) {
+    const guids = guidsNamed(log, 'rule', rule)
+    if (!guids.size && !recorded.has(rule)) {
+      const latest = log.state.workflow ? policiesInOrder(log.state.workflow).policies.flatMap((policy) => policy.rules.map((entry) => ruleName(policy, entry))) : []
+      refuse(`There is no rule "${rule}". Rules are named <policy> <rule>, e.g. pr naming. ${latest.length ? `The latest workflow's rules: ${latest.join(', ')}.` : 'The latest workflow has no rules.'}`)
+    }
+    for (const guid of guids) wanted.add(guid)
+    wanted.add(rule)
+  }
+  return (stored) => wanted.has(stored)
+}
+
+/** `steps`: `build "write tests"`, or a step's name alone, as any version named it, against each record's own step (D5). A step no version knows is refused. */
 function stepMatcherOf(log: QueryLog, steps: readonly string[] | undefined): ((label: string | null) => boolean) | undefined {
   if (!steps) return undefined
-  const all = log.state.versions.flatMap((version) => version.stages.flatMap((stage) => stage.steps.map((step) => ({ numbers: `${stage.n}.${step.n}`, name: step.name.toLowerCase() }))))
-  const wanted = steps.map((step) => step.trim().replace(/^step\s+/i, ''))
-  for (const step of wanted) {
-    if (step === '0.1' || all.some((known) => known.numbers === step || known.name === step.toLowerCase())) continue
-    const latest = log.state.workflow?.stages.flatMap((stage) => stage.steps.map((entry) => `${stage.n}.${entry.n} ${entry.name}`)) ?? []
-    refuse(`No workflow version has a step "${step}". The latest version's steps: ${latest.join('; ') || 'none'}; "0.1" is the built-in step.`)
+  const newestFirst = [...log.state.versions].reverse()
+  const wanted = new Set<string>()
+  for (const step of steps) {
+    const text = step.trim()
+    if (text.replace(/^step\s+/, '') === BUILT_IN_STEP_NAME) {
+      wanted.add(BUILT_IN_STEP_NAME)
+      continue
+    }
+    const byName = log.state.versions.flatMap((version) => version.stages.flatMap((stage) => stage.steps.filter((candidate) => candidate.name.toLowerCase() === text.toLowerCase()).map((candidate) => candidate.guid)))
+    const guids = new Set([...guidsNamed(log, 'step', text), ...byName])
+    if (!guids.size) {
+      const workflow = log.state.workflow
+      const latest = workflow?.stages.flatMap((stage) => stage.steps.filter((entry) => entry.guid !== MIGRATION_STEP_GUID).map((entry) => stepName(workflow, stage.n, entry.n))) ?? []
+      refuse(`No workflow version has a step "${step}". The latest version's steps: ${latest.join('; ') || 'none'}; "0.1" is the built-in step.`)
+    }
+    for (const guid of guids) wanted.add(stepLabelOf({ guid }, undefined, newestFirst)!)
   }
-  return (label) => {
-    if (label === null) return false
-    const space = label.indexOf(' ')
-    const numbers = space < 0 ? label : label.slice(0, space)
-    const name = space < 0 ? '' : label.slice(space + 1).toLowerCase()
-    return wanted.some((step) => step === numbers || step.toLowerCase() === name)
-  }
+  return (label) => label !== null && wanted.has(label)
 }
 
 function toolsCalledOf(events: readonly DrillmasterEvent[]) {
@@ -557,22 +584,30 @@ function contextOf(log: QueryLog) {
   }
   const stepOf = (base: Pick<BaseRecord, 'step' | 'version'>) => {
     if (!base.step) return null
-    const key = `${base.version ?? ''}|${base.step.guid ?? `${base.step.stage}.${base.step.step}`}|${base.step.resolve ? 1 : 0}`
+    const key = `${base.version ?? ''}|${base.step.guid ?? `${base.step.stage}.${base.step.step}`}|${base.step.named ?? ''}`
     if (!stepLabels.has(key)) stepLabels.set(key, stepLabelOf(base.step, base.version ? versionDocs.get(base.version) : undefined, newestFirst))
     return stepLabels.get(key) ?? null
   }
+  const ruleLabel = (stored: string) => ruleNamesOf(newestFirst, stored)
   const guidLabel = (guid: string, version: string | undefined) => stepOf({ step: { guid }, version }) ?? guid
   const stageLabel = (guid: string, version: string | undefined) => {
-    for (const doc of [...(version && versionDocs.get(version) ? [versionDocs.get(version)!] : []), ...newestFirst]) {
+    for (const doc of [...newestFirst, ...(version && versionDocs.get(version) ? [versionDocs.get(version)!] : [])]) {
       const stage = doc.stages.find((candidate) => candidate.guid === guid)
-      if (stage) return `${stage.n} ${stage.name}`
+      if (stage) return stage.name
     }
     return guid
   }
 
   /** GUID fields named for Agent, in the record's version; a workflow version's edits from the one before. */
   const named = (base: BaseRecord, full: boolean): Record<string, unknown> => {
-    const fields: Record<string, unknown> = { ...base.fields }
+    const inWords = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(inWords)
+      if (!value || typeof value !== 'object') return value
+      if ('at_step' in value) return stepOf({ step: value.at_step as StepPlace, version: base.version }) ?? STEP_GONE
+      return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, key === 'rule' && typeof field === 'string' ? ruleLabel(field) : key.endsWith('rules') && Array.isArray(field) ? field.map(String).map(ruleLabel) : inWords(field)]))
+    }
+    // What an older Drillmaster wrote is shown as it wrote it.
+    const fields = (base.kind === 'deprecated' ? { ...base.fields } : inWords(base.fields)) as Record<string, unknown>
     if ('target_stage_guid' in fields) {
       const guid = fields.target_stage_guid as string | null
       delete fields.target_stage_guid
@@ -634,7 +669,7 @@ function contextOf(log: QueryLog) {
       ...(match.matchedIn ? { matched_in: match.matchedIn } : {}),
     }
   }
-  return { itemLabel, stepOf, out, versionDocs, newestFirst }
+  return { itemLabel, stepOf, ruleLabel, out, versionDocs, newestFirst }
 }
 
 const STAGING_TYPES = RECORD_GROUPS.staging!
@@ -741,7 +776,7 @@ function valuesOf(match: Matched, countBy: CountBy, context: ReturnType<typeof c
     case 'step':
       return [match.step ?? 'no step']
     case 'rule':
-      return base.facets.rules?.length ? base.facets.rules : ['no rule']
+      return base.facets.rules?.length ? base.facets.rules.map(context.ruleLabel) : ['no rule']
     case 'version':
       return [base.version ?? 'no version']
     case 'session':
@@ -821,9 +856,16 @@ function measuresView(
   }
 }
 
+/** Counts by a stored rule, by its name now; a rule counted by its text and by its GUID is one. */
+function byName(counts: Readonly<Record<string, number>>, nameOf: (stored: string) => string) {
+  const named: Record<string, number> = {}
+  for (const [stored, count] of Object.entries(counts)) named[nameOf(stored)] = (named[nameOf(stored)] ?? 0) + count
+  return named
+}
+
 function measureRow(row: ItemMeasures, context: ReturnType<typeof contextOf>, extra: Record<string, unknown> | undefined) {
   const version = context.versionDocs.get(row.workflow_version) ?? (context.newestFirst[0] as WorkflowDocument | undefined)
-  const stepName = (guid: string) => (guid === STEP_NOT_RECORDED || !version ? guid : stepLabel(context.newestFirst, version, guid))
+  const stepName = (guid: string) => (guid === STEP_NOT_RECORDED || !version ? guid : stepLabel(context.newestFirst, context.newestFirst[0]!, guid))
   return {
     work_item: context.itemLabel(row.work_item_id),
     version: row.workflow_version,
@@ -833,7 +875,7 @@ function measureRow(row: ItemMeasures, context: ReturnType<typeof contextOf>, ex
     rejections_by_step: Object.fromEntries(Object.entries(row.rejections_by_step).map(([guid, count]) => [stepName(guid), count])),
     // The redo work by the own step that called it, a part per redone step (round 33, D16).
     ...(row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName(guid), parts.map((part) => ({ step: stepName(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {}),
-    rejections_by_rule: row.rejections_by_rule,
+    rejections_by_rule: byName(row.rejections_by_rule, context.ruleLabel),
     ...(row.left_out ? { left_out: row.left_out } : {}),
   }
 }

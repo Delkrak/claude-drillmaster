@@ -34,7 +34,7 @@ const steps = [
   {
     change: 'one step',
     purpose: 'p',
-    ops: [{ op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'write it', instruction: 'Write it.', gate: 'self', rules: [], report: [] }] }],
+    ops: [{ op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'write it', instruction: 'Write it.', gate: 'self', report: [] }] }],
   },
 ]
 

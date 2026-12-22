@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { RUN_VIEWER_PORT } from './port.js'
 
 // The screens the blind agents read (blind-read.md): the Workflow page at the moment of the accepted
@@ -40,7 +40,7 @@ test('the work item page @screens', async ({ page }) => {
   await page.getByTestId('item-state').waitFor()
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: path.join(SCREENS, 'item-0-landing.png') })
-  const failingTest = page.getByRole('button', { name: '3.1 reproduce the bug with a failing test', exact: true })
+  const failingTest = page.getByRole('button', { name: 'reproduce the bug with a failing test', exact: true })
   await failingTest.click()
   await page.mouse.move(0, 0)
   await failingTest.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
@@ -98,7 +98,7 @@ test('the measures @screens', async ({ page }) => {
   await page.getByTestId('item-state').waitFor()
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.screenshot({ path: path.join(SCREENS, 'measures-2-item.png') })
-  const failingTest = page.getByRole('button', { name: '3.1 reproduce the bug with a failing test', exact: true })
+  const failingTest = page.getByRole('button', { name: 'reproduce the bug with a failing test', exact: true })
   await failingTest.click()
   await page.mouse.move(0, 0)
   await failingTest.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
@@ -137,9 +137,9 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
   }
 
   await yes()
-  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: 'build', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] })
   // Not asked for yet: it waits as Agent's question, shown above the staged change.
-  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }] }
+  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice.' }] }
   await stage(testTwice)
   for (const width of [1440, 800] as const) {
     await page.setViewportSize({ width, height: 900 })
@@ -185,7 +185,7 @@ test('the work item labels, label checks and handed-in files @screens', async ({
   await page.evaluate(() => document.fonts.ready)
   await page.getByRole('button', { name: /^label checks/ }).click()
   await page.screenshot({ path: path.join(SCREENS, 'labels-0-item.png') })
-  const ownerApproves = page.getByRole('button', { name: '2.1 Owner approves', exact: true })
+  const ownerApproves = page.getByRole('button', { name: 'Owner approves', exact: true })
   await ownerApproves.click()
   await page.mouse.move(0, 0)
   await ownerApproves.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
@@ -214,4 +214,58 @@ test('the work item gathered timeline modal @screens', async ({ page }) => {
   await modal.getByRole('button', { name: /reports & gates/ }).click()
   await modal.getByTestId('timeline-entry').first().getByRole('button').click()
   await page.screenshot({ path: path.join(SCREENS, 'timeline-2-filtered.png') })
+})
+
+/** The lines each step name of the board takes, and how far what stands under a name is from its left edge. */
+const boardLayout = (page: Page) =>
+  page.evaluate(() => {
+    const textBox = (element: Element) => {
+      const range = document.createRange()
+      // The text itself: the boxes of the elements around it have other tops.
+      range.selectNodeContents(document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!)
+      return range
+    }
+    const left = (element: Element) => textBox(element).getBoundingClientRect().left
+    const names = [...document.querySelectorAll('ol[aria-label^="steps of stage"] > li button[aria-label]')].filter((button) => button.textContent === button.getAttribute('aria-label'))
+    const notes = names.flatMap((name) => {
+      const note = name.parentElement!.nextElementSibling
+      return note ? [Math.round(left(note) - left(name))] : []
+    })
+    const stages = [...document.querySelectorAll('[data-testid="stage-metrics"]')].flatMap((metrics) => {
+      const name = metrics.parentElement!.querySelector('[data-testid="show-stage-button"]')
+      return name ? [Math.round(left(metrics) - left(name))] : []
+    })
+    return { names: names.length, wrapped: names.filter((name) => new Set([...textBox(name).getClientRects()].map((box) => Math.round(box.top))).size > 1).map((name) => name.textContent), notes, stages }
+  })
+
+test('a step name on the board takes one line, and what is under a name starts where the name does (issue #94)', async ({ page }) => {
+  const { project } = (await (await page.request.get(`${RUN_VIEWER}/api/served`)).json()) as { project: string }
+  const items = ((await (await page.request.get(`${RUN_VIEWER}/api/projects/${project}/work-items`)).json()) as { items: { issue: string; work_item_id: string }[] }).items
+  await page.setViewportSize({ width: 1250, height: 900 })
+
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${items.find((item) => item.issue === '#2')!.work_item_id}`)
+  await page.getByTestId('item-state').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  const item = await boardLayout(page)
+  expect(item.names).toBeGreaterThan(3)
+  expect(item.wrapped).toEqual([])
+  expect(item.notes.length).toBeGreaterThan(0)
+  expect(item.notes.filter((offset) => Math.abs(offset) > 1)).toEqual([])
+  expect(item.stages.length).toBeGreaterThan(0)
+  expect(item.stages.filter((offset) => Math.abs(offset) > 1)).toEqual([])
+
+  await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
+  await page.getByTestId('workflow-overview').waitFor()
+  for (const toggle of await page.getByTestId('stage-toggle').all()) if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+  const overview = await boardLayout(page)
+  expect(overview.names).toBeGreaterThan(3)
+  expect(overview.wrapped).toEqual([])
+
+  // The demo project's overview has the measures of each stage, under its name and past the chevron.
+  await page.goto('/')
+  await page.getByTestId('metrics-mode-stages').first().click()
+  await page.getByTestId('stage-metrics').first().waitFor()
+  const measured = await boardLayout(page)
+  expect(measured.stages.length).toBeGreaterThan(0)
+  expect(measured.stages.filter((offset) => Math.abs(offset) > 1)).toEqual([])
 })

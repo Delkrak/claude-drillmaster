@@ -4,36 +4,16 @@
  */
 import type { DrillmasterEvent, MeasuresJudged } from '../events.js'
 import type { Feedback } from '../feedback.js'
-import { WorkflowOp } from '../retro.js'
-import { isOldCondition } from './conditionLabels.js'
 import type { Conversion } from './index.js'
 import { migrateWorkflow } from './workflow.js'
 
 export const before029: Conversion = {
   release: '0.29.0',
-  since: '0.30.0',
   workflow: migrateWorkflow,
   event(event) {
     switch (event.type) {
       case 'post_mortem_written':
         return postMortem(event)
-      case 'change_staged': {
-        const { open_items: _openItems, ...staged } = event as typeof event & { open_items?: unknown }
-        if (!staged.ops) return staged
-        const ops = currentOps(staged.ops)
-        return ops && { ...staged, ops }
-      }
-      case 'stage_rebased': {
-        if (!event.ops) return event
-        const rewritten = event.ops.map((change) => ({ ...change, ops: currentOps(change.ops) }))
-        return rewritten.every((change) => change.ops) ? ({ ...event, ops: rewritten } as DrillmasterEvent) : undefined
-      }
-      case 'stage_asked': {
-        const { open_items: _openItems, ...staging } = event.staging as typeof event.staging & { open_items?: unknown }
-        if (!staging.ops) return { ...event, staging }
-        const ops = currentOps(staging.ops)
-        return ops && { ...event, staging: { ...staging, ops } }
-      }
       default:
         return event
     }
@@ -60,23 +40,4 @@ function postMortem(event: Extract<DrillmasterEvent, { type: 'post_mortem_writte
     return { ...rest, type: 'measures_judged', measured: measured ?? [], ...(judgedThrough ? { judged_through: judgedThrough } : {}) } as MeasuresJudged
   }
   return { ...rest, author, keep: inputRefs(asFeedbackList(keep)), change: inputRefs([...asFeedbackList(change), ...asFeedbackList(freeText)]) } as DrillmasterEvent
-}
-
-/** A step without the setting `update`, which 0.29.0 removed. */
-const withoutUpdate = (step: unknown) => {
-  if (!step || typeof step !== 'object') return step
-  const { update: _update, ...rest } = step as Record<string, unknown>
-  return rest
-}
-
-/** Staged operations without `update`; undefined when one of them has a form that is gone. */
-function currentOps(ops: readonly unknown[]): unknown[] | undefined {
-  const current = ops.map((raw) => {
-    const op = raw as Record<string, unknown>
-    if (op?.op === 'add_step') return { ...op, step: withoutUpdate(op.step) }
-    if (op?.op === 'add_stage' && Array.isArray(op.steps)) return { ...op, steps: op.steps.map(withoutUpdate) }
-    return op?.op === 'change_step' ? withoutUpdate(op) : op
-  })
-  const conditions = (op: any): unknown[] => [op?.if, op?.step?.if, ...(Array.isArray(op?.steps) ? op.steps.map((step: any) => step?.if) : [])]
-  return current.every((op) => WorkflowOp.safeParse(op).success && !conditions(op).some((text) => typeof text === 'string' && isOldCondition(text))) ? current : undefined
 }

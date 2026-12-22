@@ -5,7 +5,8 @@ import { queryLog, QueryRefused, type LogQuery } from '../../src/core/logQuery.j
 import { FILTER_KINDS, RECORD_KINDS, recordsOfEvent, STEP_KINDS } from '../../src/core/records.js'
 import { foldState, type ProjectState } from '../../src/core/state.js'
 import { whatCallDid } from '../../src/core/toolCalls.js'
-import { fullLog, type FullLog } from '../fixtures/fullLog.js'
+import { refOfGuid } from '../../src/core/refs.js'
+import { FULL_LOG_WORKFLOW, fullLog, type FullLog } from '../fixtures/fullLog.js'
 
 // Agent's pressure test of query_logs in the sandbox, as tests (issue #74, round 31 D25 to D29).
 
@@ -40,13 +41,13 @@ const trace = (id: string, more: Record<string, unknown>) => (at: string) =>
   ({ id, at, type: 'work_trace', session_id: 'sX', work_item_id: null, stage: null, step: null, hook: 'PostToolUse', tool: 'Bash', ...more }) as unknown as DrillmasterEvent
 
 describe("D25: Owner's questions name their work item", () => {
-  it('a reading of one Owner gate is found by its item and by its step, by number and by name', () => {
+  it('a reading of one Owner gate is found by its item and by its step, by its reference and by its name alone', () => {
     const byItem = run({ kinds: ['owner_question'], items: [log.items.skipped.key] }).records
     expect(byItem.map((record) => record.id)).toContain('ev_139')
     const reading = byItem.find((record) => record.id === 'ev_139')!
     expect(reading.items).toEqual([`${log.items.skipped.key} (${log.items.skipped.id})`])
-    expect(reading.step).toBe('2.1 Owner approves')
-    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['2.1'] }).records.map((record) => record.id)).toContain('ev_139')
+    expect(reading.step).toBe('review "Owner approves"')
+    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['review "Owner approves"'] }).records.map((record) => record.id)).toContain('ev_139')
     expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['Owner approves'] }).records.map((record) => record.id)).toContain('ev_139')
   })
 
@@ -70,14 +71,14 @@ describe("D25: Owner's questions name their work item", () => {
     expect(itemLess).not.toContain('ev_139')
   })
 
-  it('a reading made before an update renumbered its item is named in the numbering it was read in', () => {
+  it('a reading made before an update renumbered its item is named by its step then', () => {
     const update = log.events.findIndex((event) => event.id === log.marks.renumberingUpdate)
     const before = log.events[update - 1]!
     const reading = { id: 'judged_before_move', at: before.at, type: 'owner_words_judged', workflow_version: '2.0.0', judged: [{ question: `owner_gate ${log.items.moved.id} 1.2`, last_words: null }] } as unknown as DrillmasterEvent
     const events = [...log.events.slice(0, update), reading, ...log.events.slice(update)]
     const [record] = run({ kinds: ['owner_question'], ids: ['judged_before_move'] }, events, foldState(events)).records
     // In 1.0.0, step 1.2 is "run the tests"; in 2.0.0 it is "reproduce the bug".
-    expect(record!.step).toBe('1.2 run the tests')
+    expect(record!.step).toBe('build "run the tests"')
   })
 })
 
@@ -85,8 +86,8 @@ describe('D26: a filter no asked kind carries is refused', () => {
   it("refuses Agent's examples, naming the kinds each filter carries", () => {
     expect(refusal({ kinds: ['gate_submitted'], failed: true })).toMatch(/`failed`.*tool_call, reviewer_call/)
     expect(refusal({ kinds: ['session'], accepted: true })).toMatch(/`accepted`.*gate_verdict, skip_decided, labels_checked/)
-    expect(refusal({ kinds: ['workflow_version'], steps: ['1.1'] })).toMatch(/`steps`/)
-    expect(refusal({ kinds: ['item_delivered'], steps: ['1.1'] })).toMatch(/`steps`/)
+    expect(refusal({ kinds: ['workflow_version'], steps: ['build "reproduce the bug"'] })).toMatch(/`steps`/)
+    expect(refusal({ kinds: ['item_delivered'], steps: ['build "reproduce the bug"'] })).toMatch(/`steps`/)
     expect(refusal({ kinds: ['tool_call'], view: 'counts', count_by: 'rule' })).toMatch(/`count_by: "rule"`.*gate_submitted, gate_verdict/)
     expect(refusal({ kinds: ['gate_verdict', 'tool_call'], accepted: false, failed: true })).toMatch(/`accepted`.*`failed`/)
     expect(refusal({ kinds: ['gate_verdict', 'tool_call'], failed: true, view: 'counts', count_by: 'rule' })).toMatch(/`count_by: "rule"`/)
@@ -123,7 +124,7 @@ describe('D26: a filter no asked kind carries is refused', () => {
   })
 
   it('without kinds, steps and count_by narrow among the default kinds and keep the bulky ones out', () => {
-    const atStep = run({ items: [log.items.gated.key], steps: ['1.1'] })
+    const atStep = run({ items: [log.items.gated.key], steps: ['build "reproduce the bug"'] })
     expect(atStep.records.some((record) => record.kind === 'tool_call')).toBe(false)
     expect(atStep.left_out).toBeDefined()
   })
@@ -234,8 +235,8 @@ describe('D31: count_by alone counts the kinds that carry it', () => {
     expect(asked.rows!.find((row) => row.rule === 'no rule')?.count).toBeGreaterThan(0)
     expect(run({ view: 'counts', count_by: 'step' }).left_out).toBeDefined()
     expect(refusal({ roles: ['input'], view: 'counts', count_by: 'tool' })).toMatch(/`count_by: "tool"`/)
-    const atStep = run({ steps: ['1.1'], view: 'counts', count_by: 'tool' })
-    expect(atStep.total).toBe(run({ kinds: ['tool_call'], steps: ['1.1'], view: 'counts', count_by: 'kind' }).total)
+    const atStep = run({ steps: ['build "reproduce the bug"'], view: 'counts', count_by: 'tool' })
+    expect(atStep.total).toBe(run({ kinds: ['tool_call'], steps: ['build "reproduce the bug"'], view: 'counts', count_by: 'kind' }).total)
   })
 })
 
@@ -292,9 +293,9 @@ describe("D34: an Owner verdict names its step's rules", () => {
     expect(owner.length).toBeGreaterThan(0)
     for (const record of owner) {
       expect(record).not.toHaveProperty('rules')
-      expect(record.step_rules).toEqual(['test 1.1', 'pr 1.1'])
+      expect(record.step_rules).toEqual(['test green', 'pr described'])
     }
-    expect(run({ kinds: ['gate_verdict'], rules: ['test 1.1'] }).records.some((record) => record.by === 'owner')).toBe(false)
+    expect(run({ kinds: ['gate_verdict'], rules: ['test green'] }).records.some((record) => record.by === 'owner')).toBe(false)
   })
 
   it("leaves Owner's rejections out of the measures' rejections by rule, not by step", () => {
@@ -302,11 +303,14 @@ describe("D34: an Owner verdict names its step's rules", () => {
     const cited: Record<string, number> = {}
     for (const event of log.events) {
       if (event.type !== 'gate_verdict' || event.work_item_id !== log.items.gated.id || event.accepted || event.by === 'owner' || !event.rule) continue
-      for (const rule of event.rule.split(', ')) cited[rule] = (cited[rule] ?? 0) + 1
+      for (const guid of event.rule.split(', ')) {
+        const rule = refOfGuid(FULL_LOG_WORKFLOW, guid)!.name
+        cited[rule] = (cited[rule] ?? 0) + 1
+      }
     }
     expect(log.events.some((event) => event.type === 'gate_verdict' && event.work_item_id === log.items.gated.id && !event.accepted && event.by === 'owner')).toBe(true)
     expect(row!.rejections_by_rule).toEqual(cited)
-    expect(row!.rejections_by_step['2.1 Owner approves']).toBeGreaterThan(0)
+    expect(row!.rejections_by_step['review "Owner approves"']).toBeGreaterThan(0)
   })
 
   it("a rule's history no longer says an Owner verdict cited it", async () => {

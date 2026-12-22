@@ -6,12 +6,12 @@ import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
-const addStep = (name: string, after: string) => ({ op: 'add_step', stage: '1', after, step: { name, instruction: `Do ${name}.`, gate: 'self', rules: [], report: [name] } })
+const addStep = (name: string, after: string) => ({ op: 'add_step', stage: 'build', after, step: { name, instruction: `Do ${name}.`, gate: 'self', report: [name] } })
 const change = (added_by: string, ops: unknown[]): StagedChange => ({ change: added_by, purpose: '', ops, added_by })
 
 describe('applying staged changes', () => {
   it('applies them in order with the same GUIDs every time, and bumps the version by their level', () => {
-    const changes = [change('ev_a', [addStep('lint', '1.1')]), change('ev_b', [{ op: 'change_step', step: '1.3', instruction: 'Write it well.' }])]
+    const changes = [change('ev_a', [addStep('lint', 'build "run the tests"')]), change('ev_b', [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Write it well.' }])]
     const first = applyStagedChanges(WORKFLOW_3, changes)
     const again = applyStagedChanges(WORKFLOW_3, changes)
     expect(first.workflow).toEqual(again.workflow)
@@ -21,26 +21,26 @@ describe('applying staged changes', () => {
   })
 
   it('names the change that does not apply', () => {
-    expect(() => applyStagedChanges(WORKFLOW_3, [change('ev_a', [{ op: 'remove_step', step: '4.1' }])])).toThrow(/Change 1 \("ev_a"\) doesn't apply/)
+    expect(() => applyStagedChanges(WORKFLOW_3, [change('ev_a', [{ op: 'remove_step', step: 'build gone' }])])).toThrow(/Change 1 \("ev_a"\) doesn't apply/)
   })
 })
 
 describe('checking an edit', () => {
-  // Change 2 points at 1.2, the step change 1 adds.
-  const before = [change('ev_a', [addStep('lint', '1.1')]), change('ev_b', [{ op: 'change_step', step: '1.2', instruction: 'Lint well.' }])]
+  // Change 2 points at build lint, the step change 1 adds.
+  const before = [change('ev_a', [addStep('lint', 'build "run the tests"')]), change('ev_b', [{ op: 'change_step', step: 'build lint', instruction: 'Lint well.' }])]
 
   it('refuses an amend that makes a later change hit another step', () => {
-    const amended = [change('ev_a', [{ op: 'change_step', step: '1.1', instruction: 'Run all tests.' }]), before[1]!]
+    const amended = [change('ev_a', [{ op: 'change_step', step: 'build "run the tests"', name: 'lint' }]), before[1]!]
     expect(() => checkEdit(WORKFLOW_3, before, amended, 1)).toThrow(/change 2 \("ev_b"\) touch other stages/)
   })
 
   it('accepts an amend that leaves later changes where they were', () => {
-    const amended = [change('ev_a', [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, report: ['lint output'] } }]), before[1]!]
+    const amended = [change('ev_a', [{ ...addStep('lint', 'build "run the tests"'), step: { ...addStep('lint', 'build "run the tests"').step, report: ['lint output'] } }]), before[1]!]
     expect(() => checkEdit(WORKFLOW_3, before, amended, 1)).not.toThrow()
   })
 
-  it('refuses a remove that moves what a later change points at', () => {
-    expect(() => checkEdit(WORKFLOW_3, before, [before[1]!], 0)).toThrow(/change 1 \("ev_b"\)/)
+  it('refuses a remove that takes away what a later change points at', () => {
+    expect(() => checkEdit(WORKFLOW_3, before, [before[1]!], 0)).toThrow(/hange 1 \("ev_b"\)/)
   })
 })
 
@@ -53,12 +53,12 @@ describe('the removed settings (round 33, D20)', () => {
   })
 
   it('refuses the step setting update, in the ops of an add and of a patch', () => {
-    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, update: 'minor' } }] })).toMatch(/`update` was removed in Drillmaster 0\.29\.0/)
-    expect(refusalOfRemovedSetting({ action: 'patch', n: 1, patch: { ops: [{ op: 'change_step', step: '1.1', update: 'none' }] } })).toMatch(/`update` was removed/)
+    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [{ ...addStep('lint', 'build "run the tests"'), step: { ...addStep('lint', 'build "run the tests"').step, update: 'minor' } }] })).toMatch(/`update` was removed in Drillmaster 0\.29\.0/)
+    expect(refusalOfRemovedSetting({ action: 'patch', n: 1, patch: { ops: [{ op: 'change_step', step: 'build "run the tests"', update: 'none' }] } })).toMatch(/`update` was removed/)
   })
 
   it('lets a call without them through', () => {
-    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [addStep('lint', '1.1')] })).toBeUndefined()
+    expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [addStep('lint', 'build "run the tests"')] })).toBeUndefined()
   })
 
 })
@@ -68,7 +68,7 @@ describe('folding the staged change', () => {
   const base: DrillmasterEvent[] = [
     { id: 'ev_0', at: at(0), type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 },
     { id: 'ev_r', at: at(1), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: '', did: '', why: '', keep: [], improve: [] }, proposals: [] },
-    { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', '1.1')], on_version: '3.0.0' },
+    { id: 'ev_1', at: at(2), type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'catch style', ops: [addStep('lint', 'build "run the tests"')], on_version: '3.0.0' },
   ]
 
   it('keeps the changes and the hand-in, and no retrospective, though one ran just before (issue #64)', () => {
@@ -141,36 +141,39 @@ describe('naming a workflow version (issue #64)', () => {
 })
 
 describe('checking a rebase', () => {
-  // Another machine put a step first: what was 1.1 ("run the tests") is 1.2 now.
+  // Another machine put a step first: every name still points at its step.
   const moved = { ...applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse(addStep('plan', '0'))]), version: '4.0.0' }
-  const twice = change('ev_a', [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+  // Another machine renamed the steps, so that the name "run the tests" is another step's.
+  const renamed = { ...applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'change_step', step: 'build "run the tests"', name: 'test it' }), WorkflowOp.parse({ op: 'change_step', step: 'build "say what the pull request changes"', name: 'run the tests' })]), version: '4.0.0' }
+  const twice = change('ev_a', [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice.' }])
   const rebase = (ops: unknown[], base = moved) => checkRebase(WORKFLOW_3, [twice], base, [{ ...twice, ops }])
 
-  it('passes when the references are only re-pointed', () => {
-    expect(rebase([{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }]).workflow.stages[0]!.steps[1]!.instruction).toBe('Run npm test twice.')
+  it('passes with the same names when only places moved, and when a name is only re-pointed', () => {
+    expect(rebase(twice.ops).workflow.stages[0]!.steps[1]!.instruction).toBe('Run npm test twice.')
+    expect(rebase([{ op: 'change_step', step: 'build "test it"', instruction: 'Run npm test twice.' }], renamed).workflow.stages[0]!.steps[0]!.instruction).toBe('Run npm test twice.')
   })
 
   it('refuses new operations that do something else, on a new version or on the same one', () => {
-    expect(() => rebase([{ op: 'change_step', step: '1.2', instruction: 'Run npm test three times.' }])).toThrow(/^Not rebased: on workflow 4\.0\.0, change 1 \("ev_a"\) would do something else than it did on 3\.0\.0/)
-    expect(() => rebase([{ op: 'change_step', step: '1.1', instruction: 'Run npm test three times.' }], WORKFLOW_3)).toThrow(/would do something else/)
+    expect(() => rebase([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test three times.' }])).toThrow(/^Not rebased: on workflow 4\.0\.0, change 1 \("ev_a"\) would do something else than it did on 3\.0\.0/)
+    expect(() => rebase([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test three times.' }], WORKFLOW_3)).toThrow(/would do something else/)
   })
 
-  it('refuses a rebase without new operations whose numbers now point at another step', () => {
-    expect(() => rebase(twice.ops)).toThrow(/would do something else/)
+  it('refuses a rebase without new operations whose names now point at another step', () => {
+    expect(() => rebase(twice.ops, renamed)).toThrow(/would do something else/)
   })
 
   it('refuses an added step now placed next to another', () => {
-    const lint = change('ev_l', [addStep('lint', '1.1')])
-    expect(() => checkRebase(WORKFLOW_3, [lint], moved, [{ ...lint, ops: [addStep('lint', '1.1')] }])).toThrow(/would do something else/)
-    expect(checkRebase(WORKFLOW_3, [lint], moved, [{ ...lint, ops: [addStep('lint', '1.2')] }]).workflow.stages[0]!.steps.map((step) => step.name)).toEqual(['plan', 'run the tests', 'lint', 'say what the pull request changes'])
+    const lint = change('ev_l', [addStep('lint', 'build "run the tests"')])
+    expect(() => checkRebase(WORKFLOW_3, [lint], moved, [{ ...lint, ops: [addStep('lint', 'build plan')] }])).toThrow(/would do something else/)
+    expect(checkRebase(WORKFLOW_3, [lint], moved, [lint]).workflow.stages[0]!.steps.map((step) => step.name)).toEqual(['plan', 'run the tests', 'lint', 'say what the pull request changes'])
   })
 
   it('passes onto a version that added another item to the same list', () => {
-    const report = change('ev_r', [{ op: 'change_step', step: '1.1', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'flaky tests'] }])
-    const more = { ...applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'change_step', step: '1.1', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'duration'] })]), version: '3.1.0' }
-    const rebased = checkRebase(WORKFLOW_3, [report], more, [{ ...report, ops: [{ op: 'change_step', step: '1.1', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'duration', 'flaky tests'] }] }])
+    const report = change('ev_r', [{ op: 'change_step', step: 'build "run the tests"', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'flaky tests'] }])
+    const more = { ...applyWorkflowOps(WORKFLOW_3, [WorkflowOp.parse({ op: 'change_step', step: 'build "run the tests"', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'duration'] })]), version: '3.1.0' }
+    const rebased = checkRebase(WORKFLOW_3, [report], more, [{ ...report, ops: [{ op: 'change_step', step: 'build "run the tests"', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'duration', 'flaky tests'] }] }])
     expect(rebased.workflow.stages[0]!.steps[0]!.report).toContain('flaky tests')
-    expect(() => checkRebase(WORKFLOW_3, [report], more, [{ ...report, ops: [{ op: 'change_step', step: '1.1', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'flaky tests'] }] }])).toThrow(/would do something else/)
+    expect(() => checkRebase(WORKFLOW_3, [report], more, [{ ...report, ops: [{ op: 'change_step', step: 'build "run the tests"', report: [...WORKFLOW_3.stages[0]!.steps[0]!.report, 'flaky tests'] }] }])).toThrow(/would do something else/)
   })
 })
 
@@ -178,7 +181,7 @@ describe("the project's own key pattern in a staged change (issue #39)", () => {
   const kee = change('ev_k', [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
 
   it('counts as what the change touched', () => {
-    expect(applyStagedChanges(WORKFLOW_3, [kee]).effects[0]).toEqual({ touched: ['key_pattern'], steps: [] })
+    expect(applyStagedChanges(WORKFLOW_3, [kee]).effects[0]).toEqual({ touched: ['key_pattern'], steps: [], rules: [], gates: [], level: 'patch' })
   })
 
   it('is compared at a rebase: setting a pattern the new version already has does something else', () => {

@@ -1,29 +1,28 @@
 import type { GateType, Position } from './events.js'
 import type { WorkItemState } from './state.js'
 import { FEEDBACK_REFS_HELP } from './feedback.js'
-import { stepName } from './refs.js'
+import { readable, ruleNamesOf, rulesOfStep, stepName } from './refs.js'
 import { DELIVER_LINE, gateOfQueued, queueOf, redoHeadOf, type DescribedWait } from './work.js'
-import { findRule, type WorkflowDocument, type WorkStage } from './workflow.js'
+import { MIGRATION_STAGE_GUID, type WorkflowDocument, type WorkStage } from './workflow.js'
 
 const quoteBlock = (text: string) => text.split('\n').map((line) => `> ${line}`).join('\n')
 
 /** A step text that mentions a redo (round 33, D14): the step also shows the work_item_redo call. */
-const MENTIONS_REDO = /\bredo(ne|es|ing)?\b|\bdo (it|them|step [\d.]+) again\b/i
+const MENTIONS_REDO = /\bredo(ne|es|ing)?\b|\bdo (it|them|(\{\{)?st(ep|age) .+) again\b/i
 
 /** `gate`: the gate type a redo gave the step (D8, D10); `redo`: the step is done again, in a redo. */
 export function renderStep(workflow: WorkflowDocument, stageNumber: number, stepNumber: number, options: { gate?: GateType; redo?: boolean } = {}) {
-  const stage = workflow.stages.find((candidate) => candidate.n === stageNumber)
+  const stage = readable(workflow).stages.find((candidate) => candidate.n === stageNumber)
   const found = stage?.steps.find((candidate) => candidate.n === stepNumber)
-  if (!stage || !found) return `Work step ${stageNumber}.${stepNumber} does not exist in workflow ${workflow.version}.`
+  if (!stage || !found) return `The work item's step does not exist in workflow ${workflow.version}.`
   const step = { ...found, gate: options.gate ?? found.gate }
-  const rules = step.rules.map((ruleRef) => {
-    const rule = findRule(workflow, ruleRef)!
-    return `- \`${ruleRef}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`
-  })
+  const name = stepName(workflow, stageNumber, stepNumber)
+  const stepRules = rulesOfStep(workflow, step)
+  const rules = stepRules.map((rule) => `- \`${rule.ref}\`: ${rule.rule}. Verified by: ${rule.verified_by}.`)
   const gateArgs = {
     token: '<your agent_token>',
-    step: stepName(stageNumber, stepNumber),
-    ...(step.gate === 'owner' ? {} : { self_check_report: step.rules.map((ruleRef) => ({ rule: ruleRef, accepted: true, evidence: '<what shows it, e.g. a command and its output>' })) }),
+    step: name,
+    ...(step.gate === 'owner' ? {} : { self_check_report: stepRules.map((rule) => ({ rule: rule.ref, accepted: true, evidence: '<what shows it, e.g. a command and its output>' })) }),
     text: step.gate === 'owner' ? `<what Owner should look at${step.report.length ? `: ${step.report.join('; ')}` : ''}>` : step.report.length ? `<${step.report.join('; ')}>` : '<what you did>',
   }
   const gateWho = {
@@ -37,14 +36,14 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
         '',
         'When this step requires a redo of earlier steps, put them in the redo queue with `work_item_redo` (`gate` optional: 1 self, 2 Drillmaster, 3 Owner, never higher than the step\'s own gate without Owner):',
         '```json',
-        JSON.stringify({ token: '<your agent_token>', steps: ['<an earlier step or stage, e.g. 1.2 or stage 1>'], why: '<why they need work again>' }, null, 2),
+        JSON.stringify({ token: '<your agent_token>', steps: ['<an earlier step or stage, e.g. build "write tests", or stage build>'], why: '<why they need work again>' }, null, 2),
         '```',
       ]
     : []
   return [
-    `## Work step ${stageNumber}.${stepNumber}: ${step.name}${options.redo ? ' (redo)' : ''}`,
+    `## Work step ${stageNumber === 0 ? `${name}: ` : ''}${step.name}${options.redo ? ' (redo)' : ''}`,
     '',
-    `Stage ${stage.n} "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ''}`,
+    `Stage "${stage.name}"${stage.purpose ? `: ${stage.purpose}` : ''}`,
     '',
     ...(stage.if || step.if ? [`Applies only when ${[stage.if, step.if].filter(Boolean).map((condition) => (/ or /.test(condition!) ? `(${condition})` : condition)).join(' and ')}.`, ''] : []),
     '**Do this:**',
@@ -57,7 +56,7 @@ export function renderStep(workflow: WorkflowDocument, stageNumber: number, step
     '',
     `**Report with the gate:** ${step.report.length ? step.report.join('; ') : 'what you did'}.`,
     ...(step.skippable
-      ? ['', `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_item_skip\` with \`{"token": "<your agent_token>", "step": "${stepName(stageNumber, stepNumber)}", "why": "<why this work item doesn't need it>"}\`.`]
+      ? ['', `**Skippable** (${skipWho[step.skippable]}): if this work item doesn't need the step, call \`work_item_skip\` with \`${JSON.stringify({ token: '<your agent_token>', step: name, why: "<why this work item doesn't need it>" })}\`.`]
       : []),
     '',
     step.gate === 'owner'
@@ -78,14 +77,13 @@ export function renderActive(workflow: WorkflowDocument, item: Pick<WorkItemStat
   const head = redoHeadOf(workflow, item)
   if (!head) return renderNext(workflow, { stage: item.stage, step: item.step }, item.gates_done)
   const rest = queueOf(workflow, item).filter((queued) => queued.guid !== head.guid)
-  const nameOf = (stage: number, step: number) => `${stage}.${step} "${workflow.stages.find((candidate) => candidate.n === stage)?.steps.find((candidate) => candidate.n === step)?.name ?? ''}"`
-  const own = item.stage === null || item.step === null ? 'the work item is ready to deliver again' : `back to its own step ${nameOf(item.stage, item.step)}`
+  const own = item.stage === null || item.step === null ? 'the work item is ready to deliver again' : `back to its own step ${stepName(workflow, item.stage, item.step)}`
   return [
-    `**Redo:** the work item does step ${head.stage}.${head.step} again now${head.entry.by === 'agent' ? '' : `, as ${head.entry.by === 'owner' ? "Owner's" : "Drillmaster's"} gate asked`} (${head.entry.why.trim().split('\n')[0]}).`,
+    `**Redo:** the work item does step ${stepName(workflow, head.stage, head.step)} again now${head.entry.by === 'agent' ? '' : `, as ${head.entry.by === 'owner' ? "Owner's" : "Drillmaster's"} gate asked`} (${head.entry.why.trim().split('\n')[0]}).`,
     '',
     renderStep(workflow, head.stage, head.step, { gate: gateOfQueued(workflow, head), redo: true }),
     '',
-    rest.length ? `**Next in the redo queue:** ${rest.map((queued) => `step ${nameOf(queued.stage, queued.step)}`).join(', then ')}.` : '**Next in the redo queue:** nothing more.',
+    rest.length ? `**Next in the redo queue:** ${rest.map((queued) => `step ${stepName(workflow, queued.stage, queued.step)}`).join(', then ')}.` : '**Next in the redo queue:** nothing more.',
     `**Then:** ${own}.`,
   ].join('\n')
 }
@@ -119,13 +117,13 @@ function renderNextInSession(workflow: WorkflowDocument, { next, done, session_d
     const stage = workflow.stages.find((candidate) => candidate.n === next.stage)
     return [
       "**This session's stages are done.**",
-      `The work item is at step ${next.stage}.${next.step}, in stage ${next.stage} "${stage?.name ?? ''}", which this session doesn't work on. Stop here, and tell Owner where the work item is and what comes next.`,
+      `The work item is at step ${stepName(workflow, next.stage, next.step)}, in stage "${stage?.name ?? ''}", which this session doesn't work on. Stop here, and tell Owner where the work item is and what comes next.`,
       goOnLater(resumeBy),
     ].join('\n')
   }
   if (waitingFor?.length && next.stage !== null) {
     return [
-      `**Step ${next.stage}.${next.step} waits for labels that are not reported**: work can't go on until they are.`,
+      `**Step ${stepName(workflow, next.stage, next.step)} waits for labels that are not reported**: work can't go on until they are.`,
       renderWaitList(waitingFor),
       '',
       renderNext(workflow, next, done),
@@ -145,15 +143,15 @@ export function renderNext(workflow: WorkflowDocument, next: Position, done: boo
  */
 export function renderSessionOutline(workflow: WorkflowDocument, inSession: (stage: WorkStage) => boolean, at: Position) {
   const gateWords = { self: 'self gate', drillmaster: 'Drillmaster gate', owner: 'Owner gate' }
-  const stages = workflow.stages.filter(inSession)
+  const stages = workflow.stages.filter((stage) => inSession(stage) && stage.guid !== MIGRATION_STAGE_GUID)
   return [
     "**This session's work stages** (each step's instruction comes when you reach it):",
     ...stages.flatMap((stage) => [
-      `- Stage ${stage.n} "${stage.name}"${stage.if ? `, only when ${stage.if}` : ''}`,
+      `- Stage "${stage.name}"${stage.if ? `, only when ${stage.if}` : ''}`,
       ...stage.steps.map((step) => {
         const details = [gateWords[step.gate], ...(step.if ? [`only when ${step.if}`] : []), ...(step.skippable ? [`skippable (${step.skippable === 'self' ? 'you decide' : `${step.skippable === 'owner' ? 'Owner' : 'Drillmaster'} decides`})`] : [])]
         const here = at.stage === stage.n && at.step === step.n ? ' <- you are here' : ''
-        return `  - ${stage.n}.${step.n} ${step.name} (${details.join(', ')})${here}`
+        return `  - ${stage.n === 0 ? `${stepName(workflow, stage.n, step.n)} ` : ''}${step.name} (${details.join(', ')})${here}`
       }),
     ]),
   ].join('\n')
@@ -212,13 +210,13 @@ export function renderResumed(args: {
 }) {
   const { item } = args
   const where = item.pending_gate
-    ? `The ${item.pending_gate.gate} gate of step ${item.pending_gate.stage}.${item.pending_gate.step} is pending. Check work_item_status for its verdict.`
+    ? `The ${item.pending_gate.gate} gate of step ${stepName(args.workflow, item.pending_gate.stage, item.pending_gate.step)} is pending. Check work_item_status for its verdict.`
     : item.pending_skip
-      ? `The skip of step ${item.pending_skip.stage}.${item.pending_skip.step} waits for a decision. Check work_item_status.`
+      ? `The skip of step ${stepName(args.workflow, item.pending_skip.stage, item.pending_skip.step)} waits for a decision. Check work_item_status.`
       : item.status === 'delivered'
         ? 'The work item was delivered before keys and post mortems went together: only your workflow post mortem remains. Write it with work_item_deliver({token, post_mortem: {keep, change}}), which closes the work item.'
         : args.outsideSession && item.stage !== null
-          ? `The work item is at step ${item.stage}.${item.step}, which is not in the stages this session works on. Tell Owner, and don't go on.`
+          ? `The work item is at step ${stepName(args.workflow, item.stage, item.step)}, which is not in the stages this session works on. Tell Owner, and don't go on.`
           : renderMove(args.workflow, args.move, item)
   return [
     `# Work item ${args.workItemId} resumed: ${args.name}`,
@@ -248,7 +246,7 @@ export interface GateOutcome extends Partial<Move> {
 }
 
 export function renderGateOutcome(workflow: WorkflowDocument, outcome: GateOutcome, resumeBy?: ResumeBy) {
-  const at = outcome.stage !== undefined ? ` (work step ${outcome.stage}.${outcome.step})` : ''
+  const at = outcome.stage !== undefined ? ` (work step ${stepName(workflow, outcome.stage ?? null, outcome.step ?? null)})` : ''
   switch (outcome.verdict) {
     case 'accepted':
       return [
@@ -258,7 +256,7 @@ export function renderGateOutcome(workflow: WorkflowDocument, outcome: GateOutco
       ].join('\n')
     case 'rejected':
       return [
-        `**Gate rejected** by ${outcome.by}${at}${outcome.rule ? `, citing \`${outcome.rule}\`` : ''}: ${outcome.why ?? ''}`,
+        `**Gate rejected** by ${outcome.by}${at}${outcome.rule ? `, citing \`${ruleNamesOf([workflow], outcome.rule)}\`` : ''}: ${outcome.why ?? ''}`,
         '',
         'A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment), fix it, and hand the gate in again.',
         '',
@@ -269,8 +267,8 @@ export function renderGateOutcome(workflow: WorkflowDocument, outcome: GateOutco
   }
 }
 
-export const renderReported = (kind: string, position: Position, artifacts: readonly string[] = []) =>
-  `Recorded your ${kind} report${position.stage !== null ? ` at work step ${position.stage}.${position.step}` : ''}${artifacts.length ? `, with ${artifacts.join(', ')}` : ''}. Carry on.`
+export const renderReported = (workflow: WorkflowDocument, kind: string, position: Position, artifacts: readonly string[] = []) =>
+  `Recorded your ${kind} report${position.stage !== null ? ` at work step ${stepName(workflow, position.stage, position.step)}` : ''}${artifacts.length ? `, with ${artifacts.join(', ')}` : ''}. Carry on.`
 
 /** How Agent delivers: with its post mortem, in one call. */
 export const DELIVERY_EXAMPLE = [
@@ -279,8 +277,8 @@ export const DELIVERY_EXAMPLE = [
     {
       token: '<your agent_token>',
       post_mortem: {
-        keep: [{ refs: ['step 1.1'], text: '<what in the workflow helped>' }],
-        change: [{ refs: ['rule pr 1.1'], text: '<what got in the way, and how to change it>' }],
+        keep: [{ refs: ['step build "write tests"'], text: '<what in the workflow helped>' }],
+        change: [{ refs: ['rule pr naming'], text: '<what got in the way, and how to change it>' }],
       },
     },
     null,
@@ -301,9 +299,9 @@ export function renderDelivered(answer: { delivered: string; key?: string; summa
 }
 
 /** A work item Owner had abandoned (issue #44): closed early, keeping its key, counting in no measure. */
-export function renderAbandoned(item: WorkItemState) {
+export function renderAbandoned(workflow: WorkflowDocument, item: WorkItemState) {
   const abandoned = item.abandoned!
-  const where = abandoned.stage === null ? 'past its last step' : `at step ${abandoned.stage}.${abandoned.step}`
+  const where = abandoned.stage === null ? 'past its last step' : `at step ${stepName(workflow, abandoned.stage, abandoned.step)}`
   return [
     `**Abandoned** ${item.work_item_id}${item.key ? ` (${item.key})` : ''} ${where}, with your workflow post mortem: the work item is closed.`,
     '',
@@ -340,7 +338,7 @@ export interface SkipOutcome extends Partial<Move> {
 }
 
 export function renderSkipOutcome(workflow: WorkflowDocument, outcome: SkipOutcome, resumeBy?: ResumeBy) {
-  const at = `step ${outcome.stage}.${outcome.step}`
+  const at = `step ${stepName(workflow, outcome.stage ?? null, outcome.step ?? null)}`
   switch (outcome.skip) {
     case 'accepted':
       return [
@@ -372,7 +370,7 @@ export interface RedoOutcome {
 
 /** The outcome, then the step the item works on now: the redo queue in full, else its own step. */
 export function renderRedoOutcome(workflow: WorkflowDocument, item: Pick<WorkItemState, 'stage' | 'step' | 'gates_done' | 'redo' | 'redo_head'>, outcome: RedoOutcome) {
-  const at = outcome.stage !== undefined ? `step ${outcome.stage}.${outcome.step}` : 'the step'
+  const at = outcome.stage !== undefined ? `step ${stepName(workflow, outcome.stage ?? null, outcome.step ?? null)}` : 'the step'
   const head = (() => {
     if (outcome.no_longer_applies) return `**Step no longer applies.** ${outcome.no_longer_applies} ${outcome.note ?? ''}`.trim()
     if (outcome.skip === 'accepted') return `**${at[0]!.toUpperCase()}${at.slice(1)} is out of the redo queue** (${outcome.by}): ${outcome.why ?? ''}`.trim()
@@ -381,7 +379,7 @@ export function renderRedoOutcome(workflow: WorkflowDocument, item: Pick<WorkIte
     if (outcome.verdict === 'accepted') return `**Gate of the redo accepted** by ${outcome.by} (${at}). ${outcome.why ?? ''}`.trim()
     if (outcome.verdict === 'rejected') {
       return [
-        `**Gate rejected** by ${outcome.by} (${at})${outcome.rule ? `, citing \`${outcome.rule}\`` : ''}: ${outcome.why ?? ''}`,
+        `**Gate rejected** by ${outcome.by} (${at})${outcome.rule ? `, citing \`${ruleNamesOf([workflow], outcome.rule)}\`` : ''}: ${outcome.why ?? ''}`,
         ...(outcome.redo_queued?.length ? [`The gate asks to redo step ${outcome.redo_queued.join(', ')}: they are in the redo queue now. Then hand ${at} in again.`] : []),
         ...(outcome.missing_redo?.length ? [`The step text required a redo of step ${outcome.missing_redo.join(', ')}, which was not done: put them in the queue with work_item_redo.`] : []),
         'A rejection is an impediment: report what got in the way with `work_item_report` (kind impediment).',

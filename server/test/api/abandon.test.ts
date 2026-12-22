@@ -102,7 +102,7 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
     const abandoned = await abandon({ key: 'KEE-1', why: 'Owner chose another approach' })
     expect(abandoned.error).toBe(false)
-    expect(abandoned.value).toMatchObject({ abandoned: item.id, key: 'KEE-1', why: 'Owner chose another approach', at: '1.1', post_mortem: 'recorded' })
+    expect(abandoned.value).toMatchObject({ abandoned: item.id, key: 'KEE-1', why: 'Owner chose another approach', at: 'build "run the tests"', post_mortem: 'recorded' })
     expect(abandoned.text).toContain('**Abandoned**')
     await app.idle()
 
@@ -134,7 +134,7 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     expect(rejected.text).toContain('not to abandon')
 
     rules = []
-    await tool('work_item_gate', { token: item.token, step: '1.1', text: 'green', self_check_report: [] }).catch(() => undefined)
+    await tool('work_item_gate', { token: item.token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] }).catch(() => undefined)
     await ownerSays('s1', 'drop it after all')
     judgeDown = true
     const unread = await abandon({ work_item_id: item.id })
@@ -145,9 +145,9 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
 
   it('ends a pending Owner gate with the work item', async () => {
     const item = await start('s1', 'KEE-4')
-    await tool('work_item_gate', { token: item.token, step: '1.1', text: 'green', self_check_report: [] })
-    await tool('work_item_gate', { token: item.token, step: '1.2', text: 'PR text', self_check_report: [] })
-    await tool('work_item_gate', { token: item.token, step: '2.1', text: 'PR 12' })
+    await tool('work_item_gate', { token: item.token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })
+    await tool('work_item_gate', { token: item.token, step: 'build "say what the pull request changes"', text: 'PR text', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'checked' }] })
+    await tool('work_item_gate', { token: item.token, step: 'review "Owner approves"', text: 'PR 12' })
     expect((await state()).workItems[item.id]!.pending_gate).not.toBeNull()
     await ownerSays('s1', 'abandon it, the customer left')
     rules.push({ key: /^item_abandon /, phrase: 'abandon it' })
@@ -181,7 +181,7 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
   it("reads only Owner's words since the work item's last move", async () => {
     const item = await start('s1', 'KEE-6')
     await ownerSays('s1', 'drop it')
-    await tool('work_item_gate', { token: item.token, step: '1.1', text: 'green', self_check_report: [] })
+    await tool('work_item_gate', { token: item.token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })
     rules.push({ key: /^item_abandon /, phrase: 'drop it' })
     const stale = await abandon({ key: 'KEE-6' })
     expect(stale.error).toBe(true)
@@ -230,7 +230,7 @@ describe('work_item_abandon: Owner has a work item abandoned (issue #44)', () =>
     const twice = await abandon({ work_item_id: item.id })
     expect(twice.error).toBe(true)
     // An abandoned item's token calls are refused.
-    const gate = await tool('work_item_gate', { token: item.token, step: '1.1', text: 'green', self_check_report: [] })
+    const gate = await tool('work_item_gate', { token: item.token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })
     expect(gate.error).toBe(true)
     expect(gate.text).toContain('abandoned')
   })

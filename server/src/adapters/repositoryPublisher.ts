@@ -24,6 +24,8 @@ import {
 import { convertLog } from '../core/deprecated/index.js'
 import { foldState, type ProjectState } from '../core/state.js'
 import { compareVersions, refusesPinMove, toSemver } from '../core/versions.js'
+import { stepRef } from '../core/refs.js'
+import { workflowOfWorkItem } from '../core/work.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
 import { heldBecause, pinStanding } from '../pins.js'
@@ -376,11 +378,11 @@ export class RepositoryPublisher {
       const workItemId = entry.item.work_item_id
       const itemFiles = await itemFilesOf(entry, entry.branch)
       const stale = isStaleInItem(entry.folder, this.writer, entry.files)
-      const where = entry.item.stage === null ? 'past its last work step' : `at work step ${entry.item.stage}.${entry.item.step}`
+      const where = entry.item.stage === null ? 'past its last work step' : `at work ${stepRef(workflowOfWorkItem(state, entry.item), entry.item)}`
       await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })
       if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale, afterFetch: this.fetchMainAndFence })
       if (!entry.complete) continue
-      await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item))
+      await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(state, entry.item))
       await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, afterFetch: this.afterFetch })
       await this.git.deleteBranch(entry.branch)
     }

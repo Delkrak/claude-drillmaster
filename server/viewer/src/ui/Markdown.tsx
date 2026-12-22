@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex'
 import { colors, font, shape, space } from '../styles/tokens.stylex'
 import { highlightNode } from './HighlightText'
+import { useRefLinks } from './refs'
 import { renderInlineMarkdown, renderMarkdown, type MarkdownRenderProps } from './markdownParse'
 
 export { firstSentencePlain } from './markdownParse'
@@ -104,7 +105,9 @@ export function Markdown({
   fullWidth?: boolean
   highlight?: string
 }) {
+  const refHref = useRefLinks()
   const props: MarkdownRenderProps = {
+    refHref,
     root: stylex.props(styles.root, fullWidth && styles.fullWidth, dim && styles.dim, struck && styles.struck),
     paragraph: stylex.props(styles.paragraph),
     heading: stylex.props(styles.heading),
@@ -124,7 +127,9 @@ export function Markdown({
 
 /** Renders inline markdown (`code`, **bold**, *italic*, optional links) inside single-line summaries and headings. */
 export function InlineMarkdown({ text, allowLinks = false, highlight }: { text: string; allowLinks?: boolean; highlight?: string }) {
+  const refHref = useRefLinks()
   const props: MarkdownRenderProps = {
+    refHref,
     code: stylex.props(styles.code),
     strong: stylex.props(styles.strong),
     em: stylex.props(styles.em),

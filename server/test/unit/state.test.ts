@@ -58,7 +58,7 @@ describe('workflow_get views', () => {
       kind: 'overview',
       version: '2.0.0',
       objective: WORKFLOW_2.objective,
-      stages: [{ n: 1, name: 'build', purpose: 'the change works and is described', steps: 2 }],
+      stages: [{ name: 'build', purpose: 'the change works and is described', steps: 2 }],
       labels: [],
       tool_captures: [],
     })
@@ -71,15 +71,15 @@ describe('workflow_get views', () => {
   })
 
   it('gives a work stage with its rules in full', () => {
-    const view = viewWorkflow(state, { stage: 1 })
-    expect(view).toMatchObject({ kind: 'stage', stage: { n: 1, name: 'build' } })
+    const view = viewWorkflow(state, { stage: 'build' })
+    expect(view).toMatchObject({ kind: 'stage', stage: { name: 'build' } })
     if (view.kind !== 'stage') throw new Error()
     expect(view.steps[1]).toEqual({
-      n: '1.2',
+      step: 'build "say what the pull request changes"',
       name: 'say what the pull request changes',
-      instruction: 'Write the PR description.',
+      instruction: 'Write the PR description. Follow {{rule pr described}}.',
       gate: 'owner',
-      rules: [{ ref: 'pr 1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
+      rules: [{ ref: 'pr described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
       report: ['what the PR changes'],
     })
   })
@@ -90,8 +90,8 @@ describe('workflow_get views', () => {
 
   it('explains what is missing', () => {
     expect(() => viewWorkflow(foldState([]), {})).toThrow(/no workflow yet/)
-    expect(() => viewWorkflow(state, { stage: 2 })).toThrow(/work stages are 1-1/)
-    expect(() => viewWorkflow(state, { version: '0.0.0', stage: 1 })).toThrow(/no work stages yet/)
+    expect(() => viewWorkflow(state, { stage: 'review' })).toThrow(/no stage "?review"?.*build/)
+    expect(() => viewWorkflow(state, { version: '0.0.0', stage: 'build' })).toThrow(/no work stages yet/)
     expect(() => viewWorkflow(state, { version: '7.0.0' })).toThrow(/no workflow version 7.0.0/)
   })
 })

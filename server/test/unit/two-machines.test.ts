@@ -13,7 +13,7 @@ import { WORKFLOW_DM } from '../helpers.js'
 
 const P = 'p1'
 const V1 = WORKFLOW_DM
-const V2 = { ...applyWorkflowOps(V1, [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }]), version: '1.1.0' }
+const V2 = { ...applyWorkflowOps(V1, [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice.' }]), version: '1.1.0' }
 const [G11, G12] = V1.stages[0]!.steps.map((step) => step.guid)
 const G21 = V1.stages[1]!.steps[0]!.guid
 
@@ -27,9 +27,9 @@ const start = ev('start', 1, '1.0.0', { type: 'work_item_started', ...item, issu
 const v2 = (second: number) => ev('v2', second, '1.0.0', { type: 'workflow_changed', workflow: V2, reason: 'test twice', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'test twice', purpose: 'p' }] } })
 const update = (id: string, second: number) =>
   ev(id, second, '1.0.0', { type: 'work_item_updated', ...item, from_version: '1.0.0', to_version: '1.1.0', from_step_guid: G11, resumes_at: { stage: 1, step: 1, step_guid: G11 }, kept: [], done: false })
-/** Agent passes step 1.1 by its self check: the hand-in and the verdict that names it. */
+/** Agent passes step build "run the tests" by its self check: the hand-in and the verdict that names it. */
 const pass11 = (prefix: string, second: number, version: string) => [
-  ev(`${prefix}_submitted`, second, version, { type: 'gate_submitted', ...item, stage: 1, step: 1, step_guid: G11, gate: 'self', self_check: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' }),
+  ev(`${prefix}_submitted`, second, version, { type: 'gate_submitted', ...item, stage: 1, step: 1, step_guid: G11, gate: 'self', self_check: [{ rule: 'test green', accepted: true, evidence: 'green' }], text: 'green' }),
   ev(`${prefix}_verdict`, second + 1, version, { type: 'gate_verdict', ...item, stage: 1, step: 1, step_guid: G11, accepted: true, by: 'agent', why: 'Self check passed', rule: null, next: { stage: 1, step: 2 }, done: false, submitted_event: `${prefix}_submitted` }),
 ]
 const delivered = (second: number, version: string) => ev('delivered', second, version, { type: 'work_item_delivered', ...item, summary: 'done' })
@@ -118,7 +118,7 @@ describe('two machines (round 33, T5)', () => {
     ev('redo', second, '1.0.0', { type: 'redo_queued', ...item, steps: [{ stage: 1, step: 1, step_guid: G11, name: 'run the tests' }], gate: null, by: 'agent', why: 'the tests changed', own_step_guid: G12 })
   const submit12 = (second: number) => ev('sub12', second, '1.0.0', { type: 'gate_submitted', ...item, stage: 1, step: 2, step_guid: G12, gate: 'drillmaster', self_check: [], text: 'pr' })
   const verdict12 = (second: number, accepted: boolean) =>
-    ev('ver12', second, '1.0.0', { type: 'gate_verdict', ...item, stage: 1, step: 2, step_guid: G12, accepted, by: 'drillmaster', why: 'judged', rule: accepted ? null : 'pr 1.1', next: accepted ? { stage: 2, step: 1 } : { stage: 1, step: 2 }, done: false, submitted_event: 'sub12' })
+    ev('ver12', second, '1.0.0', { type: 'gate_verdict', ...item, stage: 1, step: 2, step_guid: G12, accepted, by: 'drillmaster', why: 'judged', rule: accepted ? null : 'pr described', next: accepted ? { stage: 2, step: 1 } : { stage: 1, step: 2 }, done: false, submitted_event: 'sub12' })
 
   it('a redo against a verdict: the redo withdraws the waiting hand-in, so a verdict that sorts after it has no effect, in both orders of import', async () => {
     const common = [init, start, ...pass11('p', 2, '1.0.0'), submit12(4)]
@@ -133,7 +133,7 @@ describe('two machines (round 33, T5)', () => {
 
   it('a redo verdict after the queue changed on the other machine has no effect, and gives the same state on both', async () => {
     const common = [init, start, ...pass11('p', 2, '1.0.0'), redo11(4)]
-    const handIn = ev('rsub', 5, '1.0.0', { type: 'gate_submitted', ...item, stage: 1, step: 1, step_guid: G11, gate: 'self', self_check: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green', redo: true })
+    const handIn = ev('rsub', 5, '1.0.0', { type: 'gate_submitted', ...item, stage: 1, step: 1, step_guid: G11, gate: 'self', self_check: [{ rule: 'test green', accepted: true, evidence: 'green' }], text: 'green', redo: true })
     const redoVerdict = ev('rver', 8, '1.0.0', { type: 'gate_verdict', ...item, stage: 1, step: 1, step_guid: G11, accepted: true, by: 'agent', why: 'Self check passed', rule: null, next: { stage: 1, step: 2 }, done: false, submitted_event: 'rsub', redo: true })
     // Machine B takes 1.1 out of the queue before machine A's verdict of the redo sorts.
     const leave = [

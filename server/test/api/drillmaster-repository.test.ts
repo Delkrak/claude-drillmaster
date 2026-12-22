@@ -23,15 +23,15 @@ const branchesOf = (repo: string) => git(repo, 'for-each-ref', '--format=%(refna
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
 
-const testRule = { id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }
+const testRule = { name: 'green', rule: 'the tests run green', verified_by: 'the test output' }
 const buildAndShip = [
   {
     change: 'a build stage that runs the tests',
     purpose: 'Owner asked for tests',
     ops: [
         { op: 'add_policy', name: 'test', rules: [testRule] },
-        { op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['result'] }] },
-        { op: 'add_stage', name: 'ship', purpose: 'it is out', steps: [{ name: 'tag it', instruction: 'Tag the release.', gate: 'self', rules: [], report: [] }] },
+        { op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'run the tests', instruction: 'Run npm test. Follow {{rule test green}}.', gate: 'self', report: ['result'] }] },
+        { op: 'add_stage', name: 'ship', purpose: 'it is out', steps: [{ name: 'tag it', instruction: 'Tag the release.', gate: 'self', report: [] }] },
     ],
   },
 ]
@@ -161,8 +161,8 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.idle()
     expect(branchesOf(drillmasterRepository)).toEqual([`drillmaster/${one.workItemId}`, `drillmaster/${two.workItemId}`, 'main'])
     expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/events/w_a.jsonl`)).toContain('"work_item_started"')
-    await app.callTool(work, 'work_item_gate', { token: one.token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
-    await app.callTool(work, 'work_item_gate', { token: two.token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await app.callTool(work, 'work_item_gate', { token: one.token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
+    await app.callTool(work, 'work_item_gate', { token: two.token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await app.idle()
     expect(branchesOf(drillmasterRepository)).toEqual([`drillmaster/${one.workItemId}`, `drillmaster/${two.workItemId}`, 'main'])
     expect(git(drillmasterRepository, 'show', `drillmaster/${one.workItemId}:shop/items/${one.workItemId}/events/w_a.jsonl`)).toContain('"gate_verdict"')
@@ -173,7 +173,7 @@ describe('a project kept in its Drillmaster repository', () => {
     const item = Object.values((await app.state(work)).workItems).find((candidate) => candidate.key === '#1')!
     const itemToken = tokenByIssue['#1']!
     await writeFile(path.join(work, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
-    await app.callTool(work, 'work_item_gate', { token: itemToken, step: '2.1', self_check_report: [], text: 'tagged', artifacts: ['shot.png'] })
+    await app.callTool(work, 'work_item_gate', { token: itemToken, step: 'ship "tag it"', self_check_report: [], text: 'tagged', artifacts: ['shot.png'] })
     await app.callTool(work, 'work_item_deliver', { token: itemToken, post_mortem: postMortem })
     await app.idle()
     const handIn = (await app.events(work)).find((event) => event.type === 'gate_submitted' && event.work_item_id === item.work_item_id && event.artifacts)!
@@ -261,7 +261,7 @@ describe('a project kept in its Drillmaster repository', () => {
     await app.hook(work, 'SessionStart', { session_id: 'a10', source: 'startup' })
     await app.idle()
     const { token } = await startItem('#3')
-    await app.callTool(work, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await app.callTool(work, 'work_item_gate', { token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await app.idle()
     const brief = await app.hook(work, 'SessionStart', { session_id: 'a11', source: 'startup' })
     await app.idle()

@@ -5,11 +5,11 @@ import { folderKey } from '../../src/adapters/projects.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { OWNER_WORDS_REVIEW_KIND } from '../../src/core/review.js'
 import type { UsageBucket } from '../../src/core/tokens.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
+import { VERSION } from '../../src/version.js'
 import { workflowOfWorkItem } from '../../src/core/work.js'
 import type { ReviewRequest } from '../../src/ports.js'
-import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, tempDir, testPorts } from '../helpers.js'
+import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, tempDir, testPorts, testWorkflow } from '../helpers.js'
 
 /*
  * One project log, built through the real app, that holds every kind of event a `query_logs`
@@ -17,10 +17,10 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf,
  * ids, a scripted reviewer; the only files are a session transcript in a temporary folder, removed
  * at the end.
  *
- * The workflow (1.0.0): stage 1 "build": 1.1 "reproduce the bug" (self gate, test 1.1, only when
- * `bug`), 1.2 "run the tests" (self gate, test 1.1, skippable by Owner), 1.3 "say what the PR
- * changes" (Drillmaster gate, test 1.1 and pr 1.1); stage 2 "review": 2.1 "Owner approves" (Owner
- * gate, test 1.1 and pr 1.1). Labels `bug` and `ui`; one judged measure.
+ * The workflow (1.0.0): stage 1 "build": 1.1 "reproduce the bug" (self gate, test green, only when
+ * `bug`), 1.2 "run the tests" (self gate, test green, skippable by Owner), 1.3 "say what the PR
+ * changes" (Drillmaster gate, test green and pr described); stage 2 "review": 2.1 "Owner approves" (Owner
+ * gate, test green and pr described). Labels `bug` and `ui`; one judged measure.
  * Version 2.0.0 (staged and applied below) puts step "write the plan" first in stage 1, so every
  * step of stage 1 is renumbered: "run the tests" is 1.3 there.
  *
@@ -33,7 +33,7 @@ import { EMPTY_POST_MORTEM, OBJECTIVE, ownerAsksToStage, ownerDecides, reviewOf,
  *   of each kind; 1.1 rejected by its self check (one rule), then accepted with label ui reported;
  *   AskUserQuestion answered by Owner, and one Agent filled in; 1.3 rejected by Drillmaster, then
  *   its review fails (reviewer_used failed), then accepted; the Owner gate 2.1 waits, Owner rejects
- *   it in chat (verdict rule "test 1.1, pr 1.1") in the same reading as beta's declined skip (one
+ *   it in chat (verdict rule "test green, pr described") in the same reading as beta's declined skip (one
  *   reviewer call booked to both items), then approves it; delivered with a post mortem naming
  *   work_item_gate (a complaint); Drillmaster judges a measure on it; an added_step after delivery;
  *   tokens read at Stop and at SessionEnd (after delivery).
@@ -65,9 +65,9 @@ const DIR = FULL_LOG_DIR
 const TOOL = (name: string) => `mcp__plugin_drillmaster_drillmaster__${name}`
 
 const OWNER_CORRECTIONS = { name: 'owner corrections', short: 'OC', color: 'rose' as const, definition: 'Owner corrects the work.', show: true }
-const step = (n: number, name: string, extra: Record<string, unknown> = {}) => ({ n, name, instruction: `Do: ${name}.`, gate: 'self', rules: ['test 1.1'], report: [], ...extra })
+const step = (n: number, name: string, extra: Record<string, unknown> = {}, rules = '{{rule test green}}') => ({ n, name, instruction: `Do: ${name}. Follow ${rules}.`, gate: 'self', report: [], ...extra })
 
-export const FULL_LOG_WORKFLOW: WorkflowDocument = migrateWorkflow({
+export const FULL_LOG_WORKFLOW: WorkflowDocument = testWorkflow({
   version: '1.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
@@ -78,14 +78,14 @@ export const FULL_LOG_WORKFLOW: WorkflowDocument = migrateWorkflow({
       steps: [
         step(1, 'reproduce the bug', { if: 'bug' }),
         step(2, 'run the tests', { skippable: 'owner' }),
-        step(3, 'say what the PR changes', { gate: 'drillmaster', rules: ['test 1.1', 'pr 1.1'] }),
+        step(3, 'say what the PR changes', { gate: 'drillmaster' }, '{{rule test green}} and {{rule pr described}}'),
       ],
     },
-    { n: 2, name: 'review', purpose: 'Owner accepts the change', steps: [step(1, 'Owner approves', { gate: 'owner', rules: ['test 1.1', 'pr 1.1'] })] },
+    { n: 2, name: 'review', purpose: 'Owner accepts the change', steps: [step(1, 'Owner approves', { gate: 'owner' }, '{{rule test green}} and {{rule pr described}}')] },
   ],
   policies: [
-    { name: 'test', rules: [{ id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
-    { name: 'pr', rules: [{ id: '1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
+    { name: 'test', rules: [{ name: 'green', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
+    { name: 'pr', rules: [{ name: 'described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
   ],
   labels: [
     { name: 'bug', description: 'the work fixes a bug' },
@@ -251,10 +251,10 @@ export async function fullLog(): Promise<FullLog> {
   await report('reportQuestion', 'question', 'asked Owner about the separator; Owner said ;')
   await report('reportRequired', 'required', 'needs write access to the export folder')
 
-  const one = await call('sA', 'work_item_gate', { token: gated.token, step: '1.1', text: 'red', self_check_report: [{ rule: 'test 1.1', accepted: false, evidence: '2 tests red' }] })
+  const one = await call('sA', 'work_item_gate', { token: gated.token, step: 'build "reproduce the bug"', text: 'red', self_check_report: [{ rule: 'test green', accepted: false, evidence: '2 tests red' }] })
   if (one.error || one.value.verdict !== 'rejected') throw new Error(`fullLog: the self check was to fail: ${one.text}`)
   await mark('oneRuleVerdict', (event) => event.type === 'gate_verdict' && !event.accepted && event.by === 'agent')
-  await gate('sA', gated.token, '1.1', ['test 1.1'], { labels: { ui: true } })
+  await gate('sA', gated.token, 'build "reproduce the bug"', ['test green'], { labels: { ui: true } })
   await mark('labelsReported', (event) => event.type === 'labels_reported' && event.work_item_id === gated.id)
   await mark('gateCallTrace', (event) => event.type === 'work_trace' && event.hook === 'PostToolUse' && event.tool === TOOL('work_item_gate'))
 
@@ -270,22 +270,22 @@ export async function fullLog(): Promise<FullLog> {
   await hook('sA', 'PostToolUse', { tool_name: 'AskUserQuestion', tool_use_id: 'ask_agent', tool_input: { questions: [filled], answers: { 'Quote every field?': 'no' } }, tool_response: { answers: { 'Quote every field?': 'no' }, annotations: {} } })
   await mark('askAgentPost', (event) => event.type === 'work_trace' && event.hook === 'PostToolUse' && event.tool_use_id === 'ask_agent')
 
-  await gate('sA', gated.token, '1.2', ['test 1.1'])
-  ports.reviewer.enqueue('gate', { accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what it changes.' })
-  const rejected = await gate('sA', gated.token, '1.3', ['test 1.1', 'pr 1.1'])
+  await gate('sA', gated.token, 'build "run the tests"', ['test green'])
+  ports.reviewer.enqueue('gate', { accepted: false, rule: 'pr described', why: 'The PR description does not say what it changes.' })
+  const rejected = await gate('sA', gated.token, 'build "say what the PR changes"', ['test green', 'pr described'])
   if (rejected.verdict !== 'rejected') throw new Error('fullLog: Drillmaster was to reject 1.3')
   await mark('drillmasterRejection', (event) => event.type === 'gate_verdict' && event.by === 'drillmaster' && !event.accepted)
   // No answer scripted: the reviewer fails, and the gate waits.
-  const failed = await gate('sA', gated.token, '1.3', ['test 1.1', 'pr 1.1'])
+  const failed = await gate('sA', gated.token, 'build "say what the PR changes"', ['test green', 'pr described'])
   if (failed.verdict !== 'pending') throw new Error('fullLog: the review of 1.3 was to fail')
   await mark('reviewFailed', (event) => event.type === 'review_failed')
   await mark('reviewerFailed', (event) => event.type === 'reviewer_used' && event.failed)
   ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await gate('sA', gated.token, '1.3', ['test 1.1', 'pr 1.1'])
+  await gate('sA', gated.token, 'build "say what the PR changes"', ['test green', 'pr described'])
   await mark('drillmasterAccepted', (event) => event.type === 'gate_verdict' && event.by === 'drillmaster' && event.accepted)
-  await ownerGate('sA', gated.token, '2.1')
+  await ownerGate('sA', gated.token, 'review "Owner approves"')
   await mark('ownerGateSubmitted', (event) => event.type === 'gate_submitted' && event.gate === 'owner')
-  await hook('sA', 'Stop', { last_assistant_message: 'The PR is open: please review step 2.1.' })
+  await hook('sA', 'Stop', { last_assistant_message: 'The PR is open: please review step review "Owner approves".' })
   await mark('agentMessageOnItem', (event) => event.type === 'work_trace' && event.hook === 'Stop' && event.work_item_id === gated.id)
   await mark('tokensUsed', (event) => event.type === 'tokens_used')
 
@@ -293,30 +293,30 @@ export async function fullLog(): Promise<FullLog> {
   await hook('sB', 'SessionStart', { source: 'startup' })
   const skipped = await start('sB', '#2', { bug: false })
   await mark('conditionSkip', (event) => event.type === 'step_skip_decided' && event.by === 'condition' && event.work_item_id === skipped.id)
-  await ok('sB', 'work_item_skip', { token: skipped.token, step: '1.2', why: 'a docs-only change has no tests to run' })
+  await ok('sB', 'work_item_skip', { token: skipped.token, step: 'build "run the tests"', why: 'a docs-only change has no tests to run' })
   await mark('skipRequested', (event) => event.type === 'step_skip_requested')
 
   // Owner rejects gated's Owner gate and declines skipped's skip: one reading of Owner's words, booked to both.
   let since = await count()
   await decide((question) =>
-    question.startsWith(`Owner gate of ${gated.id} `) ? { answer: 'Reject', notes: 'the PR has no test output' } : question.startsWith('Skip step 1.2') ? { answer: 'Decline', notes: 'run them anyway' } : undefined,
+    question.startsWith(`Owner gate of ${gated.id} `) ? { answer: 'Reject', notes: 'the PR has no test output' } : question.startsWith('Skip step build "run the tests"') ? { answer: 'Decline', notes: 'run them anyway' } : undefined,
   )
   await mark('twoRuleVerdict', (event) => event.type === 'gate_verdict' && event.by === 'owner' && !event.accepted, since)
   await mark('skipDeclined', (event) => event.type === 'step_skip_decided' && event.by === 'owner' && !event.accepted, since)
   await mark('reviewerTwoItems', (event) => event.type === 'reviewer_used' && event.kind === OWNER_WORDS_REVIEW_KIND && event.work_item_ids.length === 2, since)
   await mark('ownerRejectionWords', (event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit' && event.work_item_id === gated.id, since)
 
-  await ownerGate('sA', gated.token, '2.1')
-  await ok('sB', 'work_item_skip', { token: skipped.token, step: '1.2', why: 'a docs-only change: the tests do not touch it' })
+  await ownerGate('sA', gated.token, 'review "Owner approves"')
+  await ok('sB', 'work_item_skip', { token: skipped.token, step: 'build "run the tests"', why: 'a docs-only change: the tests do not touch it' })
   since = await count()
-  await decide((question) => (question.startsWith(`Owner gate of ${gated.id} `) || question.startsWith('Skip step 1.2') ? 'Approve' : undefined))
+  await decide((question) => (question.startsWith(`Owner gate of ${gated.id} `) || question.startsWith('Skip step build "run the tests"') ? 'Approve' : undefined))
   await mark('ownerGateApproved', (event) => event.type === 'gate_verdict' && event.by === 'owner' && event.accepted, since)
   await mark('skipApproved', (event) => event.type === 'step_skip_decided' && event.by === 'owner' && event.accepted, since)
 
-  ports.reviewer.enqueue('measures', { measured: [{ measure: OWNER_CORRECTIONS.name, occurrences: [{ step: '2.1', events: [marks.ownerRejectionWords], why: 'Owner sent the PR back for its test output.' }] }] })
+  ports.reviewer.enqueue('measures', { measured: [{ measure: OWNER_CORRECTIONS.name, occurrences: [{ step: 'review "Owner approves"', events: [marks.ownerRejectionWords], why: 'Owner sent the PR back for its test output.' }] }] })
   await ok('sA', 'work_item_deliver', {
     token: gated.token,
-    post_mortem: { keep: [{ refs: ['step 1.3'], text: "Drillmaster's review caught the PR text" }], change: [{ refs: ['tool work_item_gate'], text: 'work_item_gate should say which label it needs before I hand in' }] },
+    post_mortem: { keep: [{ refs: ['step build "say what the PR changes"'], text: "Drillmaster's review caught the PR text" }], change: [{ refs: ['tool work_item_gate'], text: 'work_item_gate should say which label it needs before I hand in' }] },
   })
   await app.idle()
   await mark('delivered', (event) => event.type === 'work_item_delivered' && event.work_item_id === gated.id)
@@ -330,8 +330,8 @@ export async function fullLog(): Promise<FullLog> {
   await mark('tokensAfterDelivery', (event) => event.type === 'tokens_used' && event.parts.some((part: { closed: boolean }) => part.closed))
 
   ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await gate('sB', skipped.token, '1.3', ['test 1.1', 'pr 1.1'])
-  await ownerGate('sB', skipped.token, '2.1')
+  await gate('sB', skipped.token, 'build "say what the PR changes"', ['test green', 'pr described'])
+  await ownerGate('sB', skipped.token, 'review "Owner approves"')
   await decide((question) => (question.startsWith(`Owner gate of ${skipped.id} `) ? 'Approve' : undefined))
   await ok('sB', 'work_item_deliver', { token: skipped.token, post_mortem: EMPTY_POST_MORTEM })
   await app.idle()
@@ -342,13 +342,13 @@ export async function fullLog(): Promise<FullLog> {
   await mark('retro1', (event) => event.type === 'retrospective_ran' && event.retro_id === firstRetroId)
   await says('owner', 'the Owner gate sent #1 back for test output: make the tests show in the PR')
   await mark('ownerPromptRetro1', (event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit' && event.session_id === 'owner')
-  await ok('owner', 'workflow_retrospective', { retro_id: firstRetroId, analysis: 'Owner sent one PR back for missing test output.', proposals: [{ refs: ['step 1.3'], text: 'plan the work before reproducing the bug' }] })
+  await ok('owner', 'workflow_retrospective', { retro_id: firstRetroId, analysis: 'Owner sent one PR back for missing test output.', proposals: [{ refs: ['step build "say what the PR changes"'], text: 'plan the work before reproducing the bug' }] })
   await mark('retro1Noted', (event) => event.type === 'retrospective_noted' && event.retro_id === firstRetroId)
 
   // ---- abandoned (#3): stopped, resumed, taken over, a refused take-up, a switch
   await hook('sC', 'SessionStart', { source: 'startup' })
   const abandoned = await start('sC', '#3', { bug: false })
-  await gate('sC', abandoned.token, '1.2', ['test 1.1'])
+  await gate('sC', abandoned.token, 'build "run the tests"', ['test green'])
   await ok('sC', 'work_item_stop', { token: abandoned.token, why: 'Owner switched me to other work; 1.3 is left' })
   await mark('stopped', (event) => event.type === 'work_item_stopped' && !event.implicit)
   await ok('sC', 'work_item_resume', { key: '#3' })
@@ -369,7 +369,7 @@ export async function fullLog(): Promise<FullLog> {
 
   // ---- staging: handed in, sent back, an ignored event, handed in again, approved and applied
   await ownerAsksToStage(app, DIR, 'owner')
-  const PLAN_FIRST = { op: 'add_step', stage: '1', after: '0', step: { name: 'write the plan', instruction: 'Write the plan in the PR.', gate: 'self', rules: [], report: [] } }
+  const PLAN_FIRST = { op: 'add_step', stage: 'build', after: '0', step: { name: 'write the plan', instruction: 'Write the plan in the PR.', gate: 'self', report: [] } }
   await ok('owner', 'workflow_stage', { action: 'add', change: 'plan first', purpose: 'Owner sent #1 back', ops: [PLAN_FIRST] })
   await mark('changeStaged', (event) => event.type === 'change_staged')
   ports.reviewer.enqueue('stage_review', reviewOf())
@@ -381,12 +381,12 @@ export async function fullLog(): Promise<FullLog> {
   // flow here makes one, so it is appended as an import would store it.
   const stale = marks.changeStaged!
   const ignoredId = 'other_stage_noted'
-  await ports.store.append(project, { id: ignoredId, at: later(await lastAt(), 500), type: 'stage_noted', base: stale, note: 'from another machine' } as DrillmasterEvent)
+  await ports.store.append(project, { id: ignoredId, at: later(await lastAt(), 500), type: 'stage_noted', drillmaster_version: VERSION, base: stale, note: 'from another machine' } as DrillmasterEvent)
   marks.ignoredStaging = ignoredId
   await ownerAsksToStage(app, DIR, 'owner')
   await ok('owner', 'workflow_stage', { action: 'patch', n: 1, patch: { purpose: 'Owner sent #1 back for missing test output' } })
   // The version's redo advice, which the upgrade notice gives the open items (round 33, D7).
-  await ok('owner', 'workflow_stage', { action: 'advice', text: 'An item past 1.1 can do the new plan step.' })
+  await ok('owner', 'workflow_stage', { action: 'advice', text: 'An item past build "write the plan" can do the new plan step.' })
   await mark('stageAdvised', (event) => event.type === 'stage_advised')
   ports.reviewer.enqueue('stage_review', reviewOf())
   await ok('owner', 'workflow_stage', { action: 'hand_in' })
@@ -394,7 +394,7 @@ export async function fullLog(): Promise<FullLog> {
   await decide((question) => (question.startsWith('Hand-in ') ? 'Approve' : undefined))
   await mark('handInApproved', (event) => event.type === 'stage_decided' && event.approved, since)
   // #5 passes 1.2 on 1.0.0, so it has verdicts on both versions.
-  await gate('sD', moved.token, '1.2', ['test 1.1'])
+  await gate('sD', moved.token, 'build "run the tests"', ['test green'])
   const applied = await ok('owner', 'workflow_stage', { action: 'apply' })
   if (applied.workflow_version !== '2.0.0') throw new Error(`fullLog: the change was to make 2.0.0, not ${applied.workflow_version}`)
   await mark('workflowChanged', (event) => event.type === 'workflow_changed' && event.staged)
@@ -422,8 +422,8 @@ export async function fullLog(): Promise<FullLog> {
   }
   // Every step of stage 1 moved: "say what the PR changes" is 1.4 on 2.0.0, and the item is there.
   ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await gate('sD', moved.token, '1.4', ['test 1.1', 'pr 1.1'])
-  await ownerGate('sD', moved.token, '2.1')
+  await gate('sD', moved.token, 'build "say what the PR changes"', ['test green', 'pr described'])
+  await ownerGate('sD', moved.token, 'review "Owner approves"')
   await decide((question) => (question.startsWith(`Owner gate of ${moved.id} `) ? 'Approve' : undefined))
   await ok('sD', 'work_item_deliver', { token: moved.token, post_mortem: EMPTY_POST_MORTEM })
   await app.idle()
@@ -436,15 +436,15 @@ export async function fullLog(): Promise<FullLog> {
   // ---- plain (#6, sF, on 2.0.0)
   await hook('sF', 'SessionStart', { source: 'startup' })
   const plain = await start('sF', '#6')
-  const needs = await call('sF', 'work_item_gate', { token: plain.token, step: '1.1', text: 'planned', self_check_report: [] })
+  const needs = await call('sF', 'work_item_gate', { token: plain.token, step: 'build "write the plan"', text: 'planned', self_check_report: [] })
   if (!needs.error) throw new Error('fullLog: the gate of #6 was to need label bug')
   await mark('gateLabelsNeeded', (event) => event.type === 'labels_needed' && event.work_item_id === plain.id)
-  await gate('sF', plain.token, '1.1', [], { labels: { bug: true } })
-  await gate('sF', plain.token, '1.2', ['test 1.1'])
-  await gate('sF', plain.token, '1.3', ['test 1.1'])
+  await gate('sF', plain.token, 'build "write the plan"', [], { labels: { bug: true } })
+  await gate('sF', plain.token, 'build "reproduce the bug"', ['test green'])
+  await gate('sF', plain.token, 'build "run the tests"', ['test green'])
   ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await gate('sF', plain.token, '1.4', ['test 1.1', 'pr 1.1'])
-  await ownerGate('sF', plain.token, '2.1')
+  await gate('sF', plain.token, 'build "say what the PR changes"', ['test green', 'pr described'])
+  await ownerGate('sF', plain.token, 'review "Owner approves"')
   await decide((question) => (question.startsWith(`Owner gate of ${plain.id} `) ? 'Approve' : undefined))
   await ok('sF', 'work_item_deliver', { token: plain.token, post_mortem: EMPTY_POST_MORTEM })
   await app.idle()
@@ -465,7 +465,7 @@ export async function fullLog(): Promise<FullLog> {
   await mark('retro2', (event) => event.type === 'retrospective_ran' && event.retro_id === secondRetroId)
   await says('owner', 'planning first helped #5; keep it')
   await mark('ownerPromptRetro2', (event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit' && event.session_id === 'owner')
-  await ok('owner', 'workflow_retrospective', { retro_id: secondRetroId, analysis: 'The plan step sent #5 back once, and it went through.', proposals: [{ refs: ['step 1.1'], text: 'keep the plan step' }] })
+  await ok('owner', 'workflow_retrospective', { retro_id: secondRetroId, analysis: 'The plan step sent #5 back once, and it went through.', proposals: [{ refs: ['step build "write the plan"'], text: 'keep the plan step' }] })
   await mark('retro2Noted', (event) => event.type === 'retrospective_noted' && event.retro_id === secondRetroId)
 
   await app.idle()

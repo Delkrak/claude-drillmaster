@@ -204,8 +204,9 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
         as Owner's.
       - **A skip Owner asks for in advance:** for a skip Owner decides, the reviewer reads Owner's
         words since the work item started, after Owner last decided at that step. Words said before
-        the step count only to skip it, and only when Owner names the step by its number and its
-        whole name ("skip step 2.2 README"; "skip 2.2" or "skip the README step" don't), which
+        the step count only to skip it, and only when Owner names the step by its whole name,
+        and by its stage too when another stage has a step of that name ("skip step write the
+        README"; "skip the README step" doesn't), which
         Drillmaster checks itself on Owner's own words. They never refuse a skip: Owner is asked at
         the step. The prompt that starts or resumes a work item is not read for it yet: say it once
         the work is under way. Hooks only inform and remind: when something waits for Owner,
@@ -416,7 +417,7 @@ on different versions run side by side and know nothing of each other.
 | MCP tool | What it does |
 |---|---|
 | `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item labels, the project's key pattern and the current version's scoreboard. |
-| `workflow_find` | Returns the parts of the workflow that refs name (`rule pr 1.1`, `step 2.1`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
+| `workflow_find` | Returns the parts of the workflow that refs name (`rule pr described`, `step build "run the tests"`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
 | `workflow_setup` | Creates workflow `0.0.0`, once per project: the objective, its measures and the Drillmaster repository. |
 | `workflow_retrospective` | `{}` returns a summary of what happened since the last retrospective, built from the log, at any time; `{retro_id, analysis, proposals}` records Agent's analysis and proposals; `{retro_id}` reads one back. It changes nothing in the workflow. |
 | `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
@@ -505,7 +506,7 @@ else is a patch. Every event records the workflow and Drillmaster versions it wa
 
 **Upgrades.** Each open work item always uses the newest workflow version. When a version is
 applied, every open work item moves to it at once, also a stopped one. It stays at its step (matched
-by GUID; the step can have a new number). The work on its active step starts again: a waiting
+by GUID; the step can have a new name or place). The work on its active step starts again: a waiting
 hand-in or skip is withdrawn, not rejected. When the new version removed the step, the work item
 keeps all its passes and goes to the first step it has not done after the last step it did that
 the new version still has. Steps the new version added before the work item are not done; the item page says so.
@@ -517,7 +518,7 @@ queues none.
 stays at its own step and does the queue first, in the order of the workflow, each step with its own
 gate and current text. It can not leave its step, or be delivered, while the queue has steps. A
 Drillmaster gate or an Owner gate can reject with a redo, and a step text can require one ("If Owner
-asks for a change, redo step 1.1"); a Drillmaster gate rejects when that redo was not done. A redo
+asks for a change, redo {{step build "run the tests"}}"); a Drillmaster gate rejects when that redo was not done. A redo
 is planned work: its time, cost, hand-ins and rejections count on the step that called it, with a
 part for each redone step. `work_item_goto` moves the work item to another step, back or forward,
 and only Owner decides it, in Owner's own words. Back, the work item does that step and the steps
@@ -526,12 +527,22 @@ after it again; forward, the steps between are passed over. A goto clears the re
 **Skippable steps.** A step can be skippable (`"skippable": "self" | "drillmaster" | "owner"`), for
 example a production test that not every work item needs. Agent asks with `work_item_skip` at that
 step, and the step says who decides. Only the current step can be skipped; there is no late start.
-Owner can still decide a skip ahead of time, by naming the step in full: "skip step 2.2 README".
+Owner can still decide a skip ahead of time, by naming the step in full: "skip step write the README".
 
-**References.** Every component of a workflow is named the same way everywhere: `step 1.2`,
-`stage 1`, `rule pr 1.1`, `policy pr`, `label bug`, and `tool work_item_deliver` for Drillmaster's
-own tools. Where a field fixes the kind, it is left out (`"step": "1.2"`). Behind each is a GUID
-that stays with the component across versions, so its history can be followed.
+**References.** Every component of a workflow is named the same way everywhere, by names and never by
+numbers: `stage build`, `step build "run the tests"`, `policy pr`, `rule pr described`, `label bug`,
+and `tool work_item_deliver` for Drillmaster's own tools. A name with a space goes in quotes, with `\"`
+for a quote in it. Where a field fixes the kind, it can be left out (`"step": "build \"run the
+tests\""`). A text of the workflow names a component in double braces, as `{{rule pr described}}`, and
+`\{{` writes braces that are no reference. Behind each is a GUID that stays with the component across
+versions: a text stores the GUID and shows the name, so a reference follows a rename or a move, and
+the component's history can be followed.
+
+**Rules of a step.** A step's gate checks the rules that the step's text references: `{{rule pr
+described}}` for one, `{{policy pr}}` for each rule of the policy. A policy says what must be true; the
+step gives the order of work. A staged change can hold a reference to a part that a later change adds.
+It can not be handed in while a reference names nothing or a removed part, or while no step uses a
+rule: Drillmaster names each place to fix.
 
 **Tool capture.** The `PostToolUse` hook sees what Agent's commands print. By default a trace keeps
 the last 20 lines, redacted. The workflow's `tool_captures` rules say what to keep of a shell
@@ -556,6 +567,14 @@ work item's trace.
 A workflow that names `owner_friction_per_item` keeps it as a measure it defines, judged like any
 other. Complaints about Drillmaster's own tools, from Agent's post mortems and impediments, show
 per tool, newest first.
+
+**Upgrading to 0.31.** Rules and steps get names instead of numbers, by themselves: rule 1.1 of policy
+`pr` becomes the rule named `1.1`, so `rule pr 1.1` still finds it, and each step's text gets the
+references to the rules it checked. One last stage, `migration (please delete)`, lists each old number
+with its reference, and holds the rules no step used. No work item does it. With Owner, as a staged
+change, Agent gives the parts real names, replaces the old numbers in the texts, puts each unused rule
+where it belongs or removes it, and deletes the stage. A change
+that was staged before the upgrade is dropped: stage it again.
 
 **Upgrading to 0.24.** The project's log loads as it is, but what earlier versions kept that 0.24
 no longer does shows nowhere: workflow experiments and their verdicts, retrospectives with findings

@@ -118,14 +118,16 @@ describe('an abandoned work item (issue #44)', () => {
     })
 
     it('merges with a message that says where it was abandoned, and why', () => {
-      const item = foldState([...seed(), started(), abandoned(), agentPostMortem(), drillmasterPostMortem()]).workItems.wi_1!
-      expect(mergeMessage(item)).toBe(`wi_1 (KEE-12: export): abandoned at step 1.1 on workflow ${WORKFLOW_3.version}: went another way`)
+      const state = foldState([...seed(), started(), abandoned(), agentPostMortem(), drillmasterPostMortem()])
+      const item = state.workItems.wi_1!
+      expect(mergeMessage(state, item)).toBe(`wi_1 (KEE-12: export): abandoned at step build "run the tests" on workflow ${WORKFLOW_3.version}: went another way`)
     })
 
     it('uses the first line of the reason in the merge message', () => {
       const multiline = event({ type: 'work_item_abandoned', work_item_id: 'wi_1', why: 'merged in PR 12\n\nnever closed out', quote: 'q', owner_words: 'ow', stage: null, step: null })
-      const item = foldState([...seed(), started(), multiline, agentPostMortem(), drillmasterPostMortem()]).workItems.wi_1!
-      expect(mergeMessage(item)).toBe(`wi_1 (KEE-12: export): abandoned past its last step on workflow ${WORKFLOW_3.version}: merged in PR 12`)
+      const state = foldState([...seed(), started(), multiline, agentPostMortem(), drillmasterPostMortem()])
+      const item = state.workItems.wi_1!
+      expect(mergeMessage(state, item)).toBe(`wi_1 (KEE-12: export): abandoned past its last step on workflow ${WORKFLOW_3.version}: merged in PR 12`)
     })
 
     it('publishes the abandon at once', () => {
@@ -171,7 +173,7 @@ describe('an abandoned work item (issue #44)', () => {
   it("is in the retrospective's summary with where it stopped and why", () => {
     const events = [...seed(), started(), abandoned(), agentPostMortem()]
     const summary = retroSummary(foldState(events), events, [])
-    expect(summary).toContain("## Work items abandoned (1)\n- KEE-12: export (wi_1) at step 1.1: went another way")
+    expect(summary).toContain('## Work items abandoned (1)\n- KEE-12: export (wi_1) at step build "run the tests": went another way')
     expect(summary).toContain("## Open work items (0)\n- none")
   })
 

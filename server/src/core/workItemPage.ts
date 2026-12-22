@@ -3,14 +3,15 @@ import type { Artifact, DrillmasterEvent, GateSubmitted, GateVerdict, StepSkipDe
 import { countsByMeasure, marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { labelRecordsOf } from './review.js'
 import { measureJudgementEventsOf, redoPartOf, type RedoPartCounts } from './measures.js'
-import { refOfGuid } from './refs.js'
+import { refOfGuid, ruleNamesOf, stepGuidOfCall, stepName, stepNameOf, type Versions } from './refs.js'
 import { tokensByItem, type ItemTokens } from './tokenBooking.js'
 import { itemTokensView, projectTokens, stepTokensOf, tokensOfSteps, totalsOf, type ItemTokensView } from './tokenViews.js'
 import { keyOfWorkflowStep, secondsOfStep, workingTimeOf, type WorkingTime } from './workingTime.js'
-import { foldState, labelNameOf, namedLabelsOf, stepKeyOf, type ProjectState, type WorkItemState } from './state.js'
+import { findVersion, foldState, labelNameOf, namedLabelsOf, stepKeyOf, type ProjectState, type WorkItemState } from './state.js'
 import { FINISHED_CALL_HOOKS, GATE_TOOL_NAME, shortened, shownToolName, whatCallDid } from './toolCalls.js'
 import { firstApplyingPosition, gateOfQueued, labelValuesOf, queueOf, workflowOfWorkItem } from './work.js'
-import type { WorkflowDocument, WorkStep } from './workflow.js'
+import { toSemver } from './versions.js'
+import { MIGRATION_STAGE_GUID, type WorkflowDocument, type WorkStep } from './workflow.js'
 import { alternativeOf } from './workflowPage.js'
 
 /** One occurrence of a shown measure on the work item. */
@@ -62,7 +63,7 @@ export interface WorkItemPageStep {
 
 /** One redone step's part of the redo work of the step that called it (round 33, D16). */
 export interface RedoPart {
-  /** The redone step as the item's version numbers it; null for a step it no longer has. */
+  /** The redone step as the item's version names it; null for a step it no longer has. */
   step: string | null
   name: string
   working_seconds: number
@@ -148,6 +149,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const workflow = workflowOfWorkItem(state, item)
+  const versions = [workflow, ...[...state.versions].reverse()]
   const projectDir = eventsUntilAt.find((event) => event.type === 'project_initialized')?.dir ?? ''
   const itemEvents = eventsUntilAt.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId)
   const labelValues = labelValuesOf(workflow, item.labels)
@@ -158,12 +160,14 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
 
   // A gate call is traced after the work item has moved on; the step it submitted is in its input. An
   // input cut short when it was traced is not JSON: that call is placed by where it was traced.
-  const submittedStepRefByTraceId = new Map<string, string>()
+  const submittedStepByTraceId = new Map<string, string>()
   for (const event of itemEvents) {
     if (event.type !== 'work_trace' || !event.tool || !GATE_TOOL_NAME.test(event.tool) || !event.input) continue
     try {
       const submittedStepRef = (JSON.parse(event.input) as { step?: unknown }).step
-      if (typeof submittedStepRef === 'string') submittedStepRefByTraceId.set(event.id, submittedStepRef.replace(/^step\s+/, '').trim())
+      if (typeof submittedStepRef !== 'string') continue
+      const version = findVersion(state, toSemver(event.workflow_version ?? item.workflow_version)) ?? workflow
+      submittedStepByTraceId.set(event.id, stepGuidOfCall(version, submittedStepRef) ?? stepGuidOfCall(workflow, submittedStepRef) ?? '')
     } catch {
       // placed by where it was traced
     }
@@ -175,9 +179,9 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
   const stepTokens = stepTokensOf(eventsUntilAt, workItemId, workingTime.lastStep, tokensOfItems)
   const redoParts = redoPartsOf(workflow, itemEvents, workingTime, tokensOfItems.get(workItemId))
 
-  const stages = workflow.stages.map((stage): WorkItemPageStage => {
+  // The migration step is no part of the item's route (round 35, D17).
+  const stages = workflow.stages.filter((stage) => stage.guid !== MIGRATION_STAGE_GUID).map((stage): WorkItemPageStage => {
     const steps = stage.steps.map((step): WorkItemPageStep => {
-      const stepRef = `${stage.n}.${step.n}`
       // The built-in step 0.1 has no GUID: its events carry its stage and step, and no step_guid.
       const isBuiltIn = step.guid === ''
       const isAtStep = (event: { step_guid?: string; stage?: number | null; step?: number | null }) =>
@@ -187,7 +191,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
       const submissions = itemEvents.filter((event): event is GateSubmitted => event.type === 'gate_submitted' && isAtStep(event))
       const lastSubmission = submissions.at(-1)
       const calls = itemEvents.filter(
-        (event): event is WorkTrace => event.type === 'work_trace' && FINISHED_CALL_HOOKS.has(event.hook) && (submittedStepRefByTraceId.has(event.id) ? submittedStepRefByTraceId.get(event.id) === stepRef : isAtStep(event)),
+        (event): event is WorkTrace => event.type === 'work_trace' && FINISHED_CALL_HOOKS.has(event.hook) && (submittedStepByTraceId.has(event.id) ? submittedStepByTraceId.get(event.id) === step.guid : isAtStep(event)),
       )
       // Where the work item stands now decides, not its history: moving back undoes passes and skips.
       // The built-in step is in neither list, having no GUID: its own verdicts and skips tell, and
@@ -219,7 +223,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
             accepted: verdict.accepted,
             why: verdict.why,
             ...(verdict.redo ? { redo: true as const } : {}),
-            ...(verdict.redo_steps?.length ? { redo_steps: verdict.redo_steps.map((redone) => `${redone.stage}.${redone.step}`) } : {}),
+            ...(verdict.redo_steps?.length ? { redo_steps: verdict.redo_steps.map((redone) => stepNameOf(versions, redone)) } : {}),
           })),
           reports: itemEvents.filter((event): event is WorkReported => event.type === 'work_reported' && isAtStep(event)).map((report) => ({ kind: report.kind, text: report.text, artifacts: report.artifacts ?? [] })),
           submitted: lastSubmission?.text ?? null,
@@ -227,7 +231,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
           waiting_for: isHere && item.pending_gate && item.pending_gate.stage === stage.n && item.pending_gate.step === step.n ? item.pending_gate.gate : null,
         },
         evidence: {
-          self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: check.rule, accepted: check.accepted, evidence: check.evidence })),
+          self_check: (lastSubmission?.self_check ?? []).map((check) => ({ rule: ruleNamesOf(versions, check.rule), accepted: check.accepted, evidence: check.evidence })),
           kept_output: itemEvents
             .filter((event): event is WorkTrace => event.type === 'work_trace' && keptTraceIds.has(event.id))
             .flatMap((trace) => (trace.captures ?? []).map((capture) => ({ tool: shownToolName(trace.tool ?? ''), name: capture.name, lines: [...new Set(capture.lines)] }))),
@@ -274,15 +278,15 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
         }
       : null,
     abandoned: item.abandoned
-      ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: item.abandoned.stage === null ? null : `${item.abandoned.stage}.${item.abandoned.step}`, post_mortems: postMortems }
+      ? { at: item.abandoned.at, why: item.abandoned.why, quote: item.abandoned.quote, step: stepOf(versions, item.abandoned), post_mortems: postMortems }
       : null,
-    stopped: item.status === 'active' && item.stopped ? { at: item.stopped.at, why: item.stopped.why, step: stepOf(item.stopped), implicit: item.stopped.implicit !== null } : null,
-    holding: holdingOfItem(eventsUntilAt, workItemId),
+    stopped: item.status === 'active' && item.stopped ? { at: item.stopped.at, why: item.stopped.why, step: stepOf(versions, item.stopped), implicit: item.stopped.implicit !== null } : null,
+    holding: holdingOfItem(eventsUntilAt, workItemId, versions),
     measures,
     marks_no_step: marks.filter((mark) => mark.step_guid == null || !stepGuidsOnRoute.has(mark.step_guid)).map(itemMark),
     labels: labelDictionaryOf(state, item, workflow),
     label_records: labelRecordsOf(eventsUntilAt, workItemId).map((record): ItemLabelRecord => {
-      const common = { at: record.at, at_start: !record.work_item_id, step: record.stage === null ? null : `${record.stage}.${record.step}` }
+      const common = { at: record.at, at_start: !record.work_item_id, step: stepOf(versions, record) }
       const nameOf = (label: { guid: string; name: string }) => labelNameOf(state, item, label.guid, label.name)
       return record.type === 'labels_checked'
         ? { type: record.type, ...common, labels: record.labels.map((label) => ({ name: nameOf(label), value: label.value })), accepted: record.accepted, why: record.why, error: record.error ?? null }
@@ -321,10 +325,10 @@ export function workItemStepsOf(events: readonly DrillmasterEvent[], workItemId:
     if (!throughSteps.length) return []
     const keys = throughSteps.map((step) => keyOfWorkflowStep(stage.n, step))
     return [
-      { stage: String(stage.n), name: stage.name, working_seconds: keys.reduce((sum, key) => sum + (workingTime.bySteps.get(key) ?? 0), 0), ...tokensOfSteps(stepTokens, keys) },
+      { stage: stage.name, name: stage.name, working_seconds: keys.reduce((sum, key) => sum + (workingTime.bySteps.get(key) ?? 0), 0), ...tokensOfSteps(stepTokens, keys) },
       ...throughSteps.map((step) => {
         const parts = redoParts.get(keyOfWorkflowStep(stage.n, step))
-        return { step: `${stage.n}.${step.n}`, name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]), ...(parts?.length ? { redo_parts: parts } : {}) }
+        return { step: stepName(workflow, stage.n, step.n), name: step.name, working_seconds: secondsOfStep(workingTime, stage.n, step), ...tokensOfSteps(stepTokens, [keyOfWorkflowStep(stage.n, step)]), ...(parts?.length ? { redo_parts: parts } : {}) }
       }),
     ]
   })
@@ -378,7 +382,7 @@ function redoBandOf(workflow: WorkflowDocument, item: WorkItemState, events: rea
   const reachedAt = item.reached_event ? (events.find((event) => event.id === item.reached_event)?.at ?? '') : ''
   return {
     left: queue.map((queued) => ({
-      step: `${queued.stage}.${queued.step}`,
+      step: stepName(workflow, queued.stage, queued.step),
       name: workflow.stages.find((stage) => stage.n === queued.stage)?.steps.find((step) => step.n === queued.step)?.name ?? '',
       by: queued.entry.by,
       why: queued.entry.why,
@@ -394,17 +398,17 @@ function redoBandOf(workflow: WorkflowDocument, item: WorkItemState, events: rea
   }
 }
 
-const stepOf = (at: { stage: number | null; step: number | null }) => (at.stage === null ? null : `${at.stage}.${at.step}`)
+const stepOf = (versions: Versions, at: { stage: number | null; step: number | null; step_guid?: string }) => (at.stage === null ? null : stepNameOf(versions, at))
 
 /** The stops and take-overs of a work item, oldest first; a take-over is placed where the item stood. */
-function holdingOfItem(events: readonly DrillmasterEvent[], workItemId: string): WorkItemPage['holding'] {
+function holdingOfItem(events: readonly DrillmasterEvent[], workItemId: string, versions: Versions): WorkItemPage['holding'] {
   const holding: WorkItemPage['holding'] = []
   for (const [index, event] of events.entries()) {
     if (!('work_item_id' in event) || event.work_item_id !== workItemId) continue
-    if (event.type === 'work_item_stopped') holding.push({ at: event.at, kind: event.implicit ? 'left' : 'stopped', step: stepOf(event), why: event.why })
+    if (event.type === 'work_item_stopped') holding.push({ at: event.at, kind: event.implicit ? 'left' : 'stopped', step: stepOf(versions, event), why: event.why })
     if (event.type === 'work_item_resumed' && event.took_over_from) {
       const item = foldState(events.slice(0, index + 1)).workItems[workItemId]!
-      holding.push({ at: event.at, kind: 'taken_over', step: stepOf(item), why: '' })
+      holding.push({ at: event.at, kind: 'taken_over', step: stepOf(versions, item), why: '' })
     }
   }
   return holding
@@ -444,7 +448,7 @@ export function workItemsListView(events: readonly DrillmasterEvent[], at?: stri
         started_at: item.started_at,
         at_step: currentStep ? currentStep.name : null,
         /** Where an open item's work was stopped (issue #54), until it is resumed. */
-        stopped_at: item.status === 'active' && item.stopped ? (stepOf(item) ?? 'delivery') : null,
+        stopped_at: item.status === 'active' && item.stopped ? (stepOf([workflowOfWorkItem(state, item)], item) ?? 'delivery') : null,
         marks: countsByMeasure(measures, marksByItemId.get(item.work_item_id) ?? []),
       }
     })

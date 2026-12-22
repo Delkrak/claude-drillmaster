@@ -4,35 +4,33 @@ import { findWorkflowParts, findWorkItems, type WorkItemQuery } from '../../src/
 import { foldState } from '../../src/core/state.js'
 import { Refused } from '../../src/core/work.js'
 import { InvalidReference } from '../../src/core/refs.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { EXPERIMENT_1, OBJECTIVE } from '../helpers.js'
+import { EXPERIMENT_1, OBJECTIVE, testWorkflow } from '../helpers.js'
 
 // Issue #46: agents find work items and the parts of the workflow.
 
-const step = (guid: string, n: number, name: string, extra: Record<string, unknown> = {}) => ({ guid, n, name, instruction: `Do: ${name}.`, gate: 'self', rules: [], report: [`what ${name} gave`], ...extra })
+const step = (guid: string, n: number, name: string, { rule, ...extra }: { rule?: string } & Record<string, unknown> = {}) => ({ guid, n, name, instruction: `Do: ${name}.${rule ? ` Follow {{rule ${rule}}}.` : ''}`, gate: 'self', report: [`what ${name} gave`], ...extra })
 const label = (guid: string, name: string, description: string, extra: Record<string, unknown> = {}) => ({ guid, name, description, ...extra })
 
 /** 1.0.0: stage 1 Plan (1.1 read, 1.2 plan if ui, 1.3 scope), stage 2 Build (2.1 write code, 2.2 an old step). Labels bug, ui, flaky. */
-const V1 = migrateWorkflow({
+const V1 = testWorkflow({
   version: '1.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
     { guid: 'st-plan', n: 1, name: 'Plan', purpose: 'know what to build', steps: [step('s-read', 1, 'read the issue'), step('s-plan', 2, 'write a plan', { if: 'ui' }), step('s-scope', 3, 'check the scope')] },
-    { guid: 'st-build', n: 2, name: 'Build', purpose: 'it works', steps: [step('s-code', 1, 'write code', { rules: ['test 1.1'] }), step('s-old', 2, 'an old step')] },
+    { guid: 'st-build', n: 2, name: 'Build', purpose: 'it works', steps: [step('s-code', 1, 'write code', { rule: 'test green' }), step('s-old', 2, 'an old step')] },
   ],
-  policies: [{ guid: 'p-test', name: 'test', rules: [{ guid: 'r-test', id: '1.1', rule: 'the tests pass', verified_by: 'running npm test' }] }],
+  policies: [{ guid: 'p-test', name: 'test', rules: [{ guid: 'r-test', name: 'green', rule: 'the tests pass', verified_by: 'running npm test' }] }],
   labels: [label('l-bug', 'bug', 'it fixes a bug'), label('l-ui', 'ui', 'it changes the UI'), label('l-flaky', 'flaky', 'a flaky test')],
   tool_captures: [],
 })
 
 /**
  * 2.0.0: ui renamed user-facing and a new label named ui; step 1.3 moved to stage 2; a review step
- * before write code (so 2.1 is 2.2 now); the old step removed; stage 3 Ship if bug; a stage named
- * Build twice is avoided, a Review stage named as stage 4 to test a duplicate name; captures and
- * experiments.
+ * before write code (so 2.1 is 2.2 now); the old step removed; stage 3 Ship if bug; captures
+ * and experiments.
  */
-const V2 = migrateWorkflow({
+const V2 = testWorkflow({
   version: '2.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
@@ -43,19 +41,19 @@ const V2 = migrateWorkflow({
       name: 'Build',
       purpose: 'it works',
       steps: [
-        step('s-review', 1, 'review the PR', { gate: 'drillmaster', rules: ['pr 1.1'], skippable: 'owner', update: 'minor' }),
-        step('s-code', 2, 'write code', { rules: ['test 1.1'] }),
+        step('s-review', 1, 'review the PR', { gate: 'drillmaster', rule: 'pr described', skippable: 'owner', update: 'minor' }),
+        step('s-code', 2, 'write code', { rule: 'test green' }),
         step('s-scope', 3, 'check the scope'),
       ],
     },
     { guid: 'st-ship', n: 3, name: 'Ship', purpose: 'it reaches users', if: 'bug', steps: [step('s-release', 1, 'release', { gate: 'owner' })] },
     { guid: 'st-check', n: 4, name: 'Check', purpose: 'look again', steps: [step('s-look', 1, 'look again')] },
-    { guid: 'st-check2', n: 5, name: 'Check', purpose: 'and again', steps: [step('s-look2', 1, 'look once more')] },
+    { guid: 'st-check2', n: 5, name: 'Recheck', purpose: 'and again', steps: [step('s-look2', 1, 'look once more')] },
   ],
   policies: [
-    { guid: 'p-test', name: 'test', rules: [{ guid: 'r-test', id: '1.1', rule: 'the tests pass', verified_by: 'running npm test' }] },
-    { guid: 'p-pr', name: 'pr', rules: [{ guid: 'r-pr', id: '1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
-    { guid: 'p-docs', name: 'docs', rules: [{ guid: 'r-docs', id: '1.1', rule: 'the README is current', verified_by: 'reading the README' }] },
+    { guid: 'p-test', name: 'test', rules: [{ guid: 'r-test', name: 'green', rule: 'the tests pass', verified_by: 'running npm test' }] },
+    { guid: 'p-pr', name: 'pr', rules: [{ guid: 'r-pr', name: 'described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
+    { guid: 'p-docs', name: 'docs', rules: [{ guid: 'r-docs', name: 'current', rule: 'the README is current', verified_by: 'reading the README' }] },
   ],
   labels: [
     label('l-bug', 'bug', 'it fixes a bug'),
@@ -174,22 +172,22 @@ describe('work_item_find: the rows', () => {
   })
 
   it('an active item is at the step it is at, named in its own version, at as the latest numbers it', () => {
-    expect(row('wi_login')).toMatchObject({ key: 'KEE-1', title: 'Fix the login page', summary: 'Users cannot log in', state: 'active', stage: '2 Build', step: '2.2 write code', at: '2.2', waiting: 'none', workflow_version: '2.0.0' })
-    expect(row('wi_old')).toMatchObject({ stage: '2 Build', step: '2.1 write code', at: '2.2', workflow_version: '1.0.0' })
-    expect(row('wi_moved')).toMatchObject({ stage: '1 Plan', step: '1.3 check the scope', at: '2.3' })
-    expect(row('wi_removed')).toMatchObject({ step: '2.2 an old step', at: null })
-    expect(row('wi_builtin')).toMatchObject({ stage: '0 the work', step: '0.1 do the work', at: '0.1' })
+    expect(row('wi_login')).toMatchObject({ key: 'KEE-1', title: 'Fix the login page', summary: 'Users cannot log in', state: 'active', stage: 'Build', step: 'Build "write code"', at: 'Build "write code"', waiting: 'none', workflow_version: '2.0.0' })
+    expect(row('wi_old')).toMatchObject({ stage: 'Build', step: 'Build "write code"', at: 'Build "write code"', workflow_version: '1.0.0' })
+    expect(row('wi_moved')).toMatchObject({ stage: 'Plan', step: 'Plan "check the scope"', at: 'Build "check the scope"' })
+    expect(row('wi_removed')).toMatchObject({ step: 'Build "an old step"', at: null })
+    expect(row('wi_builtin')).toMatchObject({ stage: 'the work', step: '0.1', at: '0.1' })
   })
 
   it('an item at a step its condition skips is at the next step that applies', () => {
-    expect(row('wi_skip')).toMatchObject({ step: '2.1 review the PR', at: '2.1', waiting: 'none' })
+    expect(row('wi_skip')).toMatchObject({ step: 'Build "review the PR"', at: 'Build "review the PR"', waiting: 'none' })
   })
 
   it('says what each item waits for, the first that applies', () => {
     expect(row('wi_owner').waiting).toBe('owner')
     expect(row('wi_dm').waiting).toBe('drillmaster')
-    expect(row('wi_failed')).toMatchObject({ waiting: 'agent', waiting_for_labels: ['user-facing'], at: '1.1' })
-    expect(row('wi_labels')).toMatchObject({ waiting: 'labels', waiting_for_labels: ['user-facing'], at: '1.2' })
+    expect(row('wi_failed')).toMatchObject({ waiting: 'agent', waiting_for_labels: ['user-facing'], at: 'Plan "read the issue"' })
+    expect(row('wi_labels')).toMatchObject({ waiting: 'labels', waiting_for_labels: ['user-facing'], at: 'Plan "write a plan"' })
     expect(row('wi_deliver')).toMatchObject({ waiting: 'deliver', stage: null, step: null, at: null })
     expect(row('wi_login').waiting_for_labels).toBeUndefined()
   })
@@ -200,7 +198,7 @@ describe('work_item_find: the rows', () => {
     expect(done).not.toHaveProperty('stage')
     expect(done).not.toHaveProperty('waiting')
     const dropped = row('wi_aband')
-    expect(dropped).toMatchObject({ state: 'abandoned', abandoned_at: at(3), abandoned_at_step: '2.2 write code', abandoned_why: 'Owner went another way.' })
+    expect(dropped).toMatchObject({ state: 'abandoned', abandoned_at: at(3), abandoned_at_step: 'Build "write code"', abandoned_why: 'Owner went another way.' })
     expect(dropped).not.toHaveProperty('at')
   })
 
@@ -249,34 +247,35 @@ describe('work_item_find: the filters', () => {
   })
 
   it('at: a step by the latest numbering, matched by GUID in any version', () => {
-    expect(ids({ at: ['2.2'] }).sort()).toEqual(['wi_login', 'wi_old'])
-    expect(ids({ at: ['2.1'] }).sort()).toEqual(['wi_dm', 'wi_skip'])
-    expect(ids({ at: ['2.3'] })).toEqual(['wi_moved'])
+    expect(ids({ at: ['Build "write code"'] }).sort()).toEqual(['wi_login', 'wi_old'])
+    expect(ids({ at: ['Build "review the PR"'] }).sort()).toEqual(['wi_dm', 'wi_skip'])
+    expect(ids({ at: ['Build "check the scope"'] })).toEqual(['wi_moved'])
   })
 
   it('at: a stage by number or by name, holding steps moved into it', () => {
-    expect(ids({ at: ['2'] }).sort()).toEqual(['wi_dm', 'wi_login', 'wi_moved', 'wi_old', 'wi_skip'])
-    expect(ids({ at: ['Build'] }).sort()).toEqual(ids({ at: ['2'] }).sort())
-    expect(ids({ at: ['stage 1'] }).sort()).toEqual(['wi_failed', 'wi_labels'])
-    expect(ids({ at: ['1.2', '3.1'] }).sort()).toEqual(['wi_labels', 'wi_owner'])
+    expect(ids({ at: ['Build'] }).sort()).toEqual(['wi_dm', 'wi_login', 'wi_moved', 'wi_old', 'wi_skip'])
+    expect(ids({ at: ['Build'] }).sort()).toEqual(ids({ at: ['Build'] }).sort())
+    expect(ids({ at: ['stage Plan'] }).sort()).toEqual(['wi_failed', 'wi_labels'])
+    expect(ids({ at: ['Plan "write a plan"', 'Ship release'] }).sort()).toEqual(['wi_labels', 'wi_owner'])
   })
 
-  it('at: the built-in step by 0.1 or 0, though the latest version has stages', () => {
+  it('at: the built-in step by 0.1, though the latest version has stages', () => {
     expect(ids({ at: ['0.1'] })).toEqual(['wi_builtin'])
-    expect(ids({ at: ['0'] })).toEqual(['wi_builtin'])
+    expect(ids({ at: ['step 0.1'] })).toEqual(['wi_builtin'])
   })
 
   it('at: closed items, items past their last step and items at a removed step are at nothing', () => {
-    const all = ids({ at: ['1', '2', '3', '4', '5', '0'], states: ['active', 'delivered', 'abandoned'] })
+    const all = ids({ at: ['Plan', 'Build', 'Ship', 'Check', 'Recheck', '0.1'], states: ['active', 'delivered', 'abandoned'] })
     for (const id of ['wi_aband', 'wi_delivered', 'wi_nopm', 'wi_deliver', 'wi_removed']) expect(all).not.toContain(id)
   })
 
-  it('at: an unknown entry is refused, listing the stages and steps; a name two stages share too', () => {
+  it('at: an unknown entry is refused, listing the stages and steps', () => {
     expect(() => find({ at: ['9.9'] })).toThrow(Refused)
-    expect(() => find({ at: ['9.9'] })).toThrow(/1 Plan \(1\.1 read the issue, 1\.2 write a plan\)[^]*"0\.1"/)
+    expect(() => find({ at: ['9.9'] })).toThrow(/Plan \(Plan "read the issue", Plan "write a plan"\)[^]*"0\.1"/)
     expect(() => find({ at: ['Deploy'] })).toThrow(/no stage or step "Deploy"/)
-    expect(() => find({ at: ['Check'] })).toThrow(/Several stages[^]*4, 5/)
-    expect(() => find({ at: ['build'] })).toThrow(Refused)
+    expect(() => find({ at: ['2.1'] })).toThrow(/"2\.1" is a number: steps go by name now\. Write Build "review the PR"\./)
+    // A name matches in any case when no other has it.
+    expect(ids({ at: ['build'] })).toEqual(ids({ at: ['Build'] }))
   })
 
   it('waiting: any of the values', () => {
@@ -290,8 +289,8 @@ describe('work_item_find: the filters', () => {
   it('labels: true, false, or null for not reported, by name in the item own version, else the latest', () => {
     expect(ids({ labels: { bug: true } }).sort()).toEqual(['wi_login', 'wi_old', 'wi_owner'])
     expect(ids({ labels: { bug: false, 'user-facing': false } })).toEqual(['wi_skip'])
-    expect(ids({ labels: { bug: null, 'user-facing': null }, at: ['1'] }).sort()).toEqual(['wi_failed', 'wi_labels'])
-    expect(ids({ labels: { bug: null }, at: ['2'] })).toEqual([])
+    expect(ids({ labels: { bug: null, 'user-facing': null }, at: ['Plan'] }).sort()).toEqual(['wi_failed', 'wi_labels'])
+    expect(ids({ labels: { bug: null }, at: ['Build'] })).toEqual([])
   })
 
   it('labels: a renamed label matches by GUID under its new name', () => {
@@ -314,7 +313,7 @@ describe('work_item_find: the filters', () => {
   })
 
   it('every argument narrows the list', () => {
-    expect(ids({ text: 'login', at: ['2'], labels: { bug: true }, waiting: ['none'] })).toEqual(['wi_login'])
+    expect(ids({ text: 'login', at: ['Build'], labels: { bug: true }, waiting: ['none'] })).toEqual(['wi_login'])
     expect(ids({ text: 'login', waiting: ['owner'] })).toEqual([])
   })
 })
@@ -371,39 +370,39 @@ describe('workflow_find', () => {
   const refs = (query: Parameters<typeof findWorkflowParts>[1]) => parts(query).map((part) => part.ref)
 
   it('a rule by ref, with the steps that check it; one no step checks has checked_by []', () => {
-    expect(parts({ refs: ['rule pr 1.1'] })).toEqual([
-      { kind: 'rule', ref: 'rule pr 1.1', policy: 'policy pr', rule: 'the PR says what it changes', verified_by: 'reading the PR description', checked_by: [{ ref: 'step 2.1', name: 'review the PR', gate: 'drillmaster' }] },
+    expect(parts({ refs: ['rule pr described'] })).toEqual([
+      { kind: 'rule', ref: 'rule pr described', policy: 'policy pr', rule: 'the PR says what it changes', verified_by: 'reading the PR description', checked_by: [{ ref: 'step Build "review the PR"', name: 'review the PR', gate: 'drillmaster' }] },
     ])
-    expect(parts({ refs: ['rule docs 1.1'] })[0]).toMatchObject({ checked_by: [] })
+    expect(parts({ refs: ['rule docs current'] })[0]).toMatchObject({ checked_by: [] })
   })
 
   it('a step in full: its stage, rules inline, and labels its if reads', () => {
-    expect(parts({ refs: ['step 2.1'] })).toEqual([
+    expect(parts({ refs: ['step Build "review the PR"'] })).toEqual([
       {
         kind: 'step',
-        ref: 'step 2.1',
+        ref: 'step Build "review the PR"',
         name: 'review the PR',
-        stage: { ref: 'stage 2', name: 'Build' },
-        instruction: 'Do: review the PR.',
+        stage: { ref: 'stage Build', name: 'Build' },
+        instruction: 'Do: review the PR. Follow {{rule pr described}}.',
         gate: 'drillmaster',
         skippable: 'owner',
         report: ['what review the PR gave'],
-        rules: [{ ref: 'rule pr 1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
+        rules: [{ ref: 'rule pr described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }],
         labels: [],
       },
     ])
-    expect(parts({ refs: ['step 1.2'] })[0]).toMatchObject({ if: 'user-facing', labels: ['label user-facing'] })
+    expect(parts({ refs: ['step Plan "write a plan"'] })[0]).toMatchObject({ if: 'user-facing', labels: ['label user-facing'] })
     // Experiments went in 0.24 (issue #66): an old workflow's experiments touch no step it finds.
-    expect(parts({ refs: ['step 1.2'] })[0]).not.toHaveProperty('experiments')
+    expect(parts({ refs: ['step Plan "write a plan"'] })[0]).not.toHaveProperty('experiments')
   })
 
   it('a stage with its steps and the labels its if reads; a step ref without its kind is refused', () => {
-    expect(parts({ refs: ['stage 3'] })).toEqual([{ kind: 'stage', ref: 'stage 3', name: 'Ship', purpose: 'it reaches users', if: 'bug', steps: [{ ref: 'step 3.1', name: 'release', gate: 'owner' }], labels: ['label bug'] }])
-    expect(() => parts({ refs: ['2.1'] })).toThrow(InvalidReference)
+    expect(parts({ refs: ['stage Ship'] })).toEqual([{ kind: 'stage', ref: 'stage Ship', name: 'Ship', purpose: 'it reaches users', if: 'bug', steps: [{ ref: 'step Ship release', name: 'release', gate: 'owner' }], labels: ['label bug'] }])
+    expect(() => parts({ refs: ['Build "review the PR"'] })).toThrow(InvalidReference)
   })
 
   it('a label with what reads it; one no condition reads has used_by []', () => {
-    expect(parts({ refs: ['label bug'] })).toEqual([{ kind: 'label', ref: 'label bug', description: 'it fixes a bug', used_by: ['stage 3'] }])
+    expect(parts({ refs: ['label bug'] })).toEqual([{ kind: 'label', ref: 'label bug', description: 'it fixes a bug', used_by: ['stage Ship'] }])
     expect(parts({ refs: ['label risk'] })[0]).toMatchObject({ used_by: [] })
   })
 
@@ -414,43 +413,43 @@ describe('workflow_find', () => {
 
   it('a policy with its rules inline, each with what checks it', () => {
     expect(parts({ refs: ['policy test'] })).toEqual([
-      { kind: 'policy', ref: 'policy test', rules: [{ ref: 'rule test 1.1', rule: 'the tests pass', verified_by: 'running npm test', checked_by: [{ ref: 'step 2.2', name: 'write code', gate: 'self' }] }] },
+      { kind: 'policy', ref: 'policy test', rules: [{ ref: 'rule test green', rule: 'the tests pass', verified_by: 'running npm test', checked_by: [{ ref: 'step Build "write code"', name: 'write code', gate: 'self' }] }] },
     ])
   })
 
   it('a capture by ref and by words', () => {
     expect(parts({ refs: ['capture tests'] })).toEqual([{ kind: 'capture', ref: 'capture tests', command: 'npm test', keep: '|~ `^# (pass|fail) `' }])
-    expect(refs({ text: 'npm test' })).toEqual(['rule test 1.1', 'capture tests'])
+    expect(refs({ text: 'npm test' })).toEqual(['rule test green', 'capture tests'])
   })
 
   it('text: every word in one part, without case, in the workflow order', () => {
-    expect(refs({ text: 'LOOK' })).toEqual(['stage 4', 'step 4.1', 'step 5.1'])
-    expect(refs({ text: 'readme' })).toEqual(['rule docs 1.1'])
-    expect(refs({ text: 'drillmaster' })).toEqual(['step 2.1'])
+    expect(refs({ text: 'LOOK' })).toEqual(['stage Check', 'step Check "look again"', 'step Recheck "look once more"'])
+    expect(refs({ text: 'readme' })).toEqual(['rule docs current'])
+    expect(refs({ text: 'drillmaster' })).toEqual(['step Build "review the PR"'])
     // 'ui' is part of 'build', so stage 1's purpose and stage 2's name hold it.
-    expect(refs({ text: 'ui' })).toEqual(['stage 1', 'stage 2', 'label user-facing', 'label ui'])
+    expect(refs({ text: 'ui' })).toEqual(['stage Plan', 'stage Build', 'label user-facing', 'label ui'])
   })
 
   it('refs in their order, then the parts the words find, each once', () => {
-    expect(refs({ refs: ['label bug', 'step 2.1'] })).toEqual(['label bug', 'step 2.1'])
-    expect(refs({ refs: ['capture tests'], text: 'npm test' })).toEqual(['capture tests', 'rule test 1.1'])
+    expect(refs({ refs: ['label bug', 'step Build "review the PR"'] })).toEqual(['label bug', 'step Build "review the PR"'])
+    expect(refs({ refs: ['capture tests'], text: 'npm test' })).toEqual(['capture tests', 'rule test green'])
   })
 
   it('an earlier version: refs and numbers read in it', () => {
-    const result = findWorkflowParts(state(), { refs: ['step 2.1'], version: '1.0.0' })
+    const result = findWorkflowParts(state(), { refs: ['step Build "write code"'], version: '1.0.0' })
     expect(result.version).toBe('1.0.0')
     expect(result.parts[0]).toMatchObject({ name: 'write code' })
-    expect(() => findWorkflowParts(state(), { refs: ['step 2.1'], version: '7.0.0' })).toThrow(/no workflow version 7\.0\.0; the latest is 2\.0\.0/)
+    expect(() => findWorkflowParts(state(), { refs: ['step Build "review the PR"'], version: '7.0.0' })).toThrow(/no workflow version 7\.0\.0; the latest is 2\.0\.0/)
   })
 
   it('step 0.1 in a version without stages is the built-in step; with stages it is unknown', () => {
-    expect(findWorkflowParts(state(), { refs: ['step 0.1'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'step', ref: 'step 0.1', name: 'do the work', gate: 'self', rules: [], stage: { ref: 'stage 0', name: 'the work' } })
-    expect(findWorkflowParts(state(), { refs: ['stage 0'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'stage', ref: 'stage 0', steps: [{ ref: 'step 0.1', name: 'do the work', gate: 'self' }] })
+    expect(findWorkflowParts(state(), { refs: ['step 0.1'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'step', ref: 'step 0.1', name: 'do the work', gate: 'self', rules: [], stage: { ref: 'stage "the work"', name: 'the work' } })
+    expect(findWorkflowParts(state(), { refs: ['stage "the work"'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'stage', ref: 'stage "the work"', steps: [{ ref: 'step 0.1', name: 'do the work', gate: 'self' }] })
     expect(() => parts({ refs: ['step 0.1'] })).toThrow(InvalidReference)
   })
 
   it('refuses an unknown ref, a tool ref, and neither refs nor text', () => {
-    expect(() => parts({ refs: ['rule pr 9.9'] })).toThrow(/no rule "pr 9\.9"/)
+    expect(() => parts({ refs: ['rule pr 9.9'] })).toThrow(/no rule pr 9\.9 /)
     expect(() => parts({ refs: ['tool work_item_gate'] })).toThrow(/names a Drillmaster tool/)
     expect(() => parts({})).toThrow(/workflow_get/)
     expect(() => parts({ refs: [], text: '  ' })).toThrow(/workflow_get/)

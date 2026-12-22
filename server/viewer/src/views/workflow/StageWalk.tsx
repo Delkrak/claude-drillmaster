@@ -186,7 +186,7 @@ const styles = stylex.create({
   },
   rightCell: {
     display: 'grid',
-    gridTemplateColumns: '34px minmax(0, 1fr)',
+    gridTemplateColumns: 'minmax(0, 1fr)',
     columnGap: space.sm,
     alignItems: 'baseline',
     alignContent: 'start',
@@ -203,21 +203,6 @@ const styles = stylex.create({
   },
   rightCellSiding: {
     paddingTop: '21px',
-  },
-  stepNum: {
-    justifySelf: 'start',
-    fontFamily: font.mono,
-    fontSize: '11.5px',
-    fontWeight: font.weightHeavy,
-    color: colors.dim,
-    backgroundColor: colors.surfaceBand,
-    borderWidth: shape.borderWidth,
-    borderStyle: 'solid',
-    borderColor: colors.rule,
-    borderRadius: '4px',
-    paddingInline: '5px',
-    paddingBlock: '1px',
-    fontVariantNumeric: 'tabular-nums',
   },
   stepContent: {
     display: 'grid',
@@ -397,7 +382,7 @@ export function StageStepsRows({
   const trackSpecs = trackSpecsOf(stage.steps.map((step) => ({ kind: 'step' as const, step })))
 
   return (
-    <ol {...stylex.props(styles.list)} aria-label={`steps of stage ${stage.n}, ${stage.name}`}>
+    <ol {...stylex.props(styles.list)} aria-label={`steps of stage ${stage.name}`}>
       {waiting.length > 0 && (
         <li data-testid="stage-waiting-row" {...stylex.props(styles.waitingRow)}>
           <div {...stylex.props(styles.leftCellCenter)}>
@@ -456,7 +441,7 @@ export function StageStepsRows({
             data-testid="walk-step"
             role={openStep ? 'button' : undefined}
             tabIndex={openStep ? 0 : undefined}
-            aria-label={openStep ? `${stage.n}.${step.n} ${step.name}` : undefined}
+            aria-label={openStep ? step.name : undefined}
             onClick={openStep}
             onKeyDown={openStep ? onEnterOrSpace(openStep) : undefined}
             {...stylex.props(
@@ -544,9 +529,6 @@ export function StageStepsRows({
             />
 
             <div {...stylex.props(styles.rightCell, isMain && styles.rightCellMain, isForkTop && styles.rightCellFork, isSiding && styles.rightCellSiding)}>
-              <span {...stylex.props(styles.stepNum)}>
-                {stage.n}.{step.n}
-              </span>
               <div {...stylex.props(styles.stepContent)}>
                 <div {...stylex.props(styles.stepTitleLine)}>
                   <span {...stylex.props(styles.stepName)}>{step.name}</span>

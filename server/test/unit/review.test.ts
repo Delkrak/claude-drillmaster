@@ -14,7 +14,7 @@ const submission: GateSubmitted = {
   stage: 1,
   step: 2,
   gate: 'drillmaster',
-  self_check: [{ rule: 'pr 1.1', accepted: true, evidence: 'PR body has a What section' }],
+  self_check: [{ rule: 'pr described', accepted: true, evidence: 'PR body has a What section' }],
   text: 'adds CSV export',
 }
 const events: DrillmasterEvent[] = [
@@ -29,7 +29,7 @@ describe('the Drillmaster gate prompt', () => {
   const prompt = buildGatePrompt(WORKFLOW_DM, foldState(events).workItems.wi_1!, submission, events)
 
   it('gives the rules in full, the new report, the earlier reports and the work traces', () => {
-    expect(prompt).toContain('- pr 1.1: the PR says what it changes (verified by reading the PR description)')
+    expect(prompt).toContain('- pr described: the PR says what it changes (verified by reading the PR description)')
     expect(prompt).toContain('PR body has a What section')
     expect(prompt).toContain('CSV uses ;')
     expect(prompt).toContain('PostToolUse Bash {"command":"gh pr create"}')
@@ -53,14 +53,14 @@ describe("reading Drillmaster's answer", () => {
   })
 
   it('rejects citing the rule, and keeps the item at the judged step: an old back_to is not read (round 33)', () => {
-    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'no What', back_to: { stage: 1, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
-    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'x', back_to: { stage: 2, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
-    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr 1.1', why: 'x' }).verdict.next).toEqual({ stage: 1, step: 2 })
+    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr described', why: 'no What', back_to: { stage: 1, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
+    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr described', why: 'x', back_to: { stage: 2, step: 1 } } as never).verdict.next).toEqual({ stage: 1, step: 2 })
+    expect(readGateAnswer(WORKFLOW_DM, submission, { accepted: false, rule: 'pr described', why: 'x' }).verdict.next).toEqual({ stage: 1, step: 2 })
   })
 
   it('reads a JSON answer wrapped in prose', () => {
-    const text = 'Verdict:\n```json\n{"accepted": false, "rule": "pr 1.1", "why": "The PR body is empty."}\n```'
-    expect(readGateAnswer(WORKFLOW_DM, submission, text).verdict).toMatchObject({ accepted: false, rule: 'pr 1.1' })
+    const text = 'Verdict:\n```json\n{"accepted": false, "rule": "pr described", "why": "The PR body is empty."}\n```'
+    expect(readGateAnswer(WORKFLOW_DM, submission, text).verdict).toMatchObject({ accepted: false, rule: WORKFLOW_DM.policies[1]!.rules[0]!.guid })
     expect(extractFirstJsonObject('no json here')).toBeUndefined()
   })
 
@@ -115,7 +115,7 @@ describe("Drillmaster reading Owner's words", () => {
     ].map((event, i) => ({ id: `x${i}`, at: '2026-12-10T10:00:00Z', ...event })) as DrillmasterEvent[],
   )
   const [gate] = pendingOwnerQuestions(state)
-  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', stage_name: 'docs', step_ref: 'docs README', name_is_shared: false, question: 'Skip step docs README?', header: 'Skip step', decides_on: 'skip step docs README' }
   const words = [
     { event_id: 'a1', at: 't', by: 'agent' as const, words: 'Do you approve spec A?' },
     { event_id: 'w1', at: 't', by: 'owner' as const, words: 'A is good to go' },
@@ -200,33 +200,33 @@ describe("Drillmaster reading Owner's words", () => {
 })
 
 describe('a skip Owner asked for before its step (issue #15)', () => {
-  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', question: 'Skip step 2.2 "README"?', header: 'Skip step', decides_on: 'skip step 2.2 "README"' }
-  const line = (event_id: string, words: string, extra: object = {}) => ({ event_id, at: 't', by: 'owner' as const, words, own_words: words, at_step: '1.1', in_advance: true as const, ...extra })
+  const skip: OwnerQuestion = { kind: 'step_skip', work_item_id: 'wi_1', stage: 2, step: 2, step_guid: null, step_name: 'README', stage_name: 'docs', step_ref: 'docs README', name_is_shared: false, question: 'Skip step docs README?', header: 'Skip step', decides_on: 'skip step docs README' }
+  const line = (event_id: string, words: string, extra: object = {}) => ({ event_id, at: 't', by: 'owner' as const, words, own_words: words, at_step: 'build "run the tests"', in_advance: true as const, ...extra })
   const asked = {
     key: 'step_skip wi_1 2.2',
     question: skip,
     words: [
-      line('w1', 'skip step 2.2 README'),
-      line('w2', 'skip 2.2'),
-      line('w3', 'In AskUserQuestion "Skip step 2.2 README later?", Owner answered "Yes"', { own_words: 'Yes' }),
-      line('w4', "don't skip step 2.2 README"),
-      { event_id: 'w5', at: 't', by: 'owner' as const, words: 'ok skip it', own_words: 'ok skip it', at_step: '2.2' },
+      line('w1', 'skip step README'),
+      line('w2', 'skip the docs'),
+      line('w3', 'In AskUserQuestion "Skip step README later?", Owner answered "Yes"', { own_words: 'Yes' }),
+      line('w4', "don't skip step README"),
+      { event_id: 'w5', at: 't', by: 'owner' as const, words: 'ok skip it', own_words: 'ok skip it', at_step: 'docs README' },
     ],
   }
   const decision = (owner_words: string, accepted = true) => ({ decision: accepted ? ('accepted' as const) : ('rejected' as const), owner_words, quote: 'q' })
 
   it('marks lines said before the step in the prompt, with the step they were said at, and says when they count', () => {
     const prompt = buildOwnerWordsPrompt([asked])
-    expect(prompt).toContain('- w1 t Owner: "skip step 2.2 README"\n  (said in advance, at step 1.1, before the work item reached this step)')
+    expect(prompt).toContain('- w1 t Owner: "skip step README"\n  (said in advance, at step build "run the tests", before the work item reached this step)')
     expect(prompt).toMatch(/- w5 t Owner: "ok skip it"\n\n/)
-    expect(prompt).toContain('A line said in advance counts only to skip the step, and only when Owner names it by its number')
+    expect(prompt).toContain('A line said in advance counts only to skip the step, and only when Owner names it by its whole\n  name')
   })
 
-  it('counts an in-advance line only to skip, and only when Owner named the step by number and whole name', () => {
+  it('counts an in-advance line only to skip, and only when Owner named the step by its whole name', () => {
     expect(whyInAdvanceDoesNotCount(asked, decision('w1'))).toBeUndefined()
     expect(whyInAdvanceDoesNotCount(asked, decision('w5'))).toBeUndefined()
-    expect(whyInAdvanceDoesNotCount(asked, decision('w2'))).toMatch(/^Owner's words before step 2\.2 began \("skip 2\.2"\) don't name step 2\.2 "README" in full/)
-    expect(whyInAdvanceDoesNotCount(asked, decision('w3'))).toMatch(/don't name step 2\.2 "README" in full/)
-    expect(whyInAdvanceDoesNotCount(asked, decision('w4', false))).toMatch(/^Owner's words before step 2\.2 began \("don't skip step 2\.2 README"\) only count to skip it/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w2'))).toMatch(/^Owner's words before step docs README began \("skip the docs"\) don't name step docs README in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w3'))).toMatch(/don't name step docs README in full/)
+    expect(whyInAdvanceDoesNotCount(asked, decision('w4', false))).toMatch(/^Owner's words before step docs README began \("don't skip step README"\) only count to skip it/)
   })
 })

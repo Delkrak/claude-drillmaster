@@ -329,8 +329,8 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
             stage={modalStage}
             processHref={processHref}
             stepHref={stepHref}
-            prev={prevStage ? { label: `${String(prevStage.n).padStart(2, '0')} ${prevStage.name}`, onClick: () => setModalStage(prevStage) } : null}
-            next={nextStage ? { label: `${String(nextStage.n).padStart(2, '0')} ${nextStage.name}`, onClick: () => setModalStage(nextStage) } : null}
+            prev={prevStage ? { label: prevStage.name, onClick: () => setModalStage(prevStage) } : null}
+            next={nextStage ? { label: nextStage.name, onClick: () => setModalStage(nextStage) } : null}
             onClose={() => setModalStage(null)}
           />
         )
@@ -348,8 +348,8 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
             process={stepProcesses?.get(modalStep.step.guid)}
             workItem={{ issue: page.issue, step: modalStep.step, measures: page.measures, artifactUrl }}
             processHref={stepHref?.(modalStep.step.guid)}
-            prev={prevEntry ? { label: `${prevEntry.stage.n}.${prevEntry.step.n} ${prevEntry.step.name}`, onClick: () => setModalStep(prevEntry) } : null}
-            next={nextEntry ? { label: `${nextEntry.stage.n}.${nextEntry.step.n} ${nextEntry.step.name}`, onClick: () => setModalStep(nextEntry) } : null}
+            prev={prevEntry ? { label: prevEntry.step.name, onClick: () => setModalStep(prevEntry) } : null}
+            next={nextEntry ? { label: nextEntry.step.name, onClick: () => setModalStep(nextEntry) } : null}
             onClose={() => setModalStep(null)}
           />
         )

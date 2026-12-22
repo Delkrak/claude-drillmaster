@@ -1,9 +1,11 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
 import { checkRun } from '../sim/assertions.js'
-import { OBJECTIVE } from '../helpers.js'
+import { whyNotReady } from '../../src/core/retro.js'
+import { OBJECTIVE, testWorkflow } from '../helpers.js'
 
 const at = (m: number) => `2026-11-09T10:${String(m).padStart(2, '0')}:00.000Z`
 const item = (n: number, m: number, corrections: number): DrillmasterEvent[] => [
@@ -28,6 +30,14 @@ const events: DrillmasterEvent[] = [
 ]
 
 describe('simulation run checks', () => {
+  it('has only starting workflows that could be handed in (round 35, D13)', () => {
+    const folder = new URL('../sim/scenarios/', import.meta.url)
+    for (const file of readdirSync(folder)) {
+      const { seed_workflow } = JSON.parse(readFileSync(new URL(file, folder), 'utf8'))
+      if (seed_workflow) expect(whyNotReady(testWorkflow(seed_workflow)), file).toBeUndefined()
+    }
+  })
+
   it('passes a run that shows the whole loop', () => {
     const { checks, metrics } = checkRun(events, { ownerMessages: 2, issues: 2, retros: 1 })
     expect(checks.filter((c) => !c.ok && !c.doesNotFailRun)).toEqual([])
@@ -50,7 +60,7 @@ describe('the checks of a pipeline run', () => {
     ...w0,
     labels: undefined,
     version: '1.0.0',
-    stages: [{ n: 1, name: 'build', purpose: 'p', steps: [{ n: 1, name: 'reproduce', instruction: 'i', gate: 'self', rules: [], report: [], if: "kind == 'bug'" }, { n: 2, name: 'code', instruction: 'i', gate: 'self', rules: [], report: [] }] }],
+    stages: [{ n: 1, name: 'build', purpose: 'p', steps: [{ n: 1, name: 'reproduce', instruction: 'i', gate: 'self', report: [], if: "kind == 'bug'" }, { n: 2, name: 'code', instruction: 'i', gate: 'self', report: [] }] }],
     inputs: [{ name: 'kind', options: [{ value: 'bug', description: 'b' }, { value: 'feature', description: 'f' }], set_at: 'start', by: 'agent', instruction: 'which?' }],
   })
   const [reproduce, code] = pipeline.stages[0]!.steps
@@ -79,6 +89,6 @@ describe('the checks of a pipeline run', () => {
   })
 
   it('fails a run where a work item went through a step whose if it does not meet', () => {
-    expect(named(run(true), 'no work item went through a step whose if it does not meet')).toMatchObject({ ok: false, detail: '#1 passed step 1.1' })
+    expect(named(run(true), 'no work item went through a step whose if it does not meet')).toMatchObject({ ok: false, detail: '#1 passed step build reproduce' })
   })
 })

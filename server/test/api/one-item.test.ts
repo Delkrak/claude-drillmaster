@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { FolderResolver, folderKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { takeUpsOf } from '../../src/core/ownerInputs.js'
-import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
+import { pendingOwnerQuestions, shownKeyOf } from '../../src/core/questions.js'
 import { lastMoveOf } from '../../src/core/work.js'
 import { foldState } from '../../src/core/state.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
@@ -173,9 +173,9 @@ describe('one session works on one work item at a time (issue #54)', () => {
     const first = await start('s1', 'KEE-1')
     // Build's two self gates pass; review's Owner gate then waits on Owner.
     const token = first.value.agent_token
-    await call('s1', 'work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [] })
-    await call('s1', 'work_item_gate', { token, step: '1.2', text: 'PR text', self_check_report: [] })
-    const gated = await call('s1', 'work_item_gate', { token, step: '2.1', text: 'PR 12' })
+    await call('s1', 'work_item_gate', { token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })
+    await call('s1', 'work_item_gate', { token, step: 'build "say what the pull request changes"', text: 'PR text', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'checked' }] })
+    const gated = await call('s1', 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR 12' })
     expect(gated.error).toBe(false)
     const refused = await start('s1', 'KEE-2')
     expect(refused.text).toContain("KEE-1 waits for Owner's gate; Owner can decide it here now, or stop KEE-1 first to work on something else and decide it after KEE-1 is resumed.")
@@ -212,17 +212,17 @@ describe('the session brief (issue #54)', () => {
   })
 })
 
-/** Takes KEE-1 in `session` to its Owner gate, review's step 2.1. */
+/** Takes KEE-1 in `session` to its Owner gate, review's step review "Owner approves". */
 async function toOwnerGate(session: string) {
   const item = await start(session, 'KEE-1')
   const token = item.value.agent_token as string
-  await call(session, 'work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [] })
-  await call(session, 'work_item_gate', { token, step: '1.2', text: 'PR text', self_check_report: [] })
-  await call(session, 'work_item_gate', { token, step: '2.1', text: 'PR 12' })
+  await call(session, 'work_item_gate', { token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })
+  await call(session, 'work_item_gate', { token, step: 'build "say what the pull request changes"', text: 'PR text', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'checked' }] })
+  await call(session, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR 12' })
   return { id: item.value.work_item_id as string, token }
 }
 const ownerSays = (session: string, prompt: string) => hook(session, 'UserPromptSubmit', { prompt })
-const gateQuestion = async () => wordsKeyOf(pendingOwnerQuestions(await state()).find((question) => question.kind === 'owner_gate')!)
+const gateQuestion = async () => shownKeyOf(await state(), pendingOwnerQuestions(await state()).find((question) => question.kind === 'owner_gate')!)
 const stop = (session: string, token: string, why = 'waiting on the API team') => call(session, 'work_item_stop', { token, why })
 
 describe('work_item_stop (issue #54)', () => {
@@ -230,7 +230,7 @@ describe('work_item_stop (issue #54)', () => {
     const item = await start('s1', 'KEE-1')
     const stopped = await stop('s1', item.value.agent_token)
     expect(stopped.error).toBe(false)
-    expect(stopped.text).toContain('Work item KEE-1 is stopped at step 1.1. This session holds no work item now: start or resume one.')
+    expect(stopped.text).toContain('Work item KEE-1 is stopped at step build "run the tests". This session holds no work item now: start or resume one.')
     expect(stopped.text).toContain('KEE-1 stays open; any session resumes it with work_item_resume({key: "KEE-1"}).')
     expect(stopped.text).not.toContain("Owner's words on it count only")
     const now = await state()
@@ -261,8 +261,8 @@ describe('work_item_stop (issue #54)', () => {
     await stop('s1', token)
     const refused = 'You stopped work item KEE-1 (waiting on the API team). Resume it (work_item_resume) to go on.'
     expect((await call('s1', 'work_item_report', { token, kind: 'assumption', text: 'x' })).text).toBe(refused)
-    expect((await call('s1', 'work_item_gate', { token, step: '1.1', text: 'green', self_check_report: [] })).text).toBe(refused)
-    expect((await call('s1', 'work_item_skip', { token, step: '1.1', why: 'w' })).text).toBe(refused)
+    expect((await call('s1', 'work_item_gate', { token, step: 'build "run the tests"', text: 'green', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'checked' }] })).text).toBe(refused)
+    expect((await call('s1', 'work_item_skip', { token, step: 'build "run the tests"', why: 'w' })).text).toBe(refused)
     expect((await call('s1', 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })).text).toBe(refused)
     expect((await call('s1', 'work_item_status', { token })).error).toBe(false)
     expect((await call('s1', 'work_item_update', { token, patch: { title: 'new title' } })).error).toBe(false)

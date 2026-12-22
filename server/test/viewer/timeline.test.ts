@@ -95,7 +95,7 @@ describe('work item timeline & approximate token usage', () => {
   it('respects the `at` cutoff and merges at-start label records chronologically without duplicating', () => {
     const events: WorkItemTimelineEvent[] = [
       { id: 'ev_1', at: '2026-12-01T10:00:05.000Z', type: 'work_item_started', issue: '#9', description: 'Fix bug' },
-      { id: 'ev_2', at: '2026-12-01T10:01:00.000Z', type: 'work_reported', stage: 1, step: 1, kind: 'assumption', text: 'Assumed UTF-8' },
+      { id: 'ev_2', at: '2026-12-01T10:01:00.000Z', type: 'work_reported', stage: 'build', step: 'build capture', kind: 'assumption', text: 'Assumed UTF-8' },
       { id: 'ev_3', at: '2026-12-01T10:05:00.000Z', type: 'work_item_delivered', summary: 'Done' },
     ]
     const startLabelRecords: ItemLabelRecord[] = [
@@ -113,19 +113,17 @@ describe('work item timeline & approximate token usage', () => {
         type: 'labels_needed',
         at: '2026-12-01T10:02:00.000Z',
         at_start: false,
-        step: '1.1',
+        step: 'build capture',
         labels: [{ name: 'ui' }],
         needed_by: { kind: 'step', name: 'check UI' },
       },
     ]
 
     const full = buildTimeline(events, {
-      stepNames: new Map([['1.1', 'capture']]),
       startLabelRecords,
     })
     expect(full.entries.map((e) => e.type)).toEqual(['labels_checked', 'work_item_started', 'work_reported', 'work_item_delivered'])
-    expect(full.entries[2]!.stepRef).toBe('1.1')
-    expect(full.entries[2]!.stepName).toBe('capture')
+    expect(full.entries[2]!.stepRef).toBe('build capture')
 
     const cut = buildTimeline(events, { at: '2026-12-01T10:01:00.000Z', startLabelRecords })
     expect(cut.entries.map((e) => e.type)).toEqual(['labels_checked', 'work_item_started', 'work_reported'])
@@ -144,25 +142,25 @@ describe('the timeline of a redo and an upgrade (round 33, D17, T13)', () => {
   const at = (second: number) => `2026-12-21T10:00:${String(second).padStart(2, '0')}.000Z`
   const events: WorkItemTimelineEvent[] = [
     { id: 'e1', at: at(1), type: 'work_item_update_told', work_item_id: 'wi_1', version: '26.0.0' },
-    { id: 'e2', at: at(2), type: 'redo_queued', work_item_id: 'wi_1', steps: [{ stage: 1, step: 2, step_guid: 'g12', name: 'say what the PR changes' }], gate: null, by: 'agent', why: 'Owner asked for a change', own_step_guid: 'g23' },
-    { id: 'e3', at: at(3), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, step_guid: 'g12', accepted: false, by: 'drillmaster', why: 'Stale.', rule: 'pr 1.1', next: { stage: 2, step: 3 }, done: false, redo: true, redo_steps: [{ stage: 1, step: 1, step_guid: 'g11', name: 'run the tests' }] },
-    { id: 'e4', at: at(4), type: 'work_item_updated', work_item_id: 'wi_1', from_version: '25.0.0', to_version: '26.0.0', kept: [], resumes_at: { stage: 1, step: 1, step_guid: 'g11' }, done: false, own_step_removed: true, withdrawn_gate: { event: 'e0', stage: 2, step: 3, step_guid: 'g23', gate: 'drillmaster' } },
+    { id: 'e2', at: at(2), type: 'redo_queued', work_item_id: 'wi_1', steps: [{ stage: 'build', step: 'build "say what the PR changes"', name: 'say what the PR changes' }], gate: null, by: 'agent', why: 'Owner asked for a change' },
+    { id: 'e3', at: at(3), type: 'gate_verdict', work_item_id: 'wi_1', stage: 'build', step: 'build "say what the PR changes"', accepted: false, by: 'drillmaster', why: 'Stale.', rule: 'pr described', next: { stage: 'review', step: 'review "Owner approves"' }, done: false, redo: true, redo_steps: [{ stage: 'build', step: 'build "run the tests"', name: 'run the tests' }] },
+    { id: 'e4', at: at(4), type: 'work_item_updated', work_item_id: 'wi_1', from_version: '25.0.0', to_version: '26.0.0', kept: [], resumes_at: { stage: 'build', step: 'build "run the tests"' }, done: false, own_step_removed: true, withdrawn_gate: { event: 'e0', stage: 'review', step: 'review "Owner approves"', gate: 'drillmaster' } },
   ]
   const entries = buildTimeline(events).entries
   const of = (type: string) => entries.find((entry) => entry.type === type)!
 
   it('shows the upgrade notice, the redo with who asked and why, and a redo verdict that asks for another redo', () => {
     expect(of('work_item_update_told')).toMatchObject({ badge: 'upgrade notice', summary: 'Agent got the upgrade notice of workflow v26.0.0' })
-    expect(of('redo_queued')).toMatchObject({ badge: 'redo', category: 'lifecycle', summary: 'Redo of step 1.2: Owner asked for a change' })
-    expect(of('redo_queued').blocks[0]).toMatchObject({ kind: 'kv', items: expect.arrayContaining([{ key: 'steps', value: '1.2' }, { key: 'asked by', value: 'Agent' }]) })
+    expect(of('redo_queued')).toMatchObject({ badge: 'redo', category: 'lifecycle', summary: 'Redo of step build "say what the PR changes": Owner asked for a change' })
+    expect(of('redo_queued').blocks[0]).toMatchObject({ kind: 'kv', items: expect.arrayContaining([{ key: 'steps', value: 'build "say what the PR changes"' }, { key: 'asked by', value: 'Agent' }]) })
     const verdict = of('gate_verdict')
     expect(verdict.badge).toBe('sent back · redo · drillmaster')
-    expect(verdict.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'asks to redo', value: '1.1', tone: 'sand' }]) })
+    expect(verdict.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'asks to redo', value: 'build "run the tests"', tone: 'sand' }]) })
   })
 
   it('shows an upgrade that removed the own step, with the withdrawn hand-in', () => {
     const upgrade = of('work_item_updated')
-    expect(upgrade).toMatchObject({ badge: 'upgraded', tone: 'sand', summary: 'Moved to workflow v26.0.0 from v25.0.0, at step 1.1; the waiting hand-in was withdrawn' })
-    expect(upgrade.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'withdrawn', value: 'the hand-in of step 2.3 (not rejected)' }]) })
+    expect(upgrade).toMatchObject({ badge: 'upgraded', tone: 'sand', summary: 'Moved to workflow v26.0.0 from v25.0.0, at step build "run the tests"; the waiting hand-in was withdrawn' })
+    expect(upgrade.blocks[0]).toMatchObject({ items: expect.arrayContaining([{ key: 'withdrawn', value: 'the hand-in of step review "Owner approves" (not rejected)' }]) })
   })
 })

@@ -101,7 +101,7 @@ known yet.
    Drillmaster, or Owner (ask Owner in your own words, see "Asking Owner"). If the skip is
    rejected, do the step.
 4. **Hand in the gate** with
-   `work_item_gate({token, step, text, self_check_report, labels, artifacts})` (step as in "1.2"),
+   `work_item_gate({token, step, text, self_check_report, labels, artifacts})` (step as its answer names it, such as `build "run the tests"`),
    filled in from the step's answer:
    - `self_check_report` holds exactly one `{rule, accepted, evidence}` per rule the gate checks.
      The evidence is what you actually checked, such as a command and its output, not a promise.
@@ -135,17 +135,18 @@ waits for Owner, each with `decides_on`, what Owner decides on.
   conversation. Show Owner what they decide on: your report, the assumptions, or the skip's
   reason. Never fill in `answers` yourself: answers you fill in are recorded as yours, never as
   Owner's.
-- **Name a step by its number and its name** whenever you mention one to Owner: `step 2.2
-  "README"`, not "step 2.2". Owner knows steps by name. The same goes for a stage.
+- **Name a step by its stage and its name** whenever you mention one to Owner: `step build
+  "write the README"`. The same goes for a stage, a policy and a rule: they have names, no numbers.
 - **When Owner has answered, call `work_item_status`** (for a hand-in, `workflow_stage` show or
   apply). Drillmaster reads what Owner said since the step began, chat and answers to your
   questions, next to what you said, and records Owner's decision; the result lists it under
   `decided_in_chat`.
   - For a skip Owner decides, Owner's words since the work item started count too, when Owner named
-    the step by its number and its whole name and said to skip it ("skip step 2.2 README"). So when
+    the step by its whole name and said to skip it ("skip step write the README"), and by its stage
+    too when another stage has a step of that name. So when
     you reach a skippable step Owner told you earlier to skip, ask with `work_item_skip`:
-    Drillmaster reads the earlier words and may decide it at once. "skip 2.2" or "skip the README
-    step" said before the step don't count: ask Owner at the step. Words said in the prompt that
+    Drillmaster reads the earlier words and may decide it at once. "skip the README step"
+    said before the step don't count: ask Owner at the step. Words said in the prompt that
     starts or resumes a work item aren't read for it.
   - An acceptance ("yes", "A is good to go", option A in your question) passes the gate or skips
     the step. A hand-in of the staged change is approved only by a yes that names the workflow
@@ -170,8 +171,8 @@ waits for Owner, each with `decides_on`, what Owner decides on.
      about the workflow, not the code: what helped (keep) and what got in the way (change).
    - Drillmaster then judges the workflow's measures on the work item, in the background. It
      writes no post mortem of its own.
-   - Each keep and change entry names what it is about in `refs`: `step 1.2`, `stage 1`,
-     `rule pr 1.1`, `policy pr`, `label bug`, or `tool work_item_deliver` when it is about
+   - Each keep and change entry names what it is about in `refs`: `step build "run the tests"`,
+     `stage build`, `rule pr described`, `policy pr`, `label bug`, or `tool work_item_deliver` when it is about
      Drillmaster itself. Leave `refs` empty for the workflow as a whole.
 2. If the result says a workflow retrospective is due, tell Owner and suggest
    `/drillmaster:retrospective`. Owner decides when.
@@ -236,7 +237,7 @@ Sometimes earlier steps need work again: Owner asks for a change, or a later ste
 Then put those steps in the work item's redo queue. The work item stays at its own step.
 
 - Call `work_item_redo({token, steps, why})`. `steps` names steps or stages before your own step,
-  for example `["1.2"]` or `["stage 1"]`. A work item that is ready to deliver can redo any step.
+  for example `["build \"run the tests\""]` or `["stage build"]`. A work item that is ready to deliver can redo any step.
 - The answer shows the step to redo now, in full. Do it and hand it in with `work_item_gate`, as
   any step. Each redone step has its own gate and its current text.
 - The queue is done in the order of the workflow. Then the answer shows your own step again.
@@ -251,7 +252,7 @@ Then put those steps in the work item's redo queue. The work item stays at its o
 **A gate can reject with a redo.** A Drillmaster gate or an Owner gate can reject and name earlier
 steps to redo. The steps go in the queue. Do them, then hand in the rejected step again.
 
-**A step text can require a redo**, for example "If Owner asks for a change, redo step 1.1." The
+**A step text can require a redo**, for example "If Owner asks for a change, redo step build "run the tests"." The
 step then shows the `work_item_redo` call. Do what the text says. A Drillmaster gate sees the steps
 you redid since you got to the step. It rejects with `missing_redo` when the text required a redo
 that you did not do.
@@ -296,5 +297,5 @@ work item moves to it at once.
 `work_item_status({token})` shows the work item's key and title, its workflow version, where it
 is, the step you do now, the redo queue, any pending gate, its labels and the labels it waits for.
 
-- Add `step` (e.g. "1.2") or `stage` (e.g. "1") for the work reports and work traces captured
+- Add `step` (e.g. `build "run the tests"`) or `stage` (e.g. `build`) for the work reports and work traces captured
   there.

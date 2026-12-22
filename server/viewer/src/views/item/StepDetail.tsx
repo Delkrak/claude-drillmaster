@@ -67,7 +67,7 @@ function RedoParts({ parts }: { parts: readonly RedoPart[] }) {
       <div data-testid="redo-parts">
         {parts.map((part, index) => (
           <Para key={part.step ?? index}>
-            step {part.step ?? '?'} {part.name}: {redoPartLine(part)}
+            step {part.step ?? part.name}: {redoPartLine(part)}
           </Para>
         ))}
       </div>

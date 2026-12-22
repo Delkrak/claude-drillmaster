@@ -1,9 +1,9 @@
 import type { DrillmasterEvent, WorkflowChanged } from './events.js'
-import { stepName } from './refs.js'
+import { policiesInOrder, ruleName, showText, stepRef } from './refs.js'
 import { scoreboardsOf, type Scoreboard } from './scoreboards.js'
 import { foldState } from './state.js'
-import { canonicalJson, stepUnchanged } from './updates.js'
-import type { WorkflowDocument } from './workflow.js'
+import { canonicalJson, movedSteps, stepUnchanged } from './updates.js'
+import { MIGRATION_STEP_GUID, type WorkflowDocument } from './workflow.js'
 
 export interface WorkflowEdit {
   what: 'new' | 'changed' | 'moved' | 'removed'
@@ -35,28 +35,34 @@ export interface ChangeRow {
   staged: { hand_in: number; changes: { change: string; purpose: string }[] } | null
 }
 
-const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ ref: stepName(stage.n, step.n), step })))
-const rulesOf = (workflow: WorkflowDocument) => workflow.policies.flatMap((policy) => policy.rules.map((rule) => ({ ref: `${policy.name} ${rule.id}`, rule })))
+/** The steps of a version, without the migration step, which is no part of the history (round 35, D17). */
+const stepsOf = (workflow: WorkflowDocument) =>
+  workflow.stages.flatMap((stage) => stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => ({ ref: stepRef(workflow, { stage: stage.n, step: step.n }), step })))
+const rulesOf = (workflow: WorkflowDocument) =>
+  policiesInOrder(workflow).policies.flatMap((policy) => policy.rules.map((rule) => ({ ref: `rule ${ruleName(policy, rule)}`, text: showText(workflow, rule.rule), rule })))
 
 export function workflowEdits(from: WorkflowDocument, to: WorkflowDocument): WorkflowEdit[] {
   const edits: WorkflowEdit[] = []
   const stepsBefore = stepsOf(from)
+  const moved = movedSteps(from, to)
   for (const { ref, step } of stepsOf(to)) {
-    const earlierStep = stepsBefore.find((candidate) => candidate.step.guid === step.guid)
-    if (!earlierStep) edits.push({ what: 'new', kind: 'step', ref: `step ${ref}`, name: step.name, was: null })
-    else if (!stepUnchanged(from, to, step.guid)) edits.push({ what: 'changed', kind: 'step', ref: `step ${ref}`, name: step.name, was: earlierStep.ref !== ref ? `step ${earlierStep.ref}` : null })
-    else if (earlierStep.ref !== ref) edits.push({ what: 'moved', kind: 'step', ref: `step ${ref}`, name: step.name, was: `step ${earlierStep.ref}` })
+    const earlier = stepsBefore.find((candidate) => candidate.step.guid === step.guid)
+    const was = earlier && earlier.ref !== ref ? earlier.ref : null
+    if (!earlier) edits.push({ what: 'new', kind: 'step', ref, name: step.name, was: null })
+    else if (was || !stepUnchanged(from, to, step.guid)) edits.push({ what: 'changed', kind: 'step', ref, name: step.name, was })
+    else if (moved.has(step.guid)) edits.push({ what: 'moved', kind: 'step', ref, name: step.name, was: null })
   }
   const stepGuidsAfter = new Set(stepsOf(to).map(({ step }) => step.guid))
-  for (const { ref, step } of stepsBefore) if (!stepGuidsAfter.has(step.guid)) edits.push({ what: 'removed', kind: 'step', ref: `step ${ref}`, name: step.name, was: null })
+  for (const { ref, step } of stepsBefore) if (!stepGuidsAfter.has(step.guid)) edits.push({ what: 'removed', kind: 'step', ref, name: step.name, was: null })
   const rulesBefore = rulesOf(from)
-  for (const { ref, rule } of rulesOf(to)) {
-    const earlierRule = rulesBefore.find((candidate) => candidate.rule.guid === rule.guid)
-    if (!earlierRule) edits.push({ what: 'new', kind: 'rule', ref: `rule ${ref}`, name: rule.rule, was: null })
-    else if (canonicalJson(earlierRule.rule) !== canonicalJson(rule)) edits.push({ what: 'changed', kind: 'rule', ref: `rule ${ref}`, name: rule.rule, was: null })
+  for (const { ref, text, rule } of rulesOf(to)) {
+    const earlier = rulesBefore.find((candidate) => candidate.rule.guid === rule.guid)
+    const was = earlier && earlier.ref !== ref ? earlier.ref : null
+    if (!earlier) edits.push({ what: 'new', kind: 'rule', ref, name: text, was: null })
+    else if (was || canonicalJson(earlier.rule) !== canonicalJson(rule)) edits.push({ what: 'changed', kind: 'rule', ref, name: text, was })
   }
   const ruleGuidsAfter = new Set(rulesOf(to).map(({ rule }) => rule.guid))
-  for (const { ref, rule } of rulesBefore) if (!ruleGuidsAfter.has(rule.guid)) edits.push({ what: 'removed', kind: 'rule', ref: `rule ${ref}`, name: rule.rule, was: null })
+  for (const { ref, text, rule } of rulesBefore) if (!ruleGuidsAfter.has(rule.guid)) edits.push({ what: 'removed', kind: 'rule', ref, name: text, was: null })
   const [patternBefore, patternAfter] = [from.key_pattern, to.key_pattern]
   if (patternBefore !== patternAfter) {
     const ref = 'key pattern'

@@ -26,9 +26,9 @@ const buildAndShip = [
     change: 'a build stage that runs the tests',
     purpose: 'Owner asked for tests',
     ops: [
-      { op: 'add_policy', name: 'test', rules: [{ id: '1.1', rule: 'the tests run green', verified_by: 'the test output' }] },
-      { op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: ['test 1.1'], report: ['result'] }] },
-      { op: 'add_stage', name: 'ship', purpose: 'it is out', steps: [{ name: 'tag it', instruction: 'Tag the release.', gate: 'self', rules: [], report: [] }] },
+      { op: 'add_policy', name: 'test', rules: [{ name: 'green', rule: 'the tests run green', verified_by: 'the test output' }] },
+      { op: 'add_stage', name: 'build', purpose: 'it works', steps: [{ name: 'run the tests', instruction: 'Run npm test. Follow {{rule test green}}.', gate: 'self', report: ['result'] }] },
+      { op: 'add_stage', name: 'ship', purpose: 'it is out', steps: [{ name: 'tag it', instruction: 'Tag the release.', gate: 'self', report: [] }] },
     ],
   },
 ]

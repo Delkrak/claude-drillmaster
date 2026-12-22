@@ -2,7 +2,9 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFile
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ownerDecides, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
+import { ownerDecides, testWorkflow, TEST_REPOSITORY, withOwnerWordsJudge, workToolCall } from '../helpers.js'
+import { writeNames } from '../../src/core/refs.js'
+import { VERSION } from '../../src/version.js'
 import { RUN_VIEWER_PORT, STAGELESS_VIEWER_PORT, VIEWER_PORT } from './port.js'
 
 const dist = (file: string) => import(pathToFileURL(path.resolve(import.meta.dirname, '../../dist', file)).href)
@@ -42,18 +44,18 @@ const OWNER_APPROVES = `Show Owner the PR and ask for approval. Owner's yes is t
 If Owner asks for a change, make it and show the PR again; the approval asked for before the change no longer counts.`
 
 const TEST_RULES = [
-  { id: '1.1', rule: 'the tests run green before a PR. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.', verified_by: 'the test output' },
-  { id: '1.2', rule: 'Every bug fix comes with a test that failed before the fix. The test must fail for the reason the bug was reported, not for a missing import or a typo. If the bug cannot be reproduced in a test, say why in the PR and show the manual steps instead.', verified_by: 'the test and its first failing run' },
-  { id: '1.3', rule: 'A test says what it checks in its name. Someone who reads only the list of failing tests must be able to tell what broke, without opening the file. Names like `works` or `test 3` are sent back.', verified_by: 'reading the test names in the diff' },
-  { id: '1.4', rule: 'No test is deleted or skipped to get a green run. If a test is wrong, fix it in a commit of its own and say in the PR what it was checking and why that was wrong. A test that is flaky is named as flaky in the report, with the run that showed it.', verified_by: 'the diff of the test files' },
-  { id: '1.5', rule: 'The tests do not reach outside the machine. No network calls, no shared databases and no real credentials: use the fakes in `test/fixtures`. A test that needs the clock takes it as an argument.', verified_by: 'reading the new tests' },
+  { name: 'green', rule: 'the tests run green before a PR. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.', verified_by: 'the test output' },
+  { name: 'red first', rule: 'Every bug fix comes with a test that failed before the fix. The test must fail for the reason the bug was reported, not for a missing import or a typo. If the bug cannot be reproduced in a test, say why in the PR and show the manual steps instead.', verified_by: 'the test and its first failing run' },
+  { name: 'says what it checks', rule: 'A test says what it checks in its name. Someone who reads only the list of failing tests must be able to tell what broke, without opening the file. Names like `works` or `test 3` are sent back.', verified_by: 'reading the test names in the diff' },
+  { name: 'none skipped', rule: 'No test is deleted or skipped to get a green run. If a test is wrong, fix it in a commit of its own and say in the PR what it was checking and why that was wrong. A test that is flaky is named as flaky in the report, with the run that showed it.', verified_by: 'the diff of the test files' },
+  { name: 'stays on the machine', rule: 'The tests do not reach outside the machine. No network calls, no shared databases and no real credentials: use the fakes in `test/fixtures`. A test that needs the clock takes it as an argument.', verified_by: 'reading the new tests' },
 ]
 
 const PR_RULES = [
-  { id: '1.1', rule: 'the PR says what it changes. The first sentence names the change as a user of the product would meet it, not the files that were touched. A reader who stops after that sentence still knows what they are approving.', verified_by: 'reading the PR description' },
-  { id: '1.2', rule: 'The PR says why. It links the issue or names the complaint behind it, and it says what would have happened without the change. "Cleanup" alone is not a reason.', verified_by: 'reading the PR description' },
-  { id: '1.3', rule: 'The PR names what was left out and what was not verified. Anything Owner might assume is done but is not, is listed. An empty list is written as "nothing left out", so that it is a claim and not an omission.', verified_by: 'reading the PR description against the issue' },
-  { id: '1.4', rule: 'The PR changes one thing. A second, unrelated change goes into a PR of its own, even when it is small. If two changes cannot be separated, the description says why.', verified_by: 'the list of changed files' },
+  { name: 'described', rule: 'the PR says what it changes. The first sentence names the change as a user of the product would meet it, not the files that were touched. A reader who stops after that sentence still knows what they are approving.', verified_by: 'reading the PR description' },
+  { name: 'says why', rule: 'The PR says why. It links the issue or names the complaint behind it, and it says what would have happened without the change. "Cleanup" alone is not a reason.', verified_by: 'reading the PR description' },
+  { name: 'names what is left', rule: 'The PR names what was left out and what was not verified. Anything Owner might assume is done but is not, is listed. An empty list is written as "nothing left out", so that it is a claim and not an omission.', verified_by: 'reading the PR description against the issue' },
+  { name: 'one thing', rule: 'The PR changes one thing. A second, unrelated change goes into a PR of its own, even when it is small. If two changes cannot be separated, the description says why.', verified_by: 'the list of changed files' },
 ]
 
 export default async function setup() {
@@ -81,16 +83,16 @@ export default async function setup() {
   // A synthetic project through the real app.
   // Owner decides in Owner's own words here too: the test judge reads them.
   const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
-    // A gate that rejects with a redo (round 33): back_to is gone, the item redoes 1.1 and hands 1.2 in again.
-    gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR description does not say what changed.', redo: ['1.1'] }],
+    // A gate that rejects with a redo (round 33): back_to is gone, the item redoes the tests and hands the PR in again.
+    gate: [{ accepted: false, rule: 'pr described', why: 'The PR description does not say what changed.', redo: ['build "run the tests"'] }],
     // Drillmaster's one call on a delivered item judges its measures (issue #66).
-    measures: [{ measured: [{ measure: 'missed docs', occurrences: [{ step: '1.2', events: [], why: 'The PR said nothing of CHANGES.md.' }] }] }],
+    measures: [{ measured: [{ measure: 'missed docs', occurrences: [{ step: 'build "describe the PR"', events: [], why: 'The PR said nothing of CHANGES.md.' }] }] }],
   }))
   const app = new Drillmaster({ store, artifacts: new FileArtifactStore(path.join(home, 'projects')), clock: systemClock, ids: sequentialIds(), reviewer, projects: new FolderResolver() })
   const missedDocs = { name: 'missed docs', short: 'MD', color: 'orange', definition: 'Owner had to ask for documentation Agent should have written.', show: true }
   await app.callTool(DEMO_DIR, 'workflow_setup', { drillmaster_repository: TEST_REPOSITORY, objective: 'every change is documented', measures: ['missed docs'], define_measures: [missedDocs] })
-  const workflow = {
-    version: 1,
+  const workflow = testWorkflow({
+    version: '1.0.0',
     objective: { text: 'every change is documented', measures: ['missed docs'] },
     measures: [missedDocs],
     stages: [
@@ -99,8 +101,10 @@ export default async function setup() {
         name: 'build',
         purpose: 'the change works and says what it does',
         steps: [
-          { n: 1, name: 'run the tests', instruction: RUN_THE_TESTS, gate: 'self', rules: ['test 1.1', 'test 1.2', 'test 1.3', 'test 1.4', 'test 1.5'], report: ['test result'] },
-          { n: 2, name: 'describe the PR', instruction: DESCRIBE_THE_PR, gate: 'drillmaster', rules: ['pr 1.1', 'pr 1.2', 'pr 1.3', 'pr 1.4'], report: ['PR text'] },
+          { n: 1, name: 'run the tests', instruction: `${RUN_THE_TESTS}
+
+Follow {{policy test}}.`, gate: 'self', report: ['test result'] },
+          { n: 2, name: 'describe the PR', instruction: `${DESCRIBE_THE_PR}\n\nFollow {{policy pr}}. The tests are those of {{step build "run the tests"}}.`, gate: 'drillmaster', report: ['PR text'] },
         ],
       },
       {
@@ -108,7 +112,7 @@ export default async function setup() {
         name: 'review',
         purpose: 'Owner accepts the change',
         // Owner looks only at a change that is large or that users see: the gate before it is refused until the labels tell which.
-        steps: [{ n: 1, name: 'Owner approves', instruction: OWNER_APPROVES, gate: 'owner', rules: ['pr 1.1'], report: ['what to look at'], skippable: 'owner', if: 'large or docs' }],
+        steps: [{ n: 1, name: 'Owner approves', instruction: `${OWNER_APPROVES}\n\nThe PR follows {{rule pr described}}.`, gate: 'owner', report: ['what to look at'], skippable: 'owner', if: 'large or docs' }],
       },
     ],
     // Labels Agent reports, which Drillmaster checks; no item reports breaking.
@@ -123,12 +127,12 @@ export default async function setup() {
       { name: 'pr', rules: PR_RULES },
     ],
     experiments: [],
-  }
-  await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), type: 'workflow_changed', workflow, reason: 'add a build stage' })
+  })
+  await store.append(projectId(DEMO_DIR), { id: 'demo_change', at: new Date().toISOString(), drillmaster_version: VERSION, type: 'workflow_changed', workflow, reason: 'add a build stage' })
   // The project's own keys: GitHub issues of this repository only.
   // Applied by 0.24 (issue #66): the version has a scoreboard and a note.
   const keys = { ...workflow, version: '1.0.1', key_pattern: '#[1-9]\\d*', experiments: [] }
-  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n' }], note: 'no more refused keys' } })
+  await store.append(projectId(DEMO_DIR), { id: 'demo_keys', at: new Date().toISOString(), drillmaster_version: VERSION, type: 'workflow_changed', workflow: keys, reason: 'keys are issues of this repository', staged: { hand_in: 1, retro_ids: [], changes: [{ change: 'keys are issues of this repository', purpose: 'Owner names issues by #n' }], note: 'no more refused keys' } })
 
   const call = async (args: Record<string, unknown>) => {
     const { name, arguments: toolArgs } = workToolCall('work_item_report', args)
@@ -144,8 +148,8 @@ export default async function setup() {
     if (!result.isError) throw new Error(`${name} was not refused`)
   }
   // A self check answers every rule of the step.
-  const checkAll = (policy: string, rules: { id: string }[]) => rules.map(({ id }) => ({ rule: `${policy} ${id}`, accepted: true, evidence: `checked ${policy} ${id}` }))
-  const check = (rule: string) => (rule === 'test 1.1' ? checkAll('test', TEST_RULES) : checkAll('pr', PR_RULES))
+  const checkAll = (policy: string, rules: { name: string }[]) => rules.map(({ name }) => ({ rule: writeNames(policy, name), accepted: true, evidence: `checked ${policy} ${name}` }))
+  const check = (rule: string) => (rule === 'test green' ? checkAll('test', TEST_RULES) : checkAll('pr', PR_RULES))
   const size = { small: true, large: false }
 
   // Item 1: labels Drillmaster disagrees with once, a hand-in refused for a label not reported, the
@@ -158,20 +162,20 @@ export default async function setup() {
   writeFileSync(transcript, demoReply('msg_demo_1', { input_tokens: 12, output_tokens: 840, cache_read_input_tokens: 41_000, cache_creation_input_tokens: 2_500 }))
   await call({ token: one.agent_token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator', artifacts: ['sample.csv'] })
   reviewer.enqueue('labels', { accepted: false, why: 'The change touches src/csv.js and its test: two files.' })
-  await refused({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
+  await refused({ token: one.agent_token, action: 'gate', step: 'build "run the tests"', self_check_report: check('test green'), text: 'green', labels: size })
   await call({ token: one.agent_token, action: 'report', kind: 'decision', text: 'small: src/csv.js and its test are one change.', why: 'Drillmaster counted the test as a file of its own.' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
-  await refused({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export', labels: { docs: true } })
-  await call({ token: one.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: size })
+  await call({ token: one.agent_token, action: 'gate', step: 'build "run the tests"', self_check_report: check('test green'), text: 'green', labels: size })
+  await refused({ token: one.agent_token, action: 'gate', step: 'build "describe the PR"', self_check_report: check('pr described'), text: 'adds CSV export' })
+  await call({ token: one.agent_token, action: 'gate', step: 'build "describe the PR"', self_check_report: check('pr described'), text: 'adds CSV export', labels: { docs: true } })
+  await call({ token: one.agent_token, action: 'gate', step: 'build "run the tests"', self_check_report: check('test green'), text: 'green', labels: size })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR says what it changes.' })
-  await call({ token: one.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds CSV export, with a What section' })
-  await call({ token: one.agent_token, action: 'gate', step: '2.1', text: 'CSV export with a header line; the test checks the header. Look at src/csv.js.', artifacts: ['after.png'] })
+  await call({ token: one.agent_token, action: 'gate', step: 'build "describe the PR"', self_check_report: check('pr described'), text: 'adds CSV export, with a What section' })
+  await call({ token: one.agent_token, action: 'gate', step: 'review "Owner approves"', text: 'CSV export with a header line; the test checks the header. Look at src/csv.js.', artifacts: ['after.png'] })
   await ownerDecides(app, DEMO_DIR, () => 'Approve', 'demo')
   await call({
     token: one.agent_token,
     action: 'deliver',
-    post_mortem: { keep: [{ refs: ['step 1.1'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }] },
+    post_mortem: { keep: [{ refs: ['step build "run the tests"'], text: 'the gates' }], change: [{ refs: ['tool work_item_deliver'], text: 'take more file types' }] },
   })
   await app.hook(DEMO_DIR, 'UserPromptSubmit', { session_id: 'demo', prompt: 'you forgot CHANGES.md' })
   await app.hook(DEMO_DIR, 'PostToolUse', { session_id: 'demo', tool_name: 'Edit', tool_input: { file_path: 'CHANGES.md' }, tool_response: {} })
@@ -183,17 +187,17 @@ export default async function setup() {
 
   // Item 2: waiting at the Owner gate.
   const two = await call({ action: 'start', key: '#2', title: 'JSON export', labels: size })
-  await call({ token: two.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+  await call({ token: two.agent_token, action: 'gate', step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
-  await call({ token: two.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds JSON export', labels: { docs: true } })
-  await call({ token: two.agent_token, action: 'gate', step: '2.1', text: 'look at src/json.js' })
+  await call({ token: two.agent_token, action: 'gate', step: 'build "describe the PR"', self_check_report: check('pr described'), text: 'adds JSON export', labels: { docs: true } })
+  await call({ token: two.agent_token, action: 'gate', step: 'review "Owner approves"', text: 'look at src/json.js' })
 
-  // Item 4 (round 33; the live session test starts #3): ready to deliver, with a redo of 1.1 that Agent queued: the item page shows the queue.
+  // Item 4 (round 33; the live session test starts #3): ready to deliver, with a redo of the tests that Agent queued: the item page shows the queue.
   const four = await call({ action: 'start', key: '#4', title: 'XML export', labels: size })
-  await call({ token: four.agent_token, action: 'gate', step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+  await call({ token: four.agent_token, action: 'gate', step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'ok' })
-  await call({ token: four.agent_token, action: 'gate', step: '1.2', self_check_report: check('pr 1.1'), text: 'adds XML export', labels: { docs: false } })
-  await call({ token: four.agent_token, action: 'redo', steps: ['1.1'], why: 'Owner asked for a header line, so the tests change' })
+  await call({ token: four.agent_token, action: 'gate', step: 'build "describe the PR"', self_check_report: check('pr described'), text: 'adds XML export', labels: { docs: false } })
+  await call({ token: four.agent_token, action: 'redo', steps: ['build "run the tests"'], why: 'Owner asked for a header line, so the tests change' })
 
   // A project set up and nothing more: a work item at the built-in step 0.1 "do the work".
   rmSync(STAGELESS_DIR, { recursive: true, force: true })

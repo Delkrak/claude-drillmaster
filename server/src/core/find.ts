@@ -1,7 +1,7 @@
 import { labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, Position } from './events.js'
 import { sameKey } from './issueKey.js'
-import { parseRef, resolveRef, stepGuidAt } from './refs.js'
+import { InvalidReference, parseRef, readable, resolveRef, rulesOfStep, ruleName, stageRef, stepGuidAt, stepName, stepRef, writeNames } from './refs.js'
 import { findVersion, foldState, namedLabelsOf, WorkflowQueryError, type ProjectState, type WorkItemState } from './state.js'
 import { toSemver, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, queueOf, redoHeadOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
@@ -88,7 +88,6 @@ function activityOf(events: readonly DrillmasterEvent[]) {
 }
 
 const words = (text: string | undefined) => (text ?? '').toLowerCase().split(/\s+/).filter(Boolean)
-const stepLabel = (stage: number, step: number, name: string) => `${stage}.${step} ${name}`
 
 /** Where an active work item is, as the viewer shows it, in its own version: null past its last step. */
 function positionOf(item: WorkItemState, workflow: WorkflowDocument): Position | null {
@@ -111,7 +110,7 @@ function latestPlaceOf(latest: WorkflowDocument | undefined, workflow: WorkflowD
   if (position.stage === 0 && !guid) return { stepGuid: null, stageGuid: null, at: '0.1', builtIn: true }
   const stage = latest?.stages.find((candidate) => candidate.steps.some((candidate) => candidate.guid === guid))
   const step = stage?.steps.find((candidate) => candidate.guid === guid)
-  return { stepGuid: guid ?? null, stageGuid: stage?.guid ?? null, at: stage && step ? `${stage.n}.${step.n}` : null, builtIn: false }
+  return { stepGuid: guid ?? null, stageGuid: stage?.guid ?? null, at: stage && step ? stepName(latest!, stage.n, step.n) : null, builtIn: false }
 }
 
 function waitingOf(item: WorkItemState, position: Position | null, labelWaits: readonly string[]): WaitingFor | undefined {
@@ -139,8 +138,8 @@ function candidateOf(state: ProjectState, item: WorkItemState, activity: ReturnT
   const waiting = waitingOf(item, position, labelWaits)
   const named = (stage: number, step: number) => {
     const found = workflow.stages.find((candidate) => candidate.n === stage)
-    const name = found?.steps.find((candidate) => candidate.n === step)?.name
-    return { stage: found ? `${found.n} ${found.name}` : null, step: name ? stepLabel(stage, step, name) : null }
+    const there = found?.steps.some((candidate) => candidate.n === step)
+    return { stage: found?.name ?? null, step: there ? stepName(workflow, stage, step) : null }
   }
   const common = {
     key: item.key,
@@ -160,7 +159,7 @@ function candidateOf(state: ProjectState, item: WorkItemState, activity: ReturnT
     const shown = position ? named(position.stage!, position.step!) : { stage: null, step: null }
     const queue = queueOf(workflow, item)
     const head = redoHeadOf(workflow, item)
-    const redo = queue.length ? { redo_queue: queue.map((queued) => `${queued.stage}.${queued.step}`), ...(head ? { working_step: `${head.stage}.${head.step}` } : {}) } : {}
+    const redo = queue.length ? { redo_queue: queue.map((queued) => stepName(workflow, queued.stage, queued.step)), ...(head ? { working_step: stepName(workflow, head.stage, head.step) } : {}) } : {}
     row = { ...common, ...shown, at: place?.at ?? null, waiting, ...(labelWaits.length ? { waiting_for_labels: labelWaits } : {}), ...redo, ...holdingOf(item, activity.sessions), ...tail }
   } else if (item.status === 'delivered') {
     row = { ...common, ...(waiting ? { waiting } : {}), ...tail, delivered_at: activity.deliveredAt.get(item.work_item_id) ?? tail.last_activity }
@@ -178,32 +177,29 @@ const firstLine = (text: string) => text.trim().split('\n')[0]!.trim()
 type AtEntry = { kind: 'step' | 'stage'; guid: string } | { kind: 'built-in' }
 
 function listOfStages(latest: WorkflowDocument) {
-  return latest.stages.map((stage) => `${stage.n} ${stage.name} (${stage.steps.map((step) => stepLabel(stage.n, step.n, step.name)).join(', ')})`).join('; ')
+  return latest.stages.map((stage) => `${writeNames(stage.name)} (${stage.steps.map((step) => stepName(latest, stage.n, step.n)).join(', ')})`).join('; ')
 }
 
 function atEntryOf(latest: WorkflowDocument | undefined, entry: string): AtEntry {
-  const text = entry.trim().replace(/^(stage|step)\s+/i, '')
-  if (text === '0' || text === '0.1') return { kind: 'built-in' }
+  const text = entry.trim()
+  if (/^(step\s+)?0\.1$/i.test(text)) return { kind: 'built-in' }
   const stages = latest?.stages ?? []
   const refuse = (why: string) =>
     new Refused(
       `${why} ${stages.length ? `The stages and steps of workflow ${latest!.version}: ${listOfStages(latest!)}.` : `Workflow ${latest?.version ?? ''} has no work stages yet.`.replace('  ', ' ')} "0.1", the built-in step of a workflow version without stages, is always accepted.`,
     )
-  const stepMatch = /^(\d+)\.(\d+)$/.exec(text)
-  if (stepMatch) {
-    const step = stages.find((stage) => stage.n === Number(stepMatch[1]))?.steps.find((candidate) => candidate.n === Number(stepMatch[2]))
-    if (!step) throw refuse(`There is no stage or step "${entry}" in the latest workflow.`)
-    return { kind: 'step', guid: step.guid }
+  if (!latest || !stages.length) throw refuse(`There is no stage or step "${entry}" in the latest workflow.`)
+  let why = ''
+  // A stage is one name, a step two: each is tried, so the kind can be left out.
+  for (const kind of ['stage', 'step'] as const) {
+    try {
+      return { kind, guid: resolveRef(latest, text, { impliedKind: kind }).guid! }
+    } catch (error) {
+      if (!(error instanceof InvalidReference)) throw error
+      if (/ is a number: /.test(error.message)) why = ` ${error.message}`
+    }
   }
-  if (/^\d+$/.test(text)) {
-    const stage = stages.find((candidate) => candidate.n === Number(text))
-    if (!stage) throw refuse(`There is no stage or step "${entry}" in the latest workflow.`)
-    return { kind: 'stage', guid: stage.guid }
-  }
-  const byName = stages.filter((stage) => stage.name === text)
-  if (byName.length === 1) return { kind: 'stage', guid: byName[0]!.guid }
-  if (byName.length > 1) throw new Refused(`Several stages of workflow ${latest!.version} are named "${text}": name it by its number, ${byName.map((stage) => stage.n).join(', ')}.`)
-  throw refuse(`There is no stage or step "${entry}" in the latest workflow: a stage is named by its number or its exact name, a step by <stage>.<step>.`)
+  throw refuse(`There is no stage or step "${entry}" in the latest workflow: name a stage as <stage>, a step as <stage> <step>.${why}`)
 }
 
 const isAt = (place: LatestPlace | null, entry: AtEntry) => {
@@ -294,8 +290,6 @@ export interface WorkflowPartsQuery {
 
 type Link = { ref: string; name: string; gate: WorkStep['gate'] }
 
-const stepRef = (stage: WorkStage, step: WorkStep) => `step ${stage.n}.${step.n}`
-const ruleRefOf = (policyName: string, ruleId: string) => `rule ${policyName} ${ruleId}`
 
 /** The label names a condition reads, as refs; none for a condition that doesn't parse. */
 function labelRefsOf(condition: string | undefined) {
@@ -309,52 +303,48 @@ function labelRefsOf(condition: string | undefined) {
 
 /** The parts of one workflow version, with their links both ways. */
 function partsOf(workflow: WorkflowDocument) {
-  const steps = workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step })))
-  const checkedBy = (policyName: string, ruleId: string): Link[] =>
-    steps.filter(({ step }) => step.rules.includes(`${policyName} ${ruleId}`)).map(({ stage, step }) => ({ ref: stepRef(stage, step), name: step.name, gate: step.gate }))
+  const refOfStep = (stage: WorkStage, step: WorkStep) => stepRef(workflow, { stage: stage.n, step: step.n })
+  const steps = workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage, step, rules: new Set(rulesOfStep(workflow, step).map((rule) => rule.guid)) })))
+  const checkedBy = (guid: string): Link[] => steps.filter(({ rules }) => rules.has(guid)).map(({ stage, step }) => ({ ref: refOfStep(stage, step), name: step.name, gate: step.gate }))
   const rulePart = (policy: WorkflowDocument['policies'][number], rule: WorkflowDocument['policies'][number]['rules'][number]) => ({
     kind: 'rule' as const,
-    ref: ruleRefOf(policy.name, rule.id),
-    policy: `policy ${policy.name}`,
+    ref: `rule ${ruleName(policy, rule)}`,
+    policy: `policy ${writeNames(policy.name)}`,
     rule: rule.rule,
     verified_by: rule.verified_by,
-    checked_by: checkedBy(policy.name, rule.id),
+    checked_by: checkedBy(rule.guid),
   })
   const stepPart = (stage: WorkStage, step: WorkStep) => ({
     kind: 'step' as const,
-    ref: stepRef(stage, step),
+    ref: refOfStep(stage, step),
     name: step.name,
-    stage: { ref: `stage ${stage.n}`, name: stage.name },
+    stage: { ref: stageRef(stage), name: stage.name },
     instruction: step.instruction,
     gate: step.gate,
     ...(step.skippable ? { skippable: step.skippable } : {}),
     ...(step.if ? { if: step.if } : {}),
     report: step.report,
-    rules: step.rules.map((ruleRef) => {
-      const [policyName, ruleId] = ruleRef.split(' ')
-      const rule = workflow.policies.find((policy) => policy.name === policyName)?.rules.find((candidate) => candidate.id === ruleId)
-      return { ref: `rule ${ruleRef}`, rule: rule?.rule ?? null, verified_by: rule?.verified_by ?? null }
-    }),
+    rules: rulesOfStep(workflow, step).map((rule) => ({ ref: `rule ${rule.ref}`, rule: rule.rule, verified_by: rule.verified_by })),
     labels: labelRefsOf(step.if),
   })
   const stagePart = (stage: WorkStage) => ({
     kind: 'stage' as const,
-    ref: `stage ${stage.n}`,
+    ref: stageRef(stage),
     name: stage.name,
     purpose: stage.purpose,
     ...(stage.if ? { if: stage.if } : {}),
-    steps: stage.steps.map((step): Link => ({ ref: stepRef(stage, step), name: step.name, gate: step.gate })),
+    steps: stage.steps.map((step): Link => ({ ref: refOfStep(stage, step), name: step.name, gate: step.gate })),
     labels: labelRefsOf(stage.if),
   })
   const labelPart = (label: WorkflowDocument['labels'][number]) => ({
     kind: 'label' as const,
     ref: `label ${label.name}`,
     description: label.description,
-    used_by: [...workflow.stages.filter((stage) => labelRefsOf(stage.if).includes(`label ${label.name}`)).map((stage) => `stage ${stage.n}`), ...steps.filter(({ step }) => labelRefsOf(step.if).includes(`label ${label.name}`)).map(({ stage, step }) => stepRef(stage, step))],
+    used_by: [...workflow.stages.filter((stage) => labelRefsOf(stage.if).includes(`label ${label.name}`)).map(stageRef), ...steps.filter(({ step }) => labelRefsOf(step.if).includes(`label ${label.name}`)).map(({ stage, step }) => refOfStep(stage, step))],
   })
   const policyPart = (policy: WorkflowDocument['policies'][number]) => ({
     kind: 'policy' as const,
-    ref: `policy ${policy.name}`,
+    ref: `policy ${writeNames(policy.name)}`,
     rules: policy.rules.map((rule) => {
       const { kind: _kind, policy: _policy, ...inline } = rulePart(policy, rule)
       return inline
@@ -370,7 +360,7 @@ function partsOf(workflow: WorkflowDocument) {
     ]),
     ...workflow.policies.flatMap((policy) => [
       { kind: 'policy', guid: policy.guid, texts: [] as string[], part: policyPart(policy) },
-      ...policy.rules.map((rule) => ({ kind: 'rule', guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.id, policy.name], part: rulePart(policy, rule) })),
+      ...policy.rules.map((rule) => ({ kind: 'rule', guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.name, policy.name], part: rulePart(policy, rule) })),
     ]),
     ...workflow.labels.map((label) => ({ kind: 'label', guid: label.guid, texts: [label.name, label.description], part: labelPart(label) })),
     ...workflow.tool_captures.map((capture) => ({ kind: 'capture', guid: capture.guid, texts: [capture.name, capture.command, capture.keep], part: capturePart(capture) })),
@@ -388,7 +378,7 @@ export function findWorkflowParts(state: ProjectState, query: WorkflowPartsQuery
   const refs = query.refs ?? []
   const query_ = words(query.text)
   if (!refs.length && !query_.length) throw new Refused('workflow_find needs `refs` or `text`: the parts refs name, or the parts words find. workflow_get describes the whole workflow, or one stage.')
-  const workflow = withBuiltInStep(found)
+  const workflow = readable(withBuiltInStep(found))
   const all = partsOf(workflow)
   const chosen: (typeof all)[number][] = []
   const add = (entry: (typeof all)[number]) => {

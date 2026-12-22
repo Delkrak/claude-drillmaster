@@ -1,11 +1,11 @@
 import type { Artifact, AskedEdit, ChangeStaged, DeprecatedEvent, DrillmasterEvent, GateType, NotedProposal, RedoStep, StagedChange, StagingEventOf, WorkItemGoto, WorkItemUpdated, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import type { ReadMark } from './transcripts.js'
-import { refOfGuid, stepGuidAt, stepPosition } from './refs.js'
+import { positionOfStep, readable, resolveRef, rulesOfStep, stepGuidAt, stepName, stepRef } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
 import { placeItem } from './placement.js'
 import { withBuiltInStep } from './work.js'
-import { compareVersions, findRule, toSemver, type WorkflowDocument } from './workflow.js'
+import { compareVersions, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
 export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string; target_guid: string }>) =>
@@ -932,8 +932,7 @@ function moveTo(state: ProjectState, item: WorkItemState, at: string, position: 
 /** The numbers of the step with this GUID in the item's version, if it has it. */
 function positionOfGuid(state: ProjectState, item: WorkItemState, guid: string): { stage: number; step: number } | undefined {
   const version = findVersion(state, item.workflow_version)
-  const ref = version ? refOfGuid(version, guid) : undefined
-  return ref?.kind === 'step' ? stepPosition(ref.name) : undefined
+  return version ? positionOfStep(version, guid) : undefined
 }
 
 /** The GUIDs of the steps of the item's version, in the order of the workflow. */
@@ -1130,7 +1129,7 @@ function whyConditionSkipHasNoEffect(state: ProjectState, item: WorkItemState, e
   if (event.redo) return whyNotQueued(item, guid)
   if (item.stage === null || item.step === null) return 'the work item is past its last step'
   const own = stepGuidOfItem(state, item, item.stage, item.step)
-  return sameStep({ stage: item.stage, step: item.step, step_guid: own }, { stage: event.stage, step: event.step, step_guid: guid }) ? undefined : `step ${event.stage}.${event.step} is not the step the work item is at`
+  return sameStep({ stage: item.stage, step: item.step, step_guid: own }, { stage: event.stage, step: event.step, step_guid: guid }) ? undefined : `${stepRef(withBuiltInStep(findVersion(state, item.workflow_version)!), event)} is not the step the work item is at`
 }
 
 /**
@@ -1260,17 +1259,18 @@ export type WorkflowView =
       kind: 'overview'
       version: string
       objective: WorkflowDocument['objective']
-      stages: { n: number; name: string; purpose: string; if?: string; steps: number }[]
+      stages: { name: string; purpose: string; if?: string; steps: number }[]
       labels: WorkflowDocument['labels']
       tool_captures: WorkflowDocument['tool_captures']
       /** The project's own key format, when it has one (issue #39). */
       key_pattern?: string
     }
-  | { kind: 'stage'; version: string; stage: { n: number; name: string; purpose: string; if?: string }; steps: StepView[] }
+  | { kind: 'stage'; version: string; stage: { name: string; purpose: string; if?: string }; steps: StepView[] }
   | { kind: 'full'; workflow: WorkflowDocument }
 
 export interface StepView {
-  n: string
+  /** How a call names the step: `build "write tests"`. */
+  step: string
   name: string
   instruction: string
   if?: string
@@ -1280,7 +1280,8 @@ export interface StepView {
 }
 
 export interface WorkflowQuery {
-  stage?: number
+  /** As a call names it: `build`, or `stage build`. */
+  stage?: string
   full?: boolean
   version?: string
 }
@@ -1331,34 +1332,27 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
   if (!state.workflow) {
     throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).')
   }
-  const workflow = query.version === undefined ? state.workflow : findVersion(state, query.version)
+  const found = query.version === undefined ? state.workflow : findVersion(state, query.version)
+  const workflow = found && readable(found)
   if (!workflow) {
     throw new WorkflowQueryError(`There is no workflow version ${query.version}; the latest is ${state.workflow.version}.`)
   }
   if (query.full) return { kind: 'full', workflow }
   if (query.stage !== undefined) {
-    const stage = workflow.stages.find((candidate) => candidate.n === query.stage)
-    if (!stage) {
-      throw new WorkflowQueryError(
-        workflow.stages.length === 0
-          ? `Workflow version ${workflow.version} has no work stages yet.`
-          : `There is no work stage ${query.stage}; the work stages are 1-${workflow.stages.length}.`,
-      )
-    }
+    if (!workflow.stages.length) throw new WorkflowQueryError(`Workflow version ${workflow.version} has no work stages yet.`)
+    const { guid } = resolveRef(workflow, query.stage, { impliedKind: 'stage' })
+    const stage = workflow.stages.find((candidate) => candidate.guid === guid)!
     return {
       kind: 'stage',
       version: workflow.version,
-      stage: { n: stage.n, name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}) },
+      stage: { name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}) },
       steps: stage.steps.map((step) => ({
-        n: `${stage.n}.${step.n}`,
+        step: stepName(workflow, stage.n, step.n),
         name: step.name,
         instruction: step.instruction,
         ...(step.if ? { if: step.if } : {}),
         gate: step.gate,
-        rules: step.rules.map((ruleRef) => {
-          const rule = findRule(workflow, ruleRef)!
-          return { ref: ruleRef, rule: rule.rule, verified_by: rule.verified_by }
-        }),
+        rules: rulesOfStep(workflow, step).map(({ ref, rule, verified_by }) => ({ ref, rule, verified_by })),
         report: step.report,
       })),
     }
@@ -1367,7 +1361,7 @@ export function viewWorkflow(state: ProjectState, query: WorkflowQuery): Workflo
     kind: 'overview',
     version: workflow.version,
     objective: workflow.objective,
-    stages: workflow.stages.map((stage) => ({ n: stage.n, name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}), steps: stage.steps.length })),
+    stages: workflow.stages.map((stage) => ({ name: stage.name, purpose: stage.purpose, ...(stage.if ? { if: stage.if } : {}), steps: stage.steps.length })),
     // Where a label came from (an input before 0.15) is left out, as workflowForReading leaves it out.
     labels: workflow.labels.map(({ from_input: _origin, ...label }) => label),
     tool_captures: workflow.tool_captures,

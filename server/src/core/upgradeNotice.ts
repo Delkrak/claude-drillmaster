@@ -1,3 +1,4 @@
+import { stepNameOf } from './refs.js'
 import type { NewEvent } from './events.js'
 import { renderActive } from './render.js'
 import type { ProjectState, WorkItemState } from './state.js'
@@ -52,7 +53,7 @@ export function upgradeNoticeOf(state: ProjectState, item: WorkItemState): Upgra
     advice,
     note: [
       `The workflow of this work item changed from ${item.told_version} to ${item.workflow_version}. The work item uses the new version now, and the text of its active step can be different.`,
-      withdrawn ? `Your waiting ${withdrawn.kind === 'gate' ? 'hand-in' : 'skip'} of step ${withdrawn.stage}.${withdrawn.step} was withdrawn (not rejected): do the step again with the new text.` : 'Read the active step again before you go on.',
+      withdrawn ? `Your waiting ${withdrawn.kind === 'gate' ? 'hand-in' : 'skip'} of step ${stepNameOf([workflow, ...[...state.versions].reverse()], withdrawn)} was withdrawn (not rejected): do the step again with the new text.` : 'Read the active step again before you go on.',
       advice.length ? 'The redo advice tells which earlier steps can need work again: decide about them with the advice.' : 'No version between gives redo advice.',
     ].join(' '),
   }
