@@ -26,16 +26,15 @@ const retro: DrillmasterEvent = {
     { id: 2, change: 'time it', purpose: 'see speed', measure: 'minutes_per_item', ops: [] },
   ],
 }
-const decided: DrillmasterEvent = { id: 'o', at: at(1), type: 'owner_decided', retro_id: 'retro_1', approved: [1], declined: [2], prompt: 'approve 1, decline 2' }
 
 describe('when a retrospective is due', () => {
   it('is not due with too little to judge', () => {
-    const events = [init, retro, decided, grown, ...delivered(1)]
+    const events = [init, retro, grown, ...delivered(1)]
     expect(retrospectiveDue(foldState(events), events)).toBeNull()
   })
 
   it('is no longer due for an old experiment that reached its judge_after items (issue #66)', () => {
-    const events = [init, retro, decided, grown, ...delivered(1), ...delivered(2), ...delivered(3)]
+    const events = [init, retro, grown, ...delivered(1), ...delivered(2), ...delivered(3)]
     expect(retrospectiveDue(foldState(events), events)).toBeNull()
   })
 
@@ -95,7 +94,7 @@ describe("Owner's words in a retrospective's summary", () => {
         answers: [{ question: 'Which gate should go first?', answer: 'the PR gate', notes: 'keep the tests' }],
       },
     ]
-    const events = [init, ...delivered(1).map((event) => ({ ...event, at: at(0) })), grown, retro, decided, ...discussion]
+    const events = [init, ...delivered(1).map((event) => ({ ...event, at: at(0) })), grown, retro, ...discussion]
     const prompt = retroSummary(foldState(events), events, [])
     // What Owner says after a delivery is the retrospective's talk, read by Agent in the chat: the summary counts only the answers.
     expect(prompt).toContain('- #1 (wi_1): 0 inputs from Owner, 1 answers to your questions')
@@ -112,7 +111,7 @@ describe("Owner's words in a retrospective's summary", () => {
     expect(outcome.events.find((event) => event.type === 'work_trace')).toMatchObject({ answers: [{ question: 'Which gate should go first?', answer: 'the PR gate', notes: 'keep the tests' }] })
     const asked: DrillmasterEvent = { id: 'q', at: at(8), type: 'owner_asked', session_id: 's1', tool_use_id: 'tu_dm', questions: ['Proposal 2 of retro_1: time it. Approve it?'] }
     const answeredDrillmaster: DrillmasterEvent = { id: 'a2', at: at(9), type: 'work_trace', session_id: 's1', work_item_id: null, stage: null, step: null, hook: 'PostToolUse', tool: 'AskUserQuestion', answers: [{ question: 'Proposal 2 of retro_1: time it. Approve it?', answer: 'Approve' }] }
-    const events = [init, grown, retro, decided, asked, answeredDrillmaster]
+    const events = [init, grown, retro, asked, answeredDrillmaster]
     expect(retroSummary(foldState(events), events, [])).toContain("## Owner's words on work items\n- none")
   })
 })

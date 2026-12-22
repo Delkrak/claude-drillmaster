@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderDelivered, renderGateOutcome, renderStarted, renderStep } from '../../src/core/render.js'
 import { withBuiltInStep } from '../../src/core/work.js'
-import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_2, WORKFLOW_3 } from '../helpers.js'
 
 const SIZE = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
-import { migrateWorkflow } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { folderKey } from '../../src/adapters/projects.js'
 import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
 

@@ -45,7 +45,7 @@ describe("the measures, judged in Drillmaster's one call on a delivered work ite
         { measure: 'process friction', occurrences: [] },
       ],
     })
-    expect(events.some((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster')).toBe(false)
+    expect(events.some((event) => event.type === 'post_mortem_written' && event.author !== 'agent')).toBe(false)
     expect(measureDeliveredItems(events)[0]!.values).toMatchObject({ 'policy friction': 1, 'process friction': 0 })
     expect(ports.reviewer.requests.map((request) => request.kind)).not.toContain('post_mortem')
   })

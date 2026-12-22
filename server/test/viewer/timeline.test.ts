@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { workItemView } from '../../src/core/views.js'
 import { workItemsListView } from '../../src/core/workItemPage.js'
 import type { ItemLabelRecord, WorkItemTimelineEvent } from '../../viewer/src/types.js'
@@ -13,7 +14,7 @@ import {
   measureEventPayload,
 } from '../../viewer/src/views/item/timeline.js'
 
-const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures', 'reviewed-run.json'), 'utf8')) as DrillmasterEvent[]
+const fixture = convertLog(JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures', 'reviewed-run.json'), 'utf8')) as DrillmasterEvent[])
 const idOf = (issue: string) => workItemsListView(fixture).items.find((item) => item.issue === issue)!.work_item_id
 
 describe('work item timeline & approximate token usage', () => {

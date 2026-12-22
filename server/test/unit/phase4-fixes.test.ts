@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { readArtifactFromWorkFolder } from '../../src/adapters/artifacts.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import * as hooks from '../../src/core/hooks.js'
 import { parseTitle } from '../../src/core/issueKey.js'
 import { ownerKeyCandidatesOf, takeUpsOf } from '../../src/core/ownerInputs.js'
@@ -46,7 +47,7 @@ describe('a take-up of a work item, for the key Owner may have supplied', () => 
 })
 
 describe("the item page's calls and kept output", () => {
-  const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
+  const fixture = convertLog(JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[])
 
   it('names each tool by its name now: an old name maps to its new one', () => {
     const id = workItemsListView(fixture).items.find((item) => item.issue === '#2')!.work_item_id

@@ -1,10 +1,10 @@
 /**
  * Conditions written before labels (0.14 and earlier), converted to label conditions where they are
- * read: a workflow document in `migrateWorkflow`, a staged op in `applyWorkflowOps`.
+ * read: in a workflow document, by `migrateWorkflow`.
  */
 import { conditionText, type Condition } from '../conditions.js'
-import { validName, type LabelLike } from '../labels.js'
-import { legacyParseCondition, type Condition as OldCondition } from './oldConditions.js'
+import { validName, type LabelLike } from './inputs.js'
+import { parseOldCondition, type Condition as OldCondition } from './oldConditions.js'
 
 /** The label an input's value is, as a literal: `ui` for ui yes, `not ui` for ui no, `bug` for kind bug. */
 function literalOf(labels: readonly LabelLike[], input: string, value: string): Condition {
@@ -32,9 +32,9 @@ function convert(old: OldCondition, labels: readonly LabelLike[]): Condition {
 }
 
 /** Whether a condition is written as before labels. */
-export const legacyIsOldCondition = (text: string) => {
+export const isOldCondition = (text: string) => {
   try {
-    legacyParseCondition(text)
+    parseOldCondition(text)
     return true
   } catch {
     return false
@@ -42,5 +42,5 @@ export const legacyIsOldCondition = (text: string) => {
 }
 
 /** A condition written before labels, on those labels: `ui == 'yes' && build != 'yes'` is `ui and not build`. */
-export const legacyLabelConditionOf = (text: string, labels: readonly LabelLike[]) => conditionText(convert(legacyParseCondition(text), labels))
+export const labelConditionOf = (text: string, labels: readonly LabelLike[]) => conditionText(convert(parseOldCondition(text), labels))
 

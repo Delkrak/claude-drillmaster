@@ -5,6 +5,7 @@ import { Drillmaster } from '../../src/app.js'
 import { changesView } from '../../src/core/changesPage.js'
 import { drillmasterPageView } from '../../src/core/drillmasterPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { feedbackOnDrillmaster } from '../../src/core/feedback.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { pendingOwnerQuestions } from '../../src/core/questions.js'
@@ -40,7 +41,9 @@ const oldExtras = [
   { id: 'old_staged', at: later(3), type: 'change_staged', base: null, edit: 'add', change: 'end the old experiment', purpose: 'p', ops: [{ op: 'end_experiment', id: 1, outcome: 'kept' }], open_items: 'go_through', on_version: version },
   { id: 'old_hand_in', at: later(4), type: 'stage_handed_in', base: 'old_staged', hand_in: 1, review: 'fine', experiment: { measure: 'policy friction', purpose: 'p' }, version: '3.0.1' },
 ] as DrillmasterEvent[]
-const oldLog = [...recorded, ...oldExtras]
+/** As it was written, and in the forms the code reads now (round 34). */
+const writtenLog = [...recorded, ...oldExtras]
+const oldLog = convertLog(writtenLog)
 
 const LEGACY_KEYS = /"(experiments?|experiment_reflections|experiment_problem|findings|decisions|problems|ungrouped|placed_why|after_delivery|old|outcome|hypothesis|baseline_sd)"/
 
@@ -81,12 +84,12 @@ describe('a log from before 0.24 shows nothing 0.24 no longer has (issue #66)', 
     expect(types).not.toContain('friction_placed')
     expect(types).not.toContain('late_measures_judged')
     expect(view.timeline.filter((event) => event.type === 'post_mortem_written').map((event) => (event as { author: string }).author)).toEqual(['agent', 'agent'])
-    expect(view.timeline.filter((event) => event.type === 'measures_judged').map((event) => event.id)).toEqual([expect.any(String), 'old_late'])
+    expect(view.timeline.filter((event) => event.type === 'measures_judged').map((event) => event.id)).toEqual([expect.any(String)])
     expect(view.item.post_mortems).toEqual(['agent', 'agent'])
     expect(JSON.stringify(view.item)).not.toMatch(LEGACY_KEYS)
-    // A Drillmaster post mortem without measures is gone from the timeline altogether.
-    const unjudged = recorded.find((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster' && !event.measured) as { work_item_id: string; id: string }
-    expect(workItemView(oldLog, unjudged.work_item_id)!.timeline.map((event) => event.id)).not.toContain(unjudged.id)
+    // One without measures judged nothing: the item isn't judged again (round 34, D4).
+    const unjudged = recorded.find((event) => (event as { author?: string }).author === 'drillmaster' && !(event as { measured?: unknown }).measured) as { work_item_id: string; id: string }
+    expect(workItemView(oldLog, unjudged.work_item_id)!.timeline.find((event) => event.id === unjudged.id)).toMatchObject({ type: 'measures_judged', measured: [] })
   })
 
   it("holds no old finding in Drillmaster's feedback, and the summary names no retrospective", () => {
@@ -106,7 +109,7 @@ describe('the tools on a log from before 0.24 (issue #66)', () => {
   async function project() {
     // Its clock runs after the old log, as it would on the upgraded project.
     const ports = { ...testPorts(), clock: steppingClock(later(60)) }
-    for (const event of oldLog) await ports.store.append(folderKey(DIR), event)
+    for (const event of writtenLog) await ports.store.append(folderKey(DIR), event)
     return { ports, app: new Drillmaster(ports) }
   }
 

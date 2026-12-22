@@ -69,7 +69,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
 
 ### Old data
 
-- 🟧 **D1. Each event is converted when it enters memory.** `ProjectLog` does this at one place, for a
+- 🟩 **D1. Each event is converted when it enters memory.** `ProjectLog` does this at one place, for a
   load, an import and an append, as it does today with `legacyMigrateEvent`.
   - The fold, the pages, `query_logs`, the measures and the viewer get only converted events.
   - A conversion gets the event and the workflow versions of the log. It does not get the state. So
@@ -80,7 +80,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     fold, as `migrateWorkflow` does today, because GUIDs that are missing come from there.
   - When a workflow version arrives, the log is folded again in full, as today. At that moment, all
     events of older versions, the later workflow versions included, are converted again.
-- 🟧 **D2. The deprecated class.** One new event type, `deprecated`, holds each old event that has no
+- 🟩 **D2. The deprecated class.** One new event type, `deprecated`, holds each old event that has no
   current form.
   - It has the `id`, `at`, `writer`, session and work item of the event, its old type (`was`), and
     the complete event as it was written (`written`).
@@ -96,7 +96,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     type and text. Today, `query_logs` cannot show many old records. It can now. Token hashes, raw
     hook payloads, writers and transcript paths stay out of the answer, as for all records.
   - Drillmaster never stores a `deprecated` event. It exists only in memory.
-- 🟧 **D3. The conversions are in `server/src/core/deprecated/`, one small file for each release that
+- 🟩 **D3. The conversions are in `server/src/core/deprecated/`, one small file for each release that
   needs one.** This folder replaces `server/src/core/legacy/`.
   - For each event that an older version wrote, there are three results: it stays the same (most
     events), it gets a current form, or it becomes `deprecated`.
@@ -108,7 +108,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     cannot make a project unreadable.
   - A workflow document never becomes `deprecated`, because work items need it. It is converted part by
     part. A part that cannot be converted is left out, and Owner sees a problem that names it.
-- 🟧 **D4. The legacy folder and the old behavior are removed.**
+- 🟩 **D4. The legacy folder and the old behavior are removed.**
   - An old event that stays gets the rules of today. `state.ts` does not ask which version wrote an
     event: `legacyEvent` and its 11 uses are removed.
   - Converted, because it is simple:
@@ -131,7 +131,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     before 0.29.0 can be at a different step: Owner can use a goto. A question that waited for Owner
     before 0.29.0 can be asked again. A hand-in that waited before 0.29.0 is judged by the gate that
     it was handed in for. A staged change that still waits from before labels (0.15) is dropped.
-- 🟧 **D10. The logs stay as they were written.** `ProjectLog` keeps the written event next to the
+- 🟩 **D10. The logs stay as they were written.** `ProjectLog` keeps the written event next to the
   converted event. `publish` gets the written events, and the state from the log. Today it writes and
   folds the events from memory. The file and the sort key of an event come from the written event.
 
@@ -217,7 +217,7 @@ next workflow change stores the workflow in the new form.
 
 We write each test before the code that it checks.
 
-- 🟧 **T1. Old logs load.** The recorded log of 0.28.2 and the older recorded run give the same
+- 🟩 **T1. Old logs load.** The recorded log of 0.28.2 and the older recorded run give the same
   workflow versions, delivered and abandoned items, times and measures as in 0.29.0, except what D4
   names. New cases: an open item that waits at a gate, and an open item that an old update moved.
   Each can continue to its delivery. Events that are added one by one, or imported in a different
@@ -226,14 +226,14 @@ We write each test before the code that it checks.
   - No delivered item waits to be judged again, the same items are complete, and a retrospective is due
     at the same time.
   - The two logs are from 0.3.0 and 0.28.2. Small written cases cover each conversion between them.
-- 🟥 **T2. Logs as written.** A load and a publish of an old log change no line of a repository file.
+- 🟩 **T2. Logs as written.** A load and a publish of an old log change no line of a repository file.
   No `deprecated` event is stored. The branches of the work items and their merges are the same.
-- 🟧 **T3. The three results.** With two test conversions: an event stays, is converted by both, or
+- 🟩 **T3. The three results.** With two test conversions: an event stays, is converted by both, or
   becomes deprecated. A conversion that fails and an unknown type give `deprecated`, and the project
   loads. A workflow version that arrives late converts its events again.
   Data that is already in the new form stays correct. A workflow part that cannot be converted is
   left out, and the problem is shown.
-- 🟥 **T9. Retrievable.** Each event of the old logs that became deprecated is found with
+- 🟩 **T9. Retrievable.** Each event of the old logs that became deprecated is found with
   `query_logs`, by work item and by a word from its text.
 - 🟥 **T4. Late old events.** Machine A moves the pin. Machine B has the older version and hands in a
   gate offline. B updates its plugin. The hand-in arrives, and both machines have the same state.
@@ -246,25 +246,25 @@ We write each test before the code that it checks.
 - 🟧 **T7. Interrupted upgrade.** A stop before the push: the command again moves the pin. A stop
   after the push: the next server start publishes the events that wait. Two upgrades at
   the same time: the higher version stays.
-- 🟥 **T8. A rehearsal of #94.** A test conversion on the recorded log changes the name of a rule, moves
+- 🟩 **T8. A rehearsal of #94.** A test conversion on the recorded log changes the name of a rule, moves
   `rules` into the instruction, changes the name of a label, and adds a last stage that never applies.
   - No item moves, and no line of a repository file changes.
   - A verdict and a self check find their rule, also when its name changed. A label keeps its value.
   - A gate that waits at the upgrade is still judged. An item at the last real step can be delivered.
   - The added stage has the same GUIDs in each version and on each machine.
-- 🟧 **T10. Dropped staged changes.** A test conversion makes all staging events deprecated. Nothing is
+- 🟩 **T10. Dropped staged changes.** A test conversion makes all staging events deprecated. Nothing is
   staged after it. A "yes" that Owner said before the upgrade does not stage a new change, and a new
   "yes" does. The next hand-in gets a new number. The changes page and the version history are the
   same as before. Also: a chain in which one event is deprecated drops the staged change, and a late
   old staging event does not use up Owner's words.
-- 🟧 **T11. Not shown.** A deprecated event on a work item is not in its timeline, its measures prompt or
+- 🟩 **T11. Not shown.** A deprecated event on a work item is not in its timeline, its measures prompt or
   its working time, and `query_logs` shows no token hash of it.
 
 ## Build order
 
-1. 🟧 The deprecated class, the conversions and the written events: D1, D2, D3, D10, with T2, T3,
+1. 🟩 The deprecated class, the conversions and the written events: D1, D2, D3, D10, with T2, T3,
    T9, T10 and T11. First, save the results of 0.29.0 for T1.
-2. 🟥 Remove the legacy folder and the old behavior: D4, with T1 and T8.
+2. 🟩 Remove the legacy folder and the old behavior: D4, with T1 and T8.
 3. 🟥 The fence and the upgrade: D5, D6, D7, with T4 to T7.
 4. 🟥 Texts: D8 and D9.
 5. 🟥 The next free minor version, the bundle, and the PR that closes #96.

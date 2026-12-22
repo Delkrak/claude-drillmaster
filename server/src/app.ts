@@ -38,8 +38,8 @@ import {
   WorkflowOp,
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion, stagedAskEffect } from './core/stage.js'
+import type { Conversion } from './core/deprecated/index.js'
 import { upgradeEventsOf } from './core/placement.js'
-import { legacyOpsHoldUpdate, legacyRefusalOfRemovedSetting } from './core/legacy/workflowSettings.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
 import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, itemGotoQuestion, redoGateQuestion, redoRemoveQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
@@ -156,6 +156,8 @@ export interface DrillmasterOptions {
   mayTrim?: () => boolean
   /** How long a session start waits for the read of the project's pin. Default: 5 s (tests make it short). */
   pinReadAtSessionStartMs?: number
+  /** The conversions of old data, for the tests of a conversion to come. Default: this release's. */
+  conversions?: readonly Conversion[]
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -269,6 +271,21 @@ export function refusalOfOldCall(toolName: string, toolArgs: unknown): string | 
   if (args.action === 'amend') return `workflow_stage has no amend action now: call ${PATCH_CALL}, giving only what changes.`
   const outside = PATCHED_FIELDS.filter((field) => field in args)
   if (args.action === 'patch' && outside.length) return `A patch takes what changes in \`patch\`: ${PATCH_CALL}, not ${outside.join(', ')} beside it.`
+  return refusalOfRemovedSetting(args)
+}
+
+/** Why a workflow_stage call is refused for a setting 0.29.0 removed (round 33, D6): the change setting `open_items`, and the step setting `update`. */
+function refusalOfRemovedSetting(args: Record<string, unknown>): string | undefined {
+  const patch = args.patch && typeof args.patch === 'object' ? (args.patch as Record<string, unknown>) : {}
+  if ('open_items' in args || 'open_items' in patch) {
+    return 'Not staged: the change setting `open_items` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once and stays on its step; leave `open_items` out.'
+  }
+  const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : [])
+  const ops = [...listOf(args.ops), ...listOf(patch.ops), ...listOf(args.changes).flatMap((change) => listOf(change?.ops))]
+  const holdsUpdate = (step: unknown) => Boolean(step) && typeof step === 'object' && 'update' in (step as object)
+  if (ops.some((op) => (op?.op === 'change_step' && holdsUpdate(op)) || (op?.op === 'add_step' && holdsUpdate(op.step)) || (op?.op === 'add_stage' && listOf(op.steps).some(holdsUpdate)))) {
+    return 'Not staged: the step setting `update` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once; leave `update` out of the step.'
+  }
   return undefined
 }
 
@@ -937,7 +954,7 @@ export class Drillmaster {
       // A server that writes to repositories asks the project's place when it loads: a page may ask
       // for a project before any call of it tells where its repository is.
       const source = project ? this.sourceOf(project) : this.options.repositories ? this.sourceOfKey(projectId) : undefined
-      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1', source)
+      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1', source, this.options.conversions)
       this.logs.set(projectId, log)
     }
     return log
@@ -1231,11 +1248,11 @@ export class Drillmaster {
           return
         }
         const log = this.logOf(project.key)
-        const events = await log.events()
+        const { events, state } = await log.writtenSnapshot()
         // A log that couldn't read the repository would publish without its history: never (issue #68).
         if (!log.loaded) return
         try {
-          await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
+          await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name), state)
           this.repositoryProblemByProject.delete(project.key)
         } catch (error) {
           this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
@@ -1325,6 +1342,9 @@ export class Drillmaster {
     const notes: string[] = []
     const log = this.logOf(project.key)
     if (!log.loaded && log.loadProblem) notes.push(log.notLoadedMessage())
+    if (log.conversionProblems.length) {
+      notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join('; ')}. The log keeps it as it was written.`)
+    }
     const kept = this.keptOnMachineByProject.get(project.key)
     if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)
     if (this.options.repositories && this.publisherFor(project)) {
@@ -1370,7 +1390,8 @@ export class Drillmaster {
       this.keepPin(project.key, VERSION)
       let published = true
       try {
-        await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
+        const { events, state } = await log.writtenSnapshot()
+        await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name), state)
         this.repositoryProblemByProject.delete(project.key)
       } catch (error) {
         published = false
@@ -1735,8 +1756,6 @@ export class Drillmaster {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs)
       if (oldCall) throw new UserError(oldCall)
-      const removedSetting = toolName === 'workflow_stage' ? legacyRefusalOfRemovedSetting(toolArgs) : undefined
-      if (removedSetting) throw new UserError(removedSetting)
       // A log that couldn't read the repository answers nothing from a partial state (issue #68).
       const project = this.resolve(projectDir)
       if (project) {
@@ -2761,7 +2780,11 @@ export class Drillmaster {
     const staged = state.staged
     const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
     const asking = this.waitingQuestion(state)
-    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
+    // An older Drillmaster staged it, in a form that is gone (round 34, D2).
+    const lost = state.stagedLost
+      ? { dropped_in_upgrade: `A change staged with an older Drillmaster could not be kept, so the staged change was dropped. Tell Owner. query_logs({ids: ["${state.stagedLost.event}"]}) and query_logs({kinds: ["deprecated"]}) show what it was; stage it again with Owner's yes.` }
+      : {}
+    if (!staged || !state.workflow) return { staged: null, ...asking, ...lost, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
     const base = findVersion(state, staged.base_version) ?? state.workflow
     const moved = staged.base_version !== state.workflow.version
     let after: { version: string; level: string } | { error: string }
@@ -2773,6 +2796,7 @@ export class Drillmaster {
     }
     const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
     return {
+      ...lost,
       changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
@@ -2976,8 +3000,6 @@ export class Drillmaster {
       const ownItem = sessionId ? heldItemOf(upgraded, sessionId) : undefined
       const notice = ownItem ? upgradeNoticeOf(upgraded, ownItem) : undefined
       if (ownItem && notice) await this.appendEvent(project, updateToldEvent(ownItem))
-      // A change staged before 0.29.0 can hold the step setting `update`: it applied without it (D6).
-      const dropped = staged.changes.filter((change) => legacyOpsHoldUpdate(change.ops)).map((change) => change.change)
       return {
         hand_in: handIn.n,
         workflow_version: next.version,
@@ -2987,7 +3009,6 @@ export class Drillmaster {
         ...(staged.advice ? { redo_advice: staged.advice } : {}),
         ...(moved.length ? { note: `Open work items (${moved.join(', ')}) moved to workflow ${next.version}, each on its step.` } : {}),
         ...(notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {}),
-        ...(dropped.length ? { dropped_settings: `The step setting \`update\` was removed in Drillmaster 0.29.0; it was dropped from ${dropped.map((change) => `"${change}"`).join(', ')}.` } : {}),
       }
     })
   }

@@ -4,7 +4,8 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { folderKey as projectId } from '../../src/adapters/projects.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { EMPTY_POST_MORTEM, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 const option = (value: string) => ({ value, description: `a ${value} one` })

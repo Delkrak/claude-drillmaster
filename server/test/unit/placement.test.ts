@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { placeItem, type PlacedItem } from '../../src/core/placement.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 
 // Round 33, T2: where an open work item goes when it moves to the newest workflow version (D2).
 

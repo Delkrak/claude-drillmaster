@@ -4,7 +4,8 @@ import { averageMeasure, measureDeliveredItems, TOKEN_MEASURES, TOKENS_LEFT_OUT,
 import { scoreboardsOf } from '../../src/core/scoreboards.js'
 import type { ItemTokens } from '../../src/core/tokenBooking.js'
 import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
-import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { WorkflowDocument } from '../../src/core/workflow.js'
 
 const bucket = (model: string, counts: Partial<UsageBucket>): UsageBucket => ({ model, speed: 'standard', ...zeroTokens(), replies: 1, ...counts })
 const tokens = (partial: Partial<ItemTokens>): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: true, atSteps: new Map(), atRedo: new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false, ...partial })

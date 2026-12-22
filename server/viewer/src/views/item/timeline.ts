@@ -730,30 +730,6 @@ function describeEvent(event: WorkItemTimelineEvent): {
       }
     }
 
-    case 'input_set': {
-      const name = asString(event.name) ?? ''
-      const value = asString(event.value) ?? ''
-      const explanation = asString(event.explanation)
-      const by = asString(event.by) ?? 'agent'
-      blocks.push({
-        kind: 'kv',
-        label: 'input',
-        items: [
-          { key: name || 'input', value },
-          { key: 'by', value: by },
-        ],
-      })
-      if (explanation) blocks.push({ kind: 'markdown', label: 'explanation', text: explanation })
-      return {
-        category: 'lifecycle',
-        badge: 'input set',
-        tone: 'neutral',
-        summary: oneLine(`${name} = ${value}${explanation ? ` — ${explanation}` : ''}`),
-        fieldTokens: fieldBreakdownOf([['explanation', explanation]]),
-        blocks,
-      }
-    }
-
     case 'work_item_delivered': {
       const summaryText = asString(event.summary) ?? ''
       const pr = asString(event.pr)

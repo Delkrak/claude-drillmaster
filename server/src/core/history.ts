@@ -64,9 +64,8 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   if (!kind) return undefined
 
   const names = new Set(versions.map((version) => version.name).filter((name): name is string => name !== null))
-  // A label made from an input follows that input's old input_set events; an input with options, its option labels'.
+  // An input with options is the labels its options became.
   const fromInputs = state.versions.flatMap((workflow) => workflow.labels.filter((label) => label.guid === guid || label.from_input?.guid === guid))
-  const inputNames = new Set(fromInputs.flatMap((label) => (label.from_input ? [label.from_input.name] : [])))
   const labelGuids = new Set(fromInputs.map((label) => label.guid))
   const feedback: HistoryEntry[] = feedbackOfEvents(events).flatMap(({ event, entries }) => {
     return entries
@@ -83,15 +82,10 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
             ? `${event.kind}: ${event.text}`
             : event.type === 'step_skip_decided'
               ? `skip ${event.accepted ? 'accepted' : 'rejected'} by ${event.by}: ${event.why}`
-              : event.type === 'input_set'
-                ? `input ${event.name}: ${event.value}`
-                : event.type === 'labels_reported'
-                  ? `labels reported: ${labelsInWords(event.labels, event.work_item_id)}`
-                  : undefined
+              : event.type === 'labels_reported'
+                ? `labels reported: ${labelsInWords(event.labels, event.work_item_id)}`
+                : undefined
       return text && event.type !== 'work_trace' ? [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id ?? null, text }] : []
-    }
-    if (kind === 'label' && event.type === 'input_set' && (names.has(event.name) || inputNames.has(event.name))) {
-      return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `input ${event.name}: ${event.value} (by ${event.by})${event.explanation ? `: ${event.explanation}` : ''}` }]
     }
     const reported = event.type === 'labels_reported' ? event.labels.filter((label) => label.guid === guid || labelGuids.has(label.guid)) : []
     if (kind === 'label' && reported.length && event.type === 'labels_reported') {

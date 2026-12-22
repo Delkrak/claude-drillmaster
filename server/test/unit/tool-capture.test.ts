@@ -3,7 +3,8 @@ import type { DrillmasterEvent, WorkTrace } from '../../src/core/events.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { applyWorkflowOps } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
-import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const TESTS_CAPTURE = { name: 'tests', command: 'npm (run )?test', keep: '|~ `^# (tests|pass|fail) ` | pattern `# <what> <count>`' }

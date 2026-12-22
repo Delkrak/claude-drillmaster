@@ -9,9 +9,6 @@ import { scoreboardLines, scoreboardOf } from './scoreboards.js'
 import { namedLabelsOf, type ProjectState, type RetroState, type StagedState, type WorkItemState } from './state.js'
 import { bumpVersion, GateKind, JudgedMeasure, PolicyRule, ToolCapture, SkipDecider, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel } from './workflow.js'
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
-import { labelsOfInputs } from './labels.js'
-import { legacyIsOldCondition, legacyLabelConditionOf } from './legacy/conditionLabels.js'
-import { legacyOpWithoutUpdate } from './legacy/workflowSettings.js'
 
 export const STAGE_REVIEW_KIND = 'stage_review'
 /** Drillmaster's one call on a delivered work item, which judges the measures only (issue #66). */
@@ -32,9 +29,6 @@ const StepInput = z
   .strict()
 const RuleInput = PolicyRule.omit({ guid: true }).strict()
 const NewLabel = WorkItemLabel.omit({ guid: true, from_input: true }).strict()
-/** An input as the ops before labels added it (issue #39): kept so staged changes from then still apply. */
-const OldInputOption = z.object({ value: z.string().min(1), description: z.string().min(1) })
-const OldInput = z.object({ name: z.string().min(1), options: z.array(OldInputOption).min(2), set_at: z.string().min(1).optional(), by: z.string().optional(), instruction: z.string().min(1) }).strict()
 const NewToolCapture = ToolCapture.omit({ guid: true }).strict()
 /** An `if` to set, or "" to remove it. */
 const ChangedCondition = z.string()
@@ -42,105 +36,43 @@ const ChangedCondition = z.string()
 const StageRef = z.union([z.string().min(1), z.number().int().nonnegative()]).transform(String)
 const Ref = z.string().min(1)
 
-/**
- * Operations written before references (positions as numbers, rules and metrics by other keys), and
- * before metrics were called work item inputs.
- */
-function upgradeLegacyOp(raw: unknown): unknown {
-  if (!raw || typeof raw !== 'object') return raw
-  // A step's update went in 0.29.0 (round 33, D6): an op staged before still applies without it.
-  const op = { ...legacyOpWithoutUpdate(raw as Record<string, any>) }
-  const asInput = (metric: Record<string, any>) => {
-    const { categories, at_step: atStep, ...input } = metric
-    return { ...input, ...(categories ? { options: categories } : {}), ...(atStep ? { set_at: atStep } : {}) }
-  }
-  const position = (at: { stage: number; step: number }) => `${at.stage}.${at.step}`
-  switch (op.op) {
-    case 'add_step':
-      if (typeof op.after === 'number') op.after = op.after === 0 ? '0' : `${op.stage}.${op.after}`
-      break
-    case 'change_step':
-    case 'remove_step':
-      if (typeof op.stage === 'number' && typeof op.step === 'number') {
-        op.step = position(op as { stage: number; step: number })
-        delete op.stage
-      }
-      break
-    case 'change_rule':
-      if ('ref' in op) {
-        if (op.rule !== undefined) op.text = op.rule
-        op.rule = op.ref
-        delete op.ref
-      }
-      break
-    case 'remove_rule':
-      if ('ref' in op) {
-        op.rule = op.ref
-        delete op.ref
-      }
-      break
-    case 'set_objective':
-      if (Array.isArray(op.measures)) op.measures = op.measures.map(currentMeasureName)
-      break
-    case 'add_metric': {
-      const { at, ...metric } = op.metric ?? {}
-      return { op: 'add_input', input: asInput(at ? { ...metric, at_step: position(at) } : metric) }
-    }
-    case 'change_metric':
-    case 'remove_metric': {
-      const { op: legacyOp, name, metric, at, ...changes } = op
-      return { op: legacyOp === 'change_metric' ? 'change_input' : 'remove_input', input: metric ?? name, ...asInput({ ...changes, ...(at ? { at_step: position(at) } : {}) }) }
-    }
-  }
-  return op
-}
-
-export const WorkflowOp = z.preprocess(
-  upgradeLegacyOp,
-  z.discriminatedUnion('op', [
-    z.object({ op: z.literal('add_stage'), name: z.string().min(1), purpose: z.string().min(1), if: z.string().min(1).optional(), after: StageRef.optional(), steps: z.array(StepInput).min(1) }).strict(),
-    z.object({ op: z.literal('change_stage'), stage: StageRef, name: z.string().min(1).optional(), purpose: z.string().min(1).optional(), if: ChangedCondition.optional() }).strict(),
-    z.object({ op: z.literal('remove_stage'), stage: StageRef }).strict(),
-    z.object({ op: z.literal('add_step'), stage: StageRef, after: Ref.optional(), step: StepInput }).strict(),
-    z
-      .object({
-        op: z.literal('change_step'),
-        step: Ref,
-        name: z.string().min(1).optional(),
-        instruction: z.string().min(1).optional(),
-        gate: GateKind.optional(),
-        rules: z.array(z.string()).optional(),
-        report: z.array(z.string()).optional(),
-        skippable: z.union([SkipDecider, z.literal('no')]).optional(),
-        if: ChangedCondition.optional(),
-      })
-      .strict(),
-    z.object({ op: z.literal('remove_step'), step: Ref }).strict(),
-    z.object({ op: z.literal('add_policy'), name: z.string().regex(/^\S+$/), rules: z.array(RuleInput) }).strict(),
-    z.object({ op: z.literal('add_rule'), policy: z.string().min(1), rule: RuleInput }).strict(),
-    z.object({ op: z.literal('change_rule'), rule: Ref, text: z.string().min(1).optional(), verified_by: z.string().min(1).optional() }).strict(),
-    z.object({ op: z.literal('remove_rule'), rule: Ref }).strict(),
-    z.object({ op: z.literal('add_label'), label: NewLabel }).strict(),
-    z.object({ op: z.literal('change_label'), label: Ref, name: NewLabel.shape.name.optional(), description: z.string().min(1).optional() }).strict(),
-    z.object({ op: z.literal('remove_label'), label: Ref }).strict(),
-    // Ops on inputs, written before labels: converted to label ops where they are applied.
-    z.object({ op: z.literal('add_input'), input: OldInput }).strict(),
-    z
-      .object({ op: z.literal('change_input'), input: Ref, options: z.array(OldInputOption).min(2).optional(), set_at: Ref.optional(), by: z.string().optional(), instruction: z.string().min(1).optional() })
-      .strict(),
-    z.object({ op: z.literal('remove_input'), input: Ref }).strict(),
-    z.object({ op: z.literal('add_tool_capture'), capture: NewToolCapture }).strict(),
-    z.object({ op: z.literal('change_tool_capture'), capture: Ref, command: z.string().min(1).optional(), keep: z.string().min(1).optional() }).strict(),
-    z.object({ op: z.literal('remove_tool_capture'), capture: Ref }).strict(),
-    z.object({ op: z.literal('set_objective'), text: z.string().min(1).optional(), measures: z.array(z.string().min(1)).min(1).optional() }).strict(),
-    z.object({ op: z.literal('add_measure'), measure: JudgedMeasure }).strict(),
-    z.object({ op: z.literal('change_measure'), measure: z.string().min(1), definition: z.string().min(1).optional(), show: z.boolean().optional(), short: JudgedMeasure.shape.short.optional(), color: JudgedMeasure.shape.color.optional() }).strict(),
-    z.object({ op: z.literal('remove_measure'), measure: z.string().min(1) }).strict(),
-    z.object({ op: z.literal('end_experiment'), id: z.number().int().positive(), outcome: z.enum(['kept', 'rethought']) }).strict(),
-    // The project's own key format (issue #39): "" removes it.
-    z.object({ op: z.literal('set_key_pattern'), pattern: z.string() }).strict(),
-  ]),
-)
+export const WorkflowOp = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('add_stage'), name: z.string().min(1), purpose: z.string().min(1), if: z.string().min(1).optional(), after: StageRef.optional(), steps: z.array(StepInput).min(1) }).strict(),
+  z.object({ op: z.literal('change_stage'), stage: StageRef, name: z.string().min(1).optional(), purpose: z.string().min(1).optional(), if: ChangedCondition.optional() }).strict(),
+  z.object({ op: z.literal('remove_stage'), stage: StageRef }).strict(),
+  z.object({ op: z.literal('add_step'), stage: StageRef, after: Ref.optional(), step: StepInput }).strict(),
+  z
+    .object({
+      op: z.literal('change_step'),
+      step: Ref,
+      name: z.string().min(1).optional(),
+      instruction: z.string().min(1).optional(),
+      gate: GateKind.optional(),
+      rules: z.array(z.string()).optional(),
+      report: z.array(z.string()).optional(),
+      skippable: z.union([SkipDecider, z.literal('no')]).optional(),
+      if: ChangedCondition.optional(),
+    })
+    .strict(),
+  z.object({ op: z.literal('remove_step'), step: Ref }).strict(),
+  z.object({ op: z.literal('add_policy'), name: z.string().regex(/^\S+$/), rules: z.array(RuleInput) }).strict(),
+  z.object({ op: z.literal('add_rule'), policy: z.string().min(1), rule: RuleInput }).strict(),
+  z.object({ op: z.literal('change_rule'), rule: Ref, text: z.string().min(1).optional(), verified_by: z.string().min(1).optional() }).strict(),
+  z.object({ op: z.literal('remove_rule'), rule: Ref }).strict(),
+  z.object({ op: z.literal('add_label'), label: NewLabel }).strict(),
+  z.object({ op: z.literal('change_label'), label: Ref, name: NewLabel.shape.name.optional(), description: z.string().min(1).optional() }).strict(),
+  z.object({ op: z.literal('remove_label'), label: Ref }).strict(),
+  z.object({ op: z.literal('add_tool_capture'), capture: NewToolCapture }).strict(),
+  z.object({ op: z.literal('change_tool_capture'), capture: Ref, command: z.string().min(1).optional(), keep: z.string().min(1).optional() }).strict(),
+  z.object({ op: z.literal('remove_tool_capture'), capture: Ref }).strict(),
+  z.object({ op: z.literal('set_objective'), text: z.string().min(1).optional(), measures: z.array(z.string().min(1).transform(currentMeasureName)).min(1).optional() }).strict(),
+  z.object({ op: z.literal('add_measure'), measure: JudgedMeasure }).strict(),
+  z.object({ op: z.literal('change_measure'), measure: z.string().min(1), definition: z.string().min(1).optional(), show: z.boolean().optional(), short: JudgedMeasure.shape.short.optional(), color: JudgedMeasure.shape.color.optional() }).strict(),
+  z.object({ op: z.literal('remove_measure'), measure: z.string().min(1) }).strict(),
+  z.object({ op: z.literal('end_experiment'), id: z.number().int().positive(), outcome: z.enum(['kept', 'rethought']) }).strict(),
+  // The project's own key format (issue #39): "" removes it.
+  z.object({ op: z.literal('set_key_pattern'), pattern: z.string() }).strict(),
+])
 export type WorkflowOp = z.infer<typeof WorkflowOp>
 
 export class InvalidChange extends Error {}
@@ -234,17 +166,6 @@ function requireLabel(workflow: WorkflowDocument, labelRef: string) {
   return label
 }
 
-/** The labels an input became (an op written before labels names the input). */
-function labelsOfInput(workflow: WorkflowDocument, inputRef: string) {
-  const name = parseRef(inputRef, 'label').name
-  const labels = workflow.labels.filter((label) => (label.from_input?.name ?? label.name) === name)
-  if (!labels.length) throw new InvalidChange(`The workflow has no input "${name}"; its labels are ${workflow.labels.map((label) => label.name).join(', ') || 'none'}.`)
-  return labels
-}
-
-/** A condition as the workflow stores it: one written before labels names the labels its inputs became. */
-const labelConditionIn = (workflow: WorkflowDocument, text: string) => (legacyIsOldCondition(text) ? legacyLabelConditionOf(text, workflow.labels) : text)
-
 /** A work item's labels as a prompt lists them: "bug true, ui false", or "none reported". */
 export function labelsOfItemInWords(state: ProjectState, item: WorkItemState) {
   const reported = namedLabelsOf(state, item)
@@ -255,7 +176,7 @@ export function labelsOfItemInWords(state: ProjectState, item: WorkItemState) {
 function setCondition(workflow: WorkflowDocument, component: { if?: string }, condition: string | undefined) {
   if (condition === undefined) return
   if (condition.trim() === '') delete component.if
-  else component.if = labelConditionIn(workflow, condition)
+  else component.if = condition
 }
 
 const withoutUndefined = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
@@ -276,13 +197,11 @@ function renameInConditions(workflow: WorkflowDocument, from: string, to: string
 const ruleRefsOf = (rules: readonly string[]) => rules.map((ruleRef) => parseRef(ruleRef, 'rule').name)
 
 /**
- * Applies the operations in order. Stages and steps are renumbered after each one. Ops on inputs,
- * staged before labels, change the labels those inputs became; where an input was set and by whom
- * are dropped.
+ * Applies the operations in order. Stages and steps are renumbered after each one.
  */
 export function applyWorkflowOps(current: WorkflowDocument, ops: readonly WorkflowOp[], makeGuid: () => string = newGuid): WorkflowDocument {
   let workflow: WorkflowDocument = structuredClone(current)
-  const condition = (text: string | undefined) => (text ? { if: labelConditionIn(workflow, text) } : {})
+  const condition = (text: string | undefined) => (text ? { if: text } : {})
   const newStep = (step: z.infer<typeof StepInput>) => ({ guid: makeGuid(), n: 0, ...step, ...condition(step.if), rules: ruleRefsOf(step.rules) })
   for (const op of ops) {
     switch (op.op) {
@@ -372,37 +291,6 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         const naming = conditionsNaming(workflow, removed.name)
         if (naming.length) throw new InvalidChange(`Label "${removed.name}" is named in the if of ${naming.join(', ')}. Change those first.`)
         workflow.labels = workflow.labels.filter((label) => label.guid !== removed.guid)
-        break
-      }
-      case 'add_input': {
-        if (workflow.labels.some((label) => (label.from_input?.name ?? label.name) === op.input.name)) throw new InvalidChange(`Input "${op.input.name}" already exists; change it instead.`)
-        const { set_at: _setAt, by: _by, ...input } = op.input
-        workflow.labels.push(...labelsOfInputs([{ guid: makeGuid(), ...input }], workflow.labels, workflow.labels))
-        break
-      }
-      case 'change_input': {
-        const labels = labelsOfInput(workflow, op.input)
-        const origin = labels[0]!.from_input ?? { guid: labels[0]!.guid, name: labels[0]!.name }
-        const yesNo = labels.length === 1 && labels[0]!.from_input?.option === undefined
-        // An option's label keeps its option's description and the input's instruction apart, so a description is rebuilt from them.
-        const instruction = op.instruction ?? (yesNo ? labels[0]!.description : (origin.instruction ?? ''))
-        const options =
-          op.options ??
-          (yesNo ? [{ value: 'yes', description: 'yes' }, { value: 'no', description: 'no' }] : labels.map((label) => ({ value: label.from_input!.option!, description: label.from_input!.option_description ?? label.description })))
-        // Where the input is set (set_at) and by whom (by) are dropped: an op changing only those changes nothing.
-        const others = workflow.labels.filter((label) => !labels.includes(label))
-        const changed = labelsOfInputs([{ guid: origin.guid, name: origin.name, options, instruction }], workflow.labels, others).map((label) => {
-          const before = labels.find((candidate) => candidate.guid === label.guid)
-          return op.instruction === undefined && op.options === undefined && before ? before : label
-        })
-        const at = workflow.labels.indexOf(labels[0]!)
-        workflow.labels = workflow.labels.filter((label) => !labels.includes(label))
-        workflow.labels.splice(at, 0, ...changed)
-        break
-      }
-      case 'remove_input': {
-        const removed = new Set(labelsOfInput(workflow, op.input).map((label) => label.guid))
-        workflow.labels = workflow.labels.filter((label) => !removed.has(label.guid))
         break
       }
       case 'add_tool_capture':

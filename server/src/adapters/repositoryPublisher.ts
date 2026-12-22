@@ -21,7 +21,8 @@ import {
   versionsFolder,
   workflowJson,
 } from '../core/repositoryLayout.js'
-import { foldState } from '../core/state.js'
+import { convertLog } from '../core/deprecated/index.js'
+import { foldState, type ProjectState } from '../core/state.js'
 import { compareVersions, refusesPinMove, toSemver } from '../core/versions.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
@@ -271,13 +272,19 @@ export class RepositoryPublisher {
    * Writes this writer's events in the repository's layout, with the version files main lacks. A
    * repository in layout 1 is marked first, then this writer's old files go in the same commit as
    * its new ones. Offline, it goes by main as last fetched; with nothing fetched, it writes nothing.
+   * `events` are the events as they were written, so old ones stay as they are (round 34, D10);
+   * `state` is the state the log folds from them in the forms of now.
    */
-  async publish(events: readonly DrillmasterEvent[], readArtifact: (workItemId: string, name: string) => Promise<Buffer | undefined> = async () => undefined) {
+  async publish(
+    events: readonly DrillmasterEvent[],
+    readArtifact: (workItemId: string, name: string) => Promise<Buffer | undefined> = async () => undefined,
+    state: ProjectState = foldState(convertLog(events)),
+  ) {
     await this.git.ensureClone()
     await this.git.fetch().catch(() => {})
     if (!(await this.layoutKnown())) return
     const folder = this.place.folder
-    const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs())
+    const files = filesOfWriter(events, state, folder, this.writer, await this.versionBlobs())
     // The artifacts a tree already has are kept by it: only those it lacks are read (issue #68).
     const treePaths = new Map<string, Set<string>>()
     const pathsOn = async (ref: string) => {

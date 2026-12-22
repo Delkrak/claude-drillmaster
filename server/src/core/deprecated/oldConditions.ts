@@ -1,7 +1,7 @@
 /**
  * The `if` of a work stage or step as Drillmaster wrote it before labels (0.14 and earlier): a
  * condition on the work item's inputs, in the operators of GitHub's expressions. Read only to
- * convert it to labels (`legacyLabelConditionOf`). `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
+ * convert it to labels (`labelConditionOf`). `kind == 'bug'`, `kind != 'bug'`, `kind in ['bug', 'chore']`, joined with
  * `&&`, `||` and `!`, grouped with parentheses. Inputs are named as they are, without a prefix.
  */
 
@@ -46,7 +46,7 @@ function tokenize(text: string): Token[] {
   return tokens
 }
 
-export function legacyParseCondition(text: string): Condition {
+export function parseOldCondition(text: string): Condition {
   const tokens = tokenize(text)
   let index = 0
   const fail = (expected: string): never => {
@@ -96,68 +96,3 @@ export function legacyParseCondition(text: string): Condition {
   if (index < tokens.length) fail('&&, || or the end')
   return condition
 }
-
-/** Every comparison in a condition, so a workflow can check the inputs and values it names. */
-export function legacyComparisonsOf(condition: Condition): Extract<Condition, { kind: 'compare' }>[] {
-  switch (condition.kind) {
-    case 'compare':
-      return [condition]
-    case 'not':
-      return legacyComparisonsOf(condition.operand)
-    default:
-      return [...legacyComparisonsOf(condition.left), ...legacyComparisonsOf(condition.right)]
-  }
-}
-
-export type InputValues = Readonly<Record<string, string | undefined>>
-
-/**
- * True or false, or the inputs it still needs when an unset input decides it. An input that can't
- * change the outcome doesn't need to be set: `kind == 'bug' || size == 'large'` is true for a bug.
- */
-export function evaluateCondition(condition: Condition, inputs: InputValues): boolean | { missing: string[] } {
-  switch (condition.kind) {
-    case 'compare': {
-      const value = inputs[condition.input]
-      if (value === undefined) return { missing: [condition.input] }
-      const matches = condition.values.includes(value)
-      return condition.op === '!=' ? !matches : matches
-    }
-    case 'not': {
-      const operand = evaluateCondition(condition.operand, inputs)
-      return typeof operand === 'boolean' ? !operand : operand
-    }
-    case 'and':
-    case 'or': {
-      const decisive = condition.kind === 'or'
-      const left = evaluateCondition(condition.left, inputs)
-      if (left === decisive) return decisive
-      const right = evaluateCondition(condition.right, inputs)
-      if (right === decisive) return decisive
-      if (typeof left === 'boolean' && typeof right === 'boolean') return !decisive
-      return { missing: [...new Set([...(typeof left === 'boolean' ? [] : left.missing), ...(typeof right === 'boolean' ? [] : right.missing)])] }
-    }
-  }
-}
-
-export function conditionInWords(condition: Condition): string {
-  switch (condition.kind) {
-    case 'compare': {
-      const inputInWords = condition.input.replace(/[_-]+/g, ' ')
-      const valuesInWords = condition.values.join(' or ')
-      return condition.op === '!=' ? `${inputInWords} is not ${valuesInWords}` : `${inputInWords} is ${valuesInWords}`
-    }
-    case 'not':
-      return `not (${conditionInWords(condition.operand)})`
-    case 'and':
-    case 'or': {
-      // An operand that joins the other way keeps its brackets, so "a and (b or c)" reads as it runs.
-      const operandInWords = (operand: Condition) => (operand.kind !== condition.kind && (operand.kind === 'and' || operand.kind === 'or') ? `(${conditionInWords(operand)})` : conditionInWords(operand))
-      return `${operandInWords(condition.left)} ${condition.kind} ${operandInWords(condition.right)}`
-    }
-  }
-}
-
-/** Why a condition isn't met, from the inputs it reads: "kind is feature". */
-export const describeInputsOf = (condition: Condition, inputs: InputValues) =>
-  [...new Set(legacyComparisonsOf(condition).map((comparison) => comparison.input))].map((input) => `${input} is ${inputs[input] ?? 'not set'}`).join(', ')

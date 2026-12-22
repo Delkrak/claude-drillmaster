@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { changesView, workflowEdits } from '../../src/core/changesPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
-const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
+const fixture = convertLog(JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[])
 
 describe('the changes page', () => {
   it("lists every change to the workflow, latest first, with its version's scoreboard headline before and after, and no experiment verdict (issue #66)", () => {
