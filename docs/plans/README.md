@@ -37,4 +37,4 @@ phase's commit when the phase is done, and the status below follows.
 | 31 | [round-31.md](round-31.md): everything Drillmaster records can be queried by Agent, for the retrospective (issue #74) and working time and tokens per step | built (0.27.0), PR stacked on #75 | |
 | 32 | [round-32.md](round-32.md): the Windows CI jobs take 2 to 3 minutes, not 6 to 8, with every test kept | approved, being built, draft PR against main | |
 | 33 | [round-33.md](round-33.md): redo, goto and forced workflow upgrade for work items (issue #93) | built (0.29.0), PR against main | b781436..0f1c6fa |
-| 35 | [round-35.md](round-35.md): rules get titles, and step text decides which rules apply (issue #94) | plan, waiting for Owner; built after #96 | |
+| 35 | [round-35.md](round-35.md): everything has a name, and a reference in the text attaches a rule (issue #94) | plan, waiting for Owner; built after #96 | |

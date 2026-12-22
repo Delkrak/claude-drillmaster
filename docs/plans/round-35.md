@@ -1,205 +1,248 @@
-# Round 35: rules get titles, and step text decides which rules apply (issue #94)
+# Round 35: everything has a name, and a reference in the text attaches a rule (issue #94)
 
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
-Building starts when #96 is merged and Owner approves this plan.
+Building starts when #96 is merged and Owner approves this plan. This version replaces the first
+design (titles, and a check that each step names a rule) with what Owner decided question by question.
 
 ## Goal
 
-Two golden rules, in Owner's words: "Policies cannot contain a process", and "each step must
-specify what policy it should follow".
+- Stages, steps and rules go by **name**. There are no numbers to keep in order.
+- A text refers to them with `{{...}}`. Drillmaster **stores the GUID** and **shows the current
+  name**, so a rename or a move breaks no text.
+- A rule applies to a step **because the step's text references it**. The `rules` list goes away.
 
-- A **policy** says what must be true of a work item. Each of its rules has a **title**.
-- A **step's instruction** gives the order of the work, and names the rules to follow:
-  "Put the issue in Refinement, following {{issue in refinement}}." Here `issue` is the policy and
-  "in refinement" is the title of the rule.
-- Naming a rule in the instruction is what makes the gate check it. The `rules` list goes away.
+Example: "Put the issue in Refinement, following {{rule issue "in refinement"}}."
 
 ## How it works today
 
-- A rule has an `id` that the writer picks ("1.1"), a text and `verified_by`. Its GUID is permanent.
-- A step has a `rules` list of names such as "pr 1.1", kept by hand, apart from its instruction.
-  The gate, the self check, the skip review and the viewer all read that list.
-- Workflow text is plain characters. "Step 2.2" in a text goes wrong when the steps move.
-- Drillmaster's review of a hand-in (`buildStageReviewPrompt`) knows neither golden rule.
+- A stage and a step have a name, but go by number: `stage 1`, `step 1.2`. A rule has only a number
+  that the writer picks: `rule pr 1.1`. All of them have a permanent GUID.
+- A step has a `rules` list, kept by hand, apart from its text. The gate, the self check, the skip
+  review and the viewer read that list.
+- Workflow text is plain characters: "step 2.2" goes wrong when the steps move.
+- An operation of a staged change is stored as it was typed, with numbers in it.
 
-## Questions for Owner
+## Owner's answers
 
-Q1 to Q3 are the points that the issue lists as waiting for Owner's yes. "Yes to Q1 to Q3" is enough.
-
-- 🟧 **Q1. Do titles replace rule numbers completely?** Recommended: yes. No automatic numbers.
-  Cost: a rule is named by its title everywhere, so a title must be unique in its policy.
-- 🟧 **Q2. Is a broken reference, or a step that names no rule, refused, and is "this policy contains
-  a process" a warning?** Recommended: yes. The warning is in Drillmaster's review, which Owner reads
-  before the approval. Cost: the warning needs a model's judgment, so it can be wrong or miss one.
-- 🟧 **Q3. Is one rule per step enough, not one on every line?** Recommended: yes. A step can name
-  several. Cost: Drillmaster does not see that one line of a long step follows no policy.
-- 🟧 **Q4. Who writes the titles of the rules that exist?** Recommended: the old number stays as the
-  title ("1.1") until Agent proposes a better one and Owner approves it, as a normal workflow change.
-  Cost: a project shows numbers until Owner makes that change. In return, the upgrade needs no
-  decision from Owner, and no title is invented.
-- 🟧 **Q5. Can an instruction name a rule without adding it to the step?** Recommended: no. Each
-  `{{...}}` in an instruction adds its rule. To only mention a rule, write its name in plain words.
-  Cost: a plain mention does not follow a rename.
-- 🟧 **Q6. Does `{{pr}}` alone add every rule of the policy?** Recommended: no, it is refused, and the
-  answer lists the rules of `pr`. A gate then never gets a new rule because somebody added one to the
-  policy. Cost: a step that follows a whole policy names each of its rules.
-- 🟧 **Q7. Is existing text checked at once, or only when it is changed?** Recommended: only when it
-  is changed. An old step with no rule keeps working, and each hand-in names such steps in one line.
-  Cost: old text can break the golden rules for a long time. Checking all at once would block each
-  small change until the whole workflow is rewritten.
+- 🟧 **Q1.** Numbers or names? **Names, for stages, steps and rules.** A step name is unique in its
+  stage, a rule name in its policy.
+- 🟧 **Q2.** Broken references? **They can be staged, but not handed in.** The hand-in tells Agent
+  what to fix.
+- 🟧 **Q3.** Must each step have a rule? **No.**
+- 🟧 **Q4.** What are existing rules called? **Their old number, at first.** The upgrade is automatic
+  and stops no work. It adds a last stage, "migration (please delete)", that lists all rules.
+- 🟧 **Q5.** Mention a rule without attaching it? **No.** The reference is what attaches it.
+- 🟧 **Q6.** Attach a whole policy? **Yes**, with `{{policy pr}}`.
+- 🟧 **Q7.** Is old text checked? Follows from Q2: the hand-in checks the whole workflow. The upgrade
+  makes a workflow that passes.
 
 ## Decisions
 
-These follow the recommendations above.
+### Names and references
 
-**Titles and references**
+- 🟧 **D1. The four references.** The first word is the kind, and it is always there in a text:
+  - `{{stage <stage>}}` and `{{step <stage> <step>}}`
+  - `{{rule <policy> <rule>}}` attaches one rule, `{{policy <policy>}}` all rules of the policy.
+  - A name with a space, a quote, a backslash or a brace goes in quotes: `{{step build "write
+    tests"}}`. In quotes, `\"` is a quote and `\\` a backslash. One function writes names and one reads
+    them, so what Agent reads can always be typed back.
+- 🟧 **D2. A name is any text on one line,** without spaces at its ends. A rule's `id` becomes `name`.
+  A policy name can have spaces now.
+  - Two names that differ only in capitals are refused when an operation adds or renames one. A
+    reference matches the exact name first, then without regard to capitals.
+  - `change_rule` gets `name`, and a new operation `change_policy` renames a policy. Stages and steps
+    can be renamed already.
+- 🟧 **D3. References work in** a stage's purpose, a step's instruction, a rule's text and its
+  `verified_by`. Only a step's instruction attaches rules. `{{` that is no reference is written
+  `\{{`; the refusal of a broken reference says so. (`${{ github.ref }}` is such a text.)
+- 🟧 **D4. The GUID is stored: `{{<guid>}}`.** One function shows a text with the names of its workflow
+  version. All readers use it: Agent's step, `workflow_get`, `workflow_find`, Drillmaster's prompts,
+  the history and the viewer. A GUID can be typed too. No reader shows one.
+- 🟧 **D5. Names are what goes in and out of the tools.**
+  - In: `step`, `steps`, `stage`, `target_stage`, the rules of a self check, and the filters of
+    `query_logs` take the form of D1, with or without the kind word. An old number is refused, and the
+    refusal gives the name to use.
+  - Out: every answer, prompt, message and page says `step build "write tests"` where it says
+    `step 1.2` now. One function gives the name from the workflow version and the GUID.
+  - The answer fields `stage` and `step`, which are numbers now, hold names.
+  - Drillmaster's answers are read with the same function: `rule`, `redo` and `missing_redo` of a
+    verdict, `redo` of Owner's rejection, and `step` of a measure. The last two drop what they cannot
+    read without an error today, so each gets its own test.
+  - The gate prompt, the labels prompt and the measures prompt contain stored events as JSON. One
+    function gives such an event with names, and without GUIDs and positions.
+  - "Skip step ..." that Owner says before the step counts when Owner says the whole step name, and
+    also the stage name if two stages have a step with that name. Today it needs the number, which
+    Owner no longer sees.
+  - Inside, the position (`stage`, `step`) stays in the events and the state. Only what people and
+    Agent see changes. The built-in step 0.1 keeps its name.
 
-- 🟧 **D1. The rule's `id` becomes `title`.** A title is unique in its policy without regard to case,
-  one line of at most 60 characters, with no comma and no braces (verdicts join names with a comma).
-  This is checked only for a title that an operation adds or changes, so an odd old id blocks
-  nothing. `change_rule` gets `title`, so a rename is a normal change. The full name is
-  "pr boyscout rule": the first word is the policy, the rest is the title.
-- 🟧 **D2. What a reference can name.** `{{pr boyscout rule}}` a rule, `{{step 1.2}}` a step,
-  `{{stage 2}}` a stage. An exact match wins, then a match without regard to case and extra spaces;
-  more than one match is refused, with the names. If a policy has the name `step`, `stage` or `rule`,
-  write `{{rule step 1.1}}`.
-- 🟧 **D3. Where references work:** a step's instruction, a stage's purpose, a rule's text and its
-  `verified_by`. Only the instruction adds rules to a step.
-- 🟧 **D4. The GUID is stored, the current name is shown.** Applying a change turns
-  `{{pr boyscout rule}}` into `{{<guid>}}`. One function gives a workflow version back with the names
-  of that version, and each reader uses it: Agent's step, `workflow_get`, `workflow_find`, all of
-  Drillmaster's prompts, the history and the viewer. Agent sees the braces. What the function shows
-  always resolves back to the same GUID, so text that Agent reads and writes back stays right.
-- 🟧 **D5. Refused, with the reason and the places:** a reference to nothing; a rule, step or stage
-  removed while text still names it. Both are checked against the workflow right after the operation,
-  with its new step numbers: the steps of a new stage can name each other, and a rule is added before
-  the text that names it. Literal braces are written `\{{`, which the refusal says. Agent reads them
-  as `\{{` too, and the viewer shows `{{`.
+### A step's rules
 
-**A step's rules**
+- 🟧 **D6. One function gives a step's rules from its instruction,** in the order of the text, each
+  once. `{{policy pr}}` gives the rules of `pr` in their stored order. Every reader of `step.rules`
+  uses it. `rules` in `add_step` and `change_step` is refused, and the answer says to use a reference.
+- 🟧 **D7. A step can have no rule.** Its gate then judges the instruction, as it does today for an
+  empty list.
+- 🟧 **D8. The order comes from the workflow.** Policies, and the rules in each, are listed in the order
+  in which the steps first use them. The viewer does not show a rule that no step uses.
+- 🟧 **D9. A change of what a gate checks is major,** as today. The level comes from the workflow before
+  and after the change: a rule added to `pr` changes the gate of each step with `{{policy pr}}`.
+  Staging and the hand-in say it: "step build "write tests": now also checks rule pr naming".
+- 🟧 **D10. A step counts as changed when its own rules change,** not when another rule of the same
+  policy does. A rename alone does not change the steps that reference the thing.
 
-- 🟧 **D6. One function gives a step's rules from its instruction,** in the order the text names them,
-  each once. Every place that reads `step.rules` uses it. `rules` in `add_step` and `change_step` is
-  refused, and the answer says to name the rule in the instruction. A rule named in a self check or in
-  Drillmaster's verdict is matched as in D2, with or without braces, and stored by its full name.
-  Otherwise "Boyscout rule" for "boyscout rule" makes a review fail.
-- 🟧 **D7. A step must name a rule.** This is checked for each added step and each changed
-  instruction, whatever the gate is. The built-in step 0.1 has no rules, and stays as it is.
-- 🟧 **D8. A change of a step's rules stays a major version.** Today the `rules` field makes it major.
-  Now one function gives the level of each change from its operations and the workflow before and
-  after it, and every place that shows or sets a level uses it.
-- 🟧 **D9. Staging says what the gates gain and lose.** `workflow_stage show`, Agent's question that
-  waits for Owner, and the hand-in give a line per step: "step 1.2: now checks pr boyscout rule; no
-  longer checks pr 1.3". The viewer marks the same, matched by GUID, so a rename is not shown as one
-  rule removed and one added. A new title alone marks the rule as changed, not each step that uses
-  its policy.
-- 🟧 **D10. The checks of an edit and of a rebase also compare what the texts name** (`checkEdit`,
-  `whatChangeDid`). Without this, a typed `{{step 1.2}}` can silently point at another step after an
-  earlier change moves the steps, and a rebase can silently drop a rule another version added. A part
-  that the staged change itself adds is compared by its name, because its GUID can change with an
-  edit: a rule by its full name, a step or a stage by its name in words, not by its number.
+### Staging and hand-in
 
-**Writing rules**
+- 🟧 **D11. Operations are stored as typed, with names.** They become GUIDs when they are applied, in
+  order, so every workflow version holds only GUIDs. Owner and Drillmaster read an edit as it was typed, and
+  Owner's yes still belongs to that edit.
+  - The target of an operation (`step`, `after`, `rule`) must exist, as today.
+  - The GUID of an added part is made from its change, its kind and its name, not from a counter. So an
+    edit that puts another new part before it does not change it.
+  - The checks of an edit and of a rebase stay, and compare by GUID: a name that would now hit another
+    part is refused. They also compare the rules of each step. Without that, a rebase of a new
+    instruction can silently drop a rule that another version added.
+- 🟧 **D12. A reference in a text that does not resolve can be staged.** It stays as typed, and is tried
+  again after each later operation. `workflow_stage show` lists what is still broken.
+- 🟧 **D13. The hand-in is refused,** with every place and how to fix it, when:
+  - a reference in any text does not resolve, or names something that was removed;
+  - a rule is referenced by no step, by its own name or through its policy.
+  - The apply checks the same, so no stored version has a broken reference. Only the migration step
+    (D17) is not checked: what it lists can be removed, and reads "(removed)" there.
+- 🟧 **D14. Agent gets the writing rules before it writes,** in the operations reference of
+  `workflow_stage` and in the skill `stage-workflow-change`: a policy says what must be true and
+  contains no process; the step gives the order of work and references the rules.
+- 🟧 **D15. Drillmaster's review of a hand-in warns** when a rule that the change adds or changes
+  contains a process. It informs only: Owner decides.
 
-- 🟧 **D11. Agent gets the writing rules before it writes:** in the operations reference of
-  `workflow_stage` and in the skill `stage-workflow-change`, with the example from the goal.
-- 🟧 **D12. Drillmaster's review warns.** For the rules and steps that the staged change adds or
-  changes, the review says which rule contains a process and which instruction gives no order of
-  work, each by name. It informs only: Owner decides. Drillmaster's code, not the model, adds one line
-  that names the old steps with no rule.
+### The upgrade
 
-**History and the viewer**
+It uses the mechanism of round 34 (#96): one conversion file, run when the log is read. No new workflow
+version is made, no work item moves, and stored logs do not change.
 
-- 🟧 **D13. Old and new verdicts are read the same way.** Each event already has the workflow version it
-  was made on. That version and the rule's name give the GUID, so events do not change. The log filter,
-  the counts per rule and the rule's history match by GUID and show the current title. So the
-  rejections of "pr 1.1" and of its later title count as one rule. If a name was used for two rules,
-  the rule that has it now wins in a filter. An old event without a version uses the version its work
-  item was on at that point in the log.
-- 🟧 **D14. The viewer** shows a title where it shows a number now, and makes each reference in a text
-  a link to the rule, step or stage. The policies page still lists the steps that check a rule.
+- 🟧 **D16. The workflow.** Each version that has `rules` in a step or `id` in a rule is converted:
+  - `id` becomes `name`: `rule pr 1.1` stays `rule pr 1.1`. The second of two equal names in a stage or
+    a policy gets " (2)", and so on. Two stages with one name do too.
+  - A step's listed rules become a last line of its instruction: "Policies to follow:
+    {{rule pr 1.1}}, {{rule pr 1.2}}". Each gate checks the same rules as before.
+  - Each `{{` in an old text becomes `\{{`, so it stays text.
+  - A name with spaces at its ends or with a line break is made one trimmed line. The conversion of a
+    workflow version must never fail, because work items need it.
+- 🟧 **D17. The stage "migration (please delete)".** The conversion adds it as the last stage of each
+  converted version that has stages and rules, with one step, "replace old references". A version
+  without stages does not get it: there the built-in step 0.1 does the work, and a stage would end it.
 
-**Migration**
+  ```
+  Do nothing in this step. It lists the old numbers, so that you can replace them in the other texts
+  with references. Move each rule that no other step uses to where it belongs, or remove it. Then
+  delete this stage.
 
-- 🟧 **D15. What the old data becomes.** The same conversion for every workflow version:
-  - `id` becomes `title`, unchanged. If a policy has the same id twice, the steps name the first rule,
-    as today, and the second gets the title "1.1 (2)".
-  - A step's listed rules become one last line of its instruction: "Policies to follow:
-    {{pr 1.1}}, {{pr 1.2}}." Every listed rule gets there, so no gate stops checking a rule.
-  - A step with no listed rules gets no line. Each `{{` in an old text becomes `\{{`, so it stays text.
-- 🟧 **D16. The conversion makes no new workflow version.** The gates check the same rules with the
-  same names, so no open work item is reset.
-- 🟧 **D17. A staged change from before still applies.** Its `rules` field sets the last line of D15,
-  its `instruction` keeps that line, and an `id` becomes a title. Each `{{` in its
-  texts becomes `\{{`, as in D15. It is not refused by D7. It keeps its level, so an approved hand-in makes the version that Owner approved.
-- 🟧 **D18. A question of Agent that waits for Owner's yes to an old edit ends at the upgrade.** Agent
-  asks again. Otherwise a yes after the upgrade stores an old edit as a new one, and rules get lost.
+  policies:
+  - pr 1.1: {{rule pr 1.1}}
+  - pr 1.2: {{rule pr 1.2}} (used by no other step)
 
-## What #94 needs from #96 (open until its plan is approved)
+  steps:
+  - 1.1: {{step build "write tests"}}
+  ```
 
-This plan makes no rules for mixed plugin versions. #96 decides where and when D15, D17 and D18 run:
-once at the upgrade, or at each read. #94 needs these four things:
+  - The list of steps is there for the same reason: old texts say "step 1.2" too.
+  - After a rename the list shows the old number next to the new name.
+  - The stage is in every converted version, not only the newest, because events of a work item can
+    point at it. Its GUIDs are made from fixed words, so each machine gets the same.
+  - It is no part of the history: the comparison of two versions leaves it out, and so does the page of
+    a work item that has no event at it.
+  - While it is there, each rule is referenced, and other changes can be handed in. When Agent deletes
+    it, D13 names the rules that no step uses.
+- 🟧 **D18. No work item does that step.** Its stage has the condition `never`, a new word in
+  conditions that is always false. A work item passes the stage by its condition, as with every
+  condition that is false, and the answer to Agent does not mention it. In each old version, a label
+  with the name `never` gets the first free name of `never_`, `never_2` and so on.
+  - Rejected: a label that Agent always answers with no. Agent must then answer it for each work item,
+    and Drillmaster checks each answer with a model call.
+  - Rejected: a normal stage. Each work item is then checked against all rules at the end.
+- 🟧 **D19. Old events.** A verdict, a self check and a measure that name "pr 1.1" get the GUID of the
+  rule, from the workflow version of the event. If it is not found, the text stays. New events store
+  the GUID. So the log, the counts and the history of a rule go on after a rename.
+- 🟧 **D20. A staged change from before the upgrade becomes deprecated** (round 34, Q4), and so does
+  Agent's question about one. The text can be found, and Agent stages it again with Owner.
 
-- 🟧 **N1.** A place for one conversion of all workflow versions and the staged change, and for ending
-  the waiting question. The other events need no conversion.
-- 🟧 **N2.** A sure way to tell old data from new. A new document has no `rules`, which is not enough.
-- 🟧 **N3.** No older plugin reads or writes the project after the upgrade. This one matters most: an
-  older plugin reads a step without `rules` as a step with no rules, and its gate checks nothing.
-- 🟧 **N4.** An upgrade while a gate waits for its verdict must not lose the hand-in.
+### The viewer
+
+- 🟧 **D21. The viewer shows names without numbers,** in the order of the workflow. A reference in a text
+  is a link to the stage, step, rule or policy. The policies page has the order of D8, and lists the
+  steps that use each rule.
+
+## What this needs from #96
+
+Its plan (round 34) is not approved yet. This plan needs four parts of it: the conversion on reading
+(its D1 and D3), the deprecated class for staged changes (D2, Q4), the fence that keeps older plugins
+out (D5, D6), and that a hand-in that waits at the upgrade is still judged. If one of them changes,
+this plan changes with it. The table "How #94 uses it" in round 34 describes the first design (titles
+such as "pr 3", no migration stage). This plan replaces that table.
 
 ## Not in this release
 
-Conditional policies (#86), a project's own writing standards (#87), renaming a policy and moving a
-rule to another policy (neither exists today; the stored GUIDs allow both later), and references to
-labels. Drillmaster does not warn about a plain "step 2.2" in a text.
+Conditional policies (#86), a project's own writing standards (#87), moving a rule to another policy,
+and references to labels and tool captures. Old plain mentions ("step 2.2") are not converted: Agent
+replaces them with the list of D17.
 
 ## Build steps
 
 Tests first in each step.
 
-1. 🟧 Merge main with #96, and fill in N1 to N4 from its plan.
-2. 🟧 Titles and references: D1 to D5.
-3. 🟧 A step's rules from its text: D6 to D8. First the shared test fixtures and seed scripts: about 40
-   files under `server/test` and `server/scripts` hold `rules` lists. A project written by 0.29.0 is
-   frozen as a fixture for T6 before that.
-4. 🟧 The conversion: D15 to D18.
-5. 🟧 Staging, writing rules and review: D9 to D12.
-6. 🟧 Log, measures, history and viewer: D13 and D14.
-7. 🟧 The skills (`concept`, `work`, `stage-workflow-change`), the README, the version, the bundle,
-   and the PR against main that closes #94.
+1. 🟧 Merge main with #96. Check the plan against it. Freeze a project written by the released version
+   as a fixture for T7.
+2. 🟧 Names, references, and showing a text: D1 to D4.
+3. 🟧 A step's rules from its text, and the order: D6 to D10. The shared fixtures and scripts change
+   here (about 40 files hold `rules` lists).
+4. 🟧 Staging and hand-in: D11 to D15.
+5. 🟧 Names in all tools, prompts and messages: D5.
+6. 🟧 The conversion: D16 to D20.
+7. 🟧 The viewer: D21.
+8. 🟧 The skills, the README, the version, the bundle, and the PR against main that closes #94.
 
 ## Tests
 
-- 🟧 **T1.** A reference survives a rename of the rule and a move of the step, and an older version
-  still shows its own names. Each text that is shown, written back unchanged, stores the same: also
-  with literal braces, a policy named `step`, and policies `pr` and `PR`.
-- 🟧 **T2.** Refused with a clear reason: a reference to nothing, `{{pr}}` alone, a step with no rule,
-  the `rules` field, a double title, and the removal of a rule, step or stage that text names.
-- 🟧 **T3.** A rule named in the instruction is in the self check, the gate prompt, the skip prompt,
-  the Owner question and the viewer. A rule no longer named is in none of them. A verdict that cites
-  the rule with braces or other capitals counts.
-- 🟧 **T4.** An instruction that adds or drops a rule is major, and one that does not is minor. The
-  staged view names what each gate gains and loses.
-- 🟧 **T5.** An edit or a rebase that would make a text name another step or rule is refused. A new
-  stage whose steps name each other gets its own steps. An edit that adds one more new rule before
-  another is not refused. One that puts a new step before a step that a later text names is refused.
-- 🟧 **T6.** Migration, on the frozen 0.29.0 project with several versions, an open item, a waiting
-  gate, a staged change, a waiting question, literal braces (also in the staged change) and old verdicts: for every step of every
-  version, the rules after the conversion equal the listed rules before it. The staged change applies
-  with the same effect and the same version.
-- 🟧 **T7.** Rejections before and after a rename count as one rule in the log, the measures and the
-  rule's history, also for an old verdict without a workflow version.
-- 🟧 **T8.** The review prompt has both golden rules, and names the changed rules and steps. The hand-in
-  names the old steps with no rule.
+- 🟧 **T1. Names.** A name with spaces, quotes, backslashes, braces or `}}` is shown and read back as the
+  same thing, in a text and as a tool argument. Each shown text, written back unchanged, stores the
+  same.
+- 🟧 **T2. Following.** After a rename of a rule, a policy, a step or a stage, and after a move of a step,
+  each text and each old event shows the new name. An older version shows its own names.
+- 🟧 **T3. Attaching.** A rule in the text, or through its policy, is in the self check, the gate prompt,
+  the skip prompt, Owner's question and the viewer. One that is no longer there is in none of them.
+  A step with no rule passes its gate. A rule added to a policy is major when a step uses the policy.
+- 🟧 **T4. Staging.** A broken reference is staged, and mended by a later change. The hand-in is refused
+  for a broken reference, a reference to something removed, and a rule that no step uses, each named.
+  A change that adds a rule and its reference together passes. A rule and a step can be removed while
+  the migration stage is there. Owner's later yes to a waiting edit stages that edit.
+- 🟧 **T5. Edits and rebases.** An edit that puts a new step or rule before others changes no other
+  operation. A reference to a part that an edited change adds still works, also when that change is taken
+  out and added again. A rebase is refused when an operation would hit another part, and when a new
+  instruction would drop a rule that the other version added.
+- 🟧 **T6. No numbers.** The answers of all tools, and the prompts and pages, for a workflow with known
+  names contain no number of the form "1.2" (versions left out), no number in a `stage` or `step` field,
+  and no GUID of a stage, step, rule or policy. Each tool takes a name, and refuses an old number with
+  the name to use. Each answer of Drillmaster in D5 is read by name. "Skip step write tests", said in
+  advance, counts.
+- 🟧 **T7. Upgrade,** on the frozen project with several versions, an open item at a normal step, one at
+  the last step, one whose gate waits, a staged change, literal braces, equal names, an unused rule and
+  a label `never`, and names with spaces at the end. Also a project with rules and no stages: an open
+  item at step 0.1 and a new item both do that step. Each step of each version has the same rules as
+  before. No item moves. Each open item can be delivered without doing the migration step. The workflow
+  passes D13 at once, and names the unused rule after the stage is deleted. The changes page and the
+  page of a delivered item do not show the migration step.
+- 🟧 **T8. History.** Rejections before and after a rename count as one rule in the log, the measures and
+  the rule's history.
 
 ## Verification
 
 - 🟧 **V1.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle` pass, and CI is
   green.
-- 🟧 **V2.** In a sandbox with the real reviewer: a rule that contains a process gets a warning in the
-  review, and a good rule gets none. A gate rejects and cites a rule by its title.
-- 🟧 **V3.** In a sandbox project made with 0.29.0 and then upgraded: the same rules at each gate, and
-  then a staged change that gives titles and puts the references into the sentences.
+- 🟧 **V2.** In a sandbox with the real reviewer: a gate rejects and cites a rule by its name. A rule
+  that contains a process gets a warning, and a good rule gets none.
+- 🟧 **V3.** In a sandbox project made with the released version and then upgraded: an open work item
+  goes on to its delivery. Then Agent gives the rules names, replaces the old mentions, and deletes the
+  migration stage.
 - 🟧 **V4.** The sandbox and a short test guide for Owner.
