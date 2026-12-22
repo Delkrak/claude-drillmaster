@@ -57,8 +57,7 @@ export const MEASURES_ATTEMPTS = 2
 /**
  * The delivered work items whose measures Drillmaster has still to judge (issue #66), oldest
  * delivery first: delivered by a Drillmaster that judges measures (one before 0.4 judged friction
- * apart, and judging it now would wipe that), with no judgement yet (an old Drillmaster post mortem,
- * written or failed, is one), and fewer failed tries than MEASURES_ATTEMPTS. An abandoned item
+ * apart, and judging it now would wipe that), with no judgement yet, and fewer failed tries than MEASURES_ATTEMPTS. An abandoned item
  * counts in no measure, so it never waits.
  */
 export function itemsWaitingForMeasures(events: readonly DrillmasterEvent[]): string[] {
@@ -66,7 +65,6 @@ export function itemsWaitingForMeasures(events: readonly DrillmasterEvent[]): st
   const judged = new Set<string>()
   const failures = new Map<string, number>()
   for (const event of events) {
-    if (event.type === 'post_mortem_written' && event.author === 'drillmaster') judged.add(event.work_item_id)
     if (event.type !== 'measures_judged') continue
     if (event.measured) judged.add(event.work_item_id)
     else failures.set(event.work_item_id, (failures.get(event.work_item_id) ?? 0) + 1)

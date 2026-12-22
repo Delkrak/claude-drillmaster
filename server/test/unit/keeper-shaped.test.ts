@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { takeUpsOf } from '../../src/core/ownerInputs.js'
 import { currentToolName } from '../../src/core/toolNames.js'
-import { applyStagedChanges } from '../../src/core/stage.js'
 import { foldState } from '../../src/core/state.js'
 import { KEEPER_EVENTS } from '../fixtures/keeperShaped.js'
 
@@ -32,27 +31,26 @@ describe("a Keeper-shaped history from before keys (issue #39)", () => {
     expect([item('wi_nopm').status, item('wi_nopm').post_mortems]).toEqual(['delivered', []])
     expect([item('wi_done').status, item('wi_done').post_mortems]).toEqual(['delivered', ['agent']])
     expect(measureDeliveredItems(KEEPER_EVENTS).map((measured) => measured.issue)).toEqual(['KEE-40', 'KEE-41'])
-    // Its old inputs fold as the labels they became: kind bug reports bug, feature and chore.
-    expect(Object.fromEntries(Object.values(item('wi_kee12').labels).map((label) => [label.name, label.value]))).toEqual({ ui: true, bug: true, feature: false, chore: false, build: true })
+    // Its inputs have no form now: it has no labels, and what they said is in the deprecated records (round 34, D4).
+    expect(Object.fromEntries(Object.values(item('wi_kee12').labels).map((label) => [label.name, label.value]))).toEqual({})
   })
 
-  it("folds an old input_set's goes_back as before: back to the step, keeping the steps before it", () => {
+  it("changes nothing by an old input_set, not where one went back, and keeps what each said", () => {
     const back = item('wi_back')
-    const guid = (stage: number, n: number) => state.workflow!.stages[stage - 1]!.steps[n - 1]!.guid
-    expect([back.stage, back.step, back.gates_done]).toEqual([2, 2, false])
-    expect(back.passed_step_guids).toEqual([guid(1, 1), guid(2, 1)])
-    expect([back.skipped_step_guids, back.condition_skipped_step_guids]).toEqual([[], []])
-    expect(Object.fromEntries(Object.values(back.labels).map((label) => [label.name, label.value]))).toEqual({ ui: true, bug: false, feature: true, chore: false, build: true })
+    expect([back.stage, back.step, back.gates_done]).toEqual([null, null, true])
+    const inputs = KEEPER_EVENTS.filter((event) => event.type === 'deprecated' && event.was === 'input_set' && event.about.work_item_id === 'wi_back')
+    expect(inputs.map((event) => event.type === 'deprecated' && [event.written.name, event.written.value])).toEqual([['ui', 'no'], ['kind', 'feature'], ['build', 'yes'], ['ui', 'yes']])
   })
 })
 
 describe("Keeper's staged change from before labels (issue #39)", () => {
-  it('applies its input ops and old conditions as labels', () => {
+  it('is dropped, and says so: its operations have no form now (round 34, D4)', () => {
     const state = foldState(KEEPER_EVENTS)
-    expect(state.staged?.changes).toHaveLength(1)
-    const staged = applyStagedChanges(state.workflow!, state.staged!.changes).workflow
-    expect(staged.labels.find((label) => label.name === 'risk')).toEqual({ guid: expect.any(String), name: 'risk', description: 'Is it risky?', from_input: { guid: expect.any(String), name: 'risk' } })
-    expect(staged.stages[1]!.steps[3]).toMatchObject({ name: 'review the risk', if: 'risk and not chore' })
+    const staged = KEEPER_EVENTS.at(-1)!
+    expect(staged).toMatchObject({ type: 'deprecated', was: 'change_staged', written: { change: 'risky builds get a review' } })
+    expect(state.staged).toBeNull()
+    expect(state.stagedLost).toEqual({ event: staged.id, at: staged.at })
+    expect(state.latestStagingEvent).toBe(staged.id)
   })
 })
 

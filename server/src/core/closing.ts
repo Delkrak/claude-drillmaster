@@ -25,8 +25,7 @@ export const deliveryCounts = (closings: ReadonlyMap<string, Closing>, delivery:
  * count since the latest of them (issue #44). Verdicts, review failures and workflow updates are
  * not moves: Drillmaster's background review, or an Owner decision read from chat, can write them
  * after Owner spoke. Nor are records about the item (traces, judgements, label checks, post
- * mortems), since every trace of a session on the item carries its id. `input_set` is old: no tool
- * writes it any more, and it is read as Agent's move.
+ * mortems), since every trace of a session on the item carries its id.
  */
 export const ITEM_MOVES: ReadonlySet<DrillmasterEvent['type']> = new Set([
   'work_item_started',
@@ -36,7 +35,6 @@ export const ITEM_MOVES: ReadonlySet<DrillmasterEvent['type']> = new Set([
   'step_skip_requested',
   'labels_reported',
   'work_item_edited',
-  'input_set',
   // Round 33: a redo Agent queues (D8), and a goto (D15). A goto is written when Owner's words allow it,
   // but Agent's call asks for it, and it moves the item: Owner's earlier words were about the old place.
   'redo_queued',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { workflowZero } from '../../src/core/workflow.js'
 import { checkRun } from '../sim/assertions.js'
 import { OBJECTIVE } from '../helpers.js'
 
@@ -11,7 +12,7 @@ const item = (n: number, m: number, corrections: number): DrillmasterEvent[] => 
   ...Array.from({ length: corrections }, (_, i): DrillmasterEvent => ({ id: `p${n}${i}`, at: at(m + 1), type: 'work_trace', session_id: 'S', work_item_id: `wi_${n}`, stage: null, step: null, hook: 'UserPromptSubmit', prompt: 'fix it' })),
   { id: `t${n}`, at: at(m + 1), type: 'work_trace', session_id: 'S', work_item_id: `wi_${n}`, stage: null, step: null, hook: 'PostToolUse', tool: 'Bash', input: '{"token":"[redacted]"}' },
   { id: `d${n}`, at: at(m + 2), type: 'work_item_delivered', work_item_id: `wi_${n}`, pr: 'local' },
-  { id: `ma${n}`, at: at(m + 2), type: 'post_mortem_written', work_item_id: `wi_${n}`, author: 'agent', keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }], experiment_reflections: [] },
+  { id: `ma${n}`, at: at(m + 2), type: 'post_mortem_written', work_item_id: `wi_${n}`, author: 'agent', keep: [{ refs: [], text: 'k' }], change: [{ refs: [], text: 'c' }] },
   { id: `md${n}`, at: at(m + 2), type: 'measures_judged', work_item_id: `wi_${n}`, measured: [] },
 ]
 const w0 = workflowZero(OBJECTIVE as never)
@@ -21,7 +22,7 @@ const events: DrillmasterEvent[] = [
   ...item(1, 1, 2),
   { id: 'r', at: at(10), type: 'retrospective_ran', retro_id: 'retro_1', work_items: ['wi_1'], summary: '# What happened', proposals: [] },
   { id: 'rn', at: at(10), type: 'retrospective_noted', retro_id: 'retro_1', analysis: 'a', proposals: [] },
-  { id: 'o', at: at(10), type: 'plan_decided', retro_id: 'retro_1', plan: 1, approved: true, prompt: 'yes, apply it', via: 'chat', owner_words: 'p1' },
+  { id: 'o', at: at(10), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 1, accepted: true, by: 'owner', via: 'chat', owner_words: 'p1', why: 'yes, apply it', rule: null, next: { stage: null, step: null }, done: true },
   { id: 'c', at: at(11), type: 'workflow_changed', workflow: w1, reason: 'c' },
   ...item(2, 20, 0),
 ]
@@ -56,7 +57,7 @@ describe('the checks of a pipeline run', () => {
   const run = (passedReproduce: boolean): DrillmasterEvent[] => [
     { id: 'i', at: at(0), type: 'project_initialized', dir: '/p', workflow: pipeline },
     { id: 's', at: at(1), type: 'work_item_started', work_item_id: 'wi_1', issue: '#1', workflow_version: '1.0.0', token_hash: 'h', stage: 1, step: 1 },
-    { id: 'k', at: at(1), type: 'input_set', work_item_id: 'wi_1', stage: null, step: null, name: 'kind', value: 'feature', by: 'agent' },
+    { id: 'k', at: at(1), type: 'labels_reported', work_item_id: 'wi_1', stage: null, step: null, labels: pipeline.labels.map((label) => ({ guid: label.guid, name: label.name, value: label.name === 'feature' })) },
     passedReproduce
       ? { id: 'v1', at: at(2), type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 1, step_guid: reproduce!.guid, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 1, step: 2 }, done: false }
       : { id: 'v1', at: at(2), type: 'step_skip_decided', work_item_id: 'wi_1', stage: 1, step: 1, step_guid: reproduce!.guid, accepted: true, by: 'condition', why: 'kind is feature', next: { stage: 1, step: 2 }, done: false },

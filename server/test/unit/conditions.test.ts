@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { conditionInWords, describeLabelsOf, evaluateCondition, InvalidCondition, parseCondition } from '../../src/core/conditions.js'
-import { labelsOfInputs, optionLabelGuid } from '../../src/core/labels.js'
-import { legacyLabelConditionOf } from '../../src/core/legacy/conditionLabels.js'
-import { migrateWorkflow, WorkflowDocument } from '../../src/core/workflow.js'
+import { labelsOfInputs, optionLabelGuid } from '../../src/core/deprecated/inputs.js'
+import { labelConditionOf } from '../../src/core/deprecated/conditionLabels.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { WorkflowDocument } from '../../src/core/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const evaluate = (text: string, labels: Record<string, boolean | undefined>) => evaluateCondition(parseCondition(text), labels)
@@ -94,9 +95,9 @@ describe('inputs written before labels', () => {
 
   it('turn their conditions into conditions on labels', () => {
     const labels = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] }).labels
-    expect(legacyLabelConditionOf("kind == 'bug' && ui == 'yes'", labels)).toBe('bug and ui')
-    expect(legacyLabelConditionOf("kind != 'bug' || ui == 'no'", labels)).toBe('not bug or not ui')
-    expect(legacyLabelConditionOf("kind in ['bug', 'feature']", labels)).toBe('bug or feature')
+    expect(labelConditionOf("kind == 'bug' && ui == 'yes'", labels)).toBe('bug and ui')
+    expect(labelConditionOf("kind != 'bug' || ui == 'no'", labels)).toBe('not bug or not ui')
+    expect(labelConditionOf("kind in ['bug', 'feature']", labels)).toBe('bug or feature')
   })
 
   it('read metrics written before they were inputs, keeping their GUIDs', () => {

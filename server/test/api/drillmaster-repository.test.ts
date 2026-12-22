@@ -81,7 +81,7 @@ describe('a project kept in its Drillmaster repository', () => {
     expect(setup.isError).toBeUndefined()
     await app.idle()
     expect(JSON.parse(await readFile(path.join(work, '.drillmaster'), 'utf8'))).toEqual({ drillmaster_repository: drillmasterRepository, folder: 'shop' })
-    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: VERSION, layout: 2 })
+    expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/drillmaster.json'))).toEqual({ drillmaster_version: VERSION, layout: 3 })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflows/0.0.0.json'))).toMatchObject({ version: '0.0.0', objective: OBJECTIVE })
     const started = JSON.parse(git(drillmasterRepository, 'show', 'main:shop/workflow/w_a.jsonl'))
     expect(started).toMatchObject({ type: 'project_initialized', workflow_file: 'workflows/0.0.0.json' })
@@ -253,8 +253,8 @@ describe('a project kept in its Drillmaster repository', () => {
     const newer = path.join(root.dir, 'newer-layout')
     git(root.dir, 'clone', '--quiet', drillmasterRepository, newer)
     const pin = JSON.parse(await readFile(path.join(newer, 'shop', 'drillmaster.json'), 'utf8'))
-    await writeFile(path.join(newer, 'shop', 'drillmaster.json'), JSON.stringify({ ...pin, layout: 3 }, null, 2) + '\n')
-    git(newer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'layout 3 by a newer Drillmaster')
+    await writeFile(path.join(newer, 'shop', 'drillmaster.json'), JSON.stringify({ ...pin, layout: 4 }, null, 2) + '\n')
+    git(newer, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'layout 4 by a newer Drillmaster')
     git(newer, 'push', '--quiet', 'origin', 'main')
     const tip = git(drillmasterRepository, 'rev-parse', 'main')
 
@@ -266,7 +266,7 @@ describe('a project kept in its Drillmaster repository', () => {
     const brief = await app.hook(work, 'SessionStart', { session_id: 'a11', source: 'startup' })
     await app.idle()
 
-    expect(JSON.stringify(brief.output)).toMatch(/layout 3, newer than layout 2 this Drillmaster knows/)
+    expect(JSON.stringify(brief.output)).toMatch(/layout 4, newer than layout 3 this Drillmaster knows/)
     expect(git(drillmasterRepository, 'rev-parse', 'main')).toBe(tip)
     expect(branchesOf(drillmasterRepository).filter((branch) => branch.startsWith('drillmaster/'))).toHaveLength(1)
     expect(Object.values((await app.state(work)).workItems).map((item) => item.key)).toContain('#3')

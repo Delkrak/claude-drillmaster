@@ -74,7 +74,6 @@ export interface ItemMeasures {
   /** By measure; a judged measure Drillmaster has not judged for the item is missing. */
   values: Record<string, number>
   /** Inputs set before labels (issue #39), by name. */
-  inputs: Record<string, string>
   /** Labels Agent reported, by label GUID. */
   labels: Record<string, boolean>
   /** GUIDs of the steps whose gate passed. */
@@ -131,23 +130,10 @@ export const isTokenRecord = (event: DrillmasterEvent) => event.type === 'tokens
 /** A work item's own events, without the records of the tokens spent on it (issue #69). */
 export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId: string) => events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event))
 
-/**
- * The events that judged a work item's measures: Drillmaster's post mortem with its judgement
- * (before 0.24), and measures_judged with a judgement (issue #66). marksOf and judgedMeasuresOf
- * both read these. A judgement of what happened after delivery (late_measures_judged, before 0.24)
- * counts nowhere (round 31 D41): it judged again what was judged, and words of sessions that had
- * moved on, as 0.24 and later never do.
- */
+/** The events that judged a work item's measures, with a judgement (issue #66). marksOf and judgedMeasuresOf both read these. */
 export const measureJudgementEventsOf = (events: readonly DrillmasterEvent[]) =>
-  events.filter(
-    (event): event is Extract<DrillmasterEvent, { type: 'post_mortem_written' | 'measures_judged' }> & { measured: MeasureJudgement[] } =>
-      (event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured !== undefined) || (event.type === 'measures_judged' && event.measured !== undefined),
-  )
+  events.filter((event): event is Extract<DrillmasterEvent, { type: 'measures_judged' }> & { measured: MeasureJudgement[] } => event.type === 'measures_judged' && event.measured !== undefined)
 
-/**
- * Each delivered work item's judged measures: its post mortem's or measures_judged's, the latest
- * one. A work item whose measures were never judged has none; a late judgement adds nothing (D41).
- */
 export function judgedMeasuresOf(events: readonly DrillmasterEvent[]) {
   const judgementsByItemId = new Map<string, MeasureJudgement[]>()
   for (const event of measureJudgementEventsOf(events)) judgementsByItemId.set(event.work_item_id, event.measured)
@@ -166,7 +152,6 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       deliveredBy?: string
       counts: Record<EventCountedMeasure, number>
       startedBy?: string
-      inputs: Record<string, string>
       labels: Record<string, boolean>
       passedSteps: string[]
       rejectionsByRule: Record<string, number>
@@ -177,7 +162,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
   const closings = firstClosingOf(events)
   for (const event of events) {
     if (event.type === 'work_item_started') {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} })
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} })
       continue
     }
     if (event.type === 'work_item_updated') {
@@ -193,11 +178,6 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         if (event.changes.title) edited.named.title = event.changes.title.to
         edited.issue = nameOf(edited.named)
       }
-      continue
-    }
-    if (event.type === 'input_set') {
-      const measured = items.get(event.work_item_id)
-      if (measured) measured.inputs[event.name] = event.value
       continue
     }
     if (event.type === 'labels_reported') {
@@ -257,7 +237,6 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
         ...item.counts,
         ...measured.values,
       },
-      inputs: item.inputs,
       labels: item.labels,
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
@@ -327,15 +306,10 @@ export const lastItemsWithMeasure = (items: readonly ItemMeasures[], measure: st
 
 export const measureBaseline = (items: readonly ItemMeasures[], measure: string) => averageMeasure(lastItemsWithMeasure(items, measure), measure) ?? 0
 
-/** The value of a label for a delivered item: reported, or from the input it was made from; undefined if not reported. */
-export function labelOfItem(item: Pick<ItemMeasures, 'inputs' | 'labels'>, label: { guid: string; from_input?: { name: string; option?: string } }): boolean | undefined {
-  if (label.guid in item.labels) return item.labels[label.guid]
-  const value = label.from_input ? item.inputs[label.from_input.name] : undefined
-  if (value === undefined) return undefined
-  return label.from_input!.option !== undefined ? value === label.from_input!.option : value === 'yes'
-}
+/** The value of a label for a delivered item; undefined if not reported. */
+export const labelOfItem = (item: Pick<ItemMeasures, 'labels'>, label: { guid: string }): boolean | undefined => item.labels[label.guid]
 
-export function splitMeasureByLabel(items: readonly ItemMeasures[], measure: string, label: { guid: string; from_input?: { name: string; option?: string } }) {
+export function splitMeasureByLabel(items: readonly ItemMeasures[], measure: string, label: { guid: string }) {
   const itemsByOption = new Map<string, ItemMeasures[]>()
   for (const item of itemsWithMeasure(items, measure)) {
     const value = labelOfItem(item, label)

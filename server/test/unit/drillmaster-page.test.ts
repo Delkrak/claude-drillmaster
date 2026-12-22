@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { drillmasterPageView } from '../../src/core/drillmasterPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 
-const fixture = JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[]
+const fixture = convertLog(JSON.parse(readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')) as DrillmasterEvent[])
 const TOOLS = ['work_item_start', 'work_item_report', 'work_item_gate', 'work_item_deliver', 'work_item_status']
 
 describe("the page of what's wrong in Drillmaster", () => {
@@ -18,14 +19,14 @@ describe("the page of what's wrong in Drillmaster", () => {
     expect(deliver.complaints[0]!.text).toMatch(/uncommitted/)
     expect(Object.keys(deliver).sort()).toEqual(['complaints', 'heard', 'tool'])
     // The same page with the old groupings gone: they never counted.
-    expect(drillmasterPageView(fixture.filter((event) => event.type !== 'complaints_grouped'), TOOLS)).toEqual(page)
+    expect(drillmasterPageView(fixture.filter((event) => !(event.type === 'deprecated' && event.was === 'complaints_grouped')), TOOLS)).toEqual(page)
   })
 
   it("lists what a shown measure counted that no workflow step covers, with why, and no old step-in Drillmaster placed", () => {
     expect(drillmasterPageView(fixture, TOOLS).uncovered).toMatchObject([
       { source: 'a measure', issue: '#2', text: expect.stringMatching(/^process friction: "You said the test failed before the fix.*no step requires the evidence/) },
     ])
-    expect(drillmasterPageView(fixture.filter((event) => event.type !== 'friction_placed'), TOOLS).uncovered).toEqual(drillmasterPageView(fixture, TOOLS).uncovered)
+    expect(drillmasterPageView(fixture.filter((event) => !(event.type === 'deprecated' && event.was === 'friction_placed')), TOOLS).uncovered).toEqual(drillmasterPageView(fixture, TOOLS).uncovered)
   })
 
   it('counts an impediment that names a tool gone in 0.15, under that name, as its post mortem complaints are (Keeper, KEE-21)', () => {

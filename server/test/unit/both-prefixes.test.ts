@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { drillmasterPageView } from '../../src/core/drillmasterPage.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { ownerInputsOf, ownerKeyCandidatesOf } from '../../src/core/ownerInputs.js'
 import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
@@ -12,8 +13,8 @@ import { OLD_TOOL_PREFIX } from '../oldNames.js'
 
 const NEW_TOOL_PREFIX = 'mcp__plugin_drillmaster_drillmaster__'
 const recorded = readFileSync(new URL('../viewer/fixtures/reviewed-run.json', import.meta.url), 'utf8')
-const withOldPrefix = JSON.parse(recorded) as DrillmasterEvent[]
-const withNewPrefix = JSON.parse(recorded.split(OLD_TOOL_PREFIX).join(NEW_TOOL_PREFIX)) as DrillmasterEvent[]
+const withOldPrefix = convertLog(JSON.parse(recorded) as DrillmasterEvent[])
+const withNewPrefix = convertLog(JSON.parse(recorded.split(OLD_TOOL_PREFIX).join(NEW_TOOL_PREFIX)) as DrillmasterEvent[])
 const AT = '2027-01-01T00:00:00Z'
 const TOOLS = ['work_item_start', 'work_item_report', 'work_item_gate', 'work_item_deliver', 'work_item_status']
 const workItems = [...new Set(withOldPrefix.flatMap((event) => (event.type === 'work_item_started' ? [event.work_item_id] : [])))]

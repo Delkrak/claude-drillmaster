@@ -35,15 +35,14 @@ describe("moving the pin on Owner's words", () => {
     const behind = machine('w_g')
     await behind.hook(work, 'SessionStart', { session_id: 's_g', source: 'startup' })
     await behind.idle()
-    const held = await stageAndApply(behind, scripted, work, timeIt(5), { sessionId: 's_g' })
-    expect(held.isError).toBe(true)
+    await expect(stageAndApply(behind, scripted, work, timeIt(5), { sessionId: 's_g' })).rejects.toThrow(/takes no work now/)
     expect(filesOnMain().filter((file) => file.includes('w_g'))).toEqual([])
     await prompt(behind, 's_g', '/drillmaster:upgrade')
     expect(await behind.movePin(work)).toEqual({ from: '0.4.0', to: VERSION, moved: true, published: true })
     expect(JSON.parse(git(drillmasterRepository, 'show', 'main:upgrade/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
     expect(filesOnMain().some((file) => file.includes('w_g'))).toBe(true)
-    // The approval stands: the held workflow change applies now.
-    const applied = await behind.callTool(work, 'workflow_stage', { action: 'apply' })
+    // What was refused works now.
+    const applied = await stageAndApply(behind, scripted, work, timeIt(5), { sessionId: 's_g' })
     expect(applied.isError).toBeUndefined()
   })
 

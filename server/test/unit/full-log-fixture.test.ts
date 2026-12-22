@@ -59,10 +59,9 @@ describe('the full log fixture (round 31)', () => {
     expect(ofType('step_skip_requested')).toHaveLength(2)
   })
 
-  it('holds inputs, one going back', () => {
-    expect(marked('inputSet')).toMatchObject({ type: 'input_set', work_item_id: log.items.moved.id, name: 'audience', value: 'internal', by: 'agent' })
-    expect(marked('inputSet')).not.toHaveProperty('goes_back')
-    expect(marked('inputSetGoesBack')).toMatchObject({ type: 'input_set', by: 'owner', goes_back: { to: { stage: 1, step: 4 }, kept: expect.any(Array) } })
+  it('holds inputs of before labels, one going back, as deprecated records (round 34)', () => {
+    expect(marked('inputSet')).toMatchObject({ type: 'deprecated', was: 'input_set', about: { work_item_id: log.items.moved.id }, written: { name: 'audience', value: 'internal', by: 'agent' } })
+    expect(marked('inputSetGoesBack')).toMatchObject({ type: 'deprecated', was: 'input_set', written: { by: 'owner', goes_back: { to: { stage: 1, step: 4 } } } })
   })
 
   it('holds labels reported, refused, checked and needed, at a start and on an item', () => {

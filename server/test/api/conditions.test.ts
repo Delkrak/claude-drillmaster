@@ -7,7 +7,8 @@ import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { recordsOfNoItem } from '../../src/core/review.js'
 import { tokensByItem } from '../../src/core/tokenBooking.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { folderKey } from '../../src/adapters/projects.js'
 import { FINDINGS, OBJECTIVE, ownerDecides, seedWorkflow, stageAndApply, testPorts } from '../helpers.js'
 
@@ -294,7 +295,7 @@ describe('labels a later step needs, and where a work item starts', () => {
     const documentOnlyWhenVisible = async (app: Drillmaster, ports: ReturnType<typeof testPorts>, dir: string) => {
       ports.reviewer.enqueue('retrospective', FINDINGS)
       await app.callTool(dir, 'workflow_retrospective', {})
-      await stageAndApply(app, ports.reviewer, dir, [{ change: 'document only what users see', ops: [{ op: 'change_step', step: '1.2', if: "user_visible == 'yes'" }] }])
+      await stageAndApply(app, ports.reviewer, dir, [{ change: 'document only what users see', ops: [{ op: 'change_step', step: '1.2', if: 'user_visible' }] }])
     }
 
     it("withdraws the Drillmaster hand-in the update came during, and refuses it again until the label is reported", async () => {

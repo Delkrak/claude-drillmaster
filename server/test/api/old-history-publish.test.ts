@@ -8,7 +8,7 @@ import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { workflowJson } from '../../src/core/repositoryLayout.js'
 import { VERSION } from '../../src/version.js'
-import { KEEPER_EVENTS } from '../fixtures/keeperShaped.js'
+import { KEEPER_WRITTEN } from '../fixtures/keeperShaped.js'
 import { tempDir, testPorts } from '../helpers.js'
 
 // Old data converts in the read models only (issue #39): a history written before 0.15 is
@@ -25,7 +25,7 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'core
  * Keeper's history as a 0.14 server on machine w_a stored it, a minute apart: a server's clock
  * only moves on, and an import puts what it brings in in time order.
  */
-const OLD_EVENTS = KEEPER_EVENTS.map((event, index) => ({ ...event, at: new Date(Date.UTC(2026, 10, 1, 8, index)).toISOString(), drillmaster_version: '0.14.0', writer: WRITER }) as DrillmasterEvent)
+const OLD_EVENTS = KEEPER_WRITTEN.map((event, index) => ({ ...event, at: new Date(Date.UTC(2026, 10, 1, 8, index)).toISOString(), drillmaster_version: '0.14.0', writer: WRITER }) as DrillmasterEvent)
 const OLD_WORKFLOW = (OLD_EVENTS[0] as Extract<DrillmasterEvent, { type: 'project_initialized' }>).workflow
 const VERSION_FILE = `workflows/${OLD_WORKFLOW.version}.json`
 
@@ -77,7 +77,7 @@ async function pushOldRepository() {
   }
   const { main, ...items } = Object.fromEntries([...oldFiles()].map(([branch, files]) => [branch, Object.fromEntries(files)]))
   await commit('main', {
-    [`${FOLDER}/drillmaster.json`]: JSON.stringify({ drillmaster_version: VERSION, layout: 2 }, null, 2) + '\n',
+    [`${FOLDER}/drillmaster.json`]: JSON.stringify({ drillmaster_version: VERSION, layout: 3 }, null, 2) + '\n',
     [`${FOLDER}/${VERSION_FILE}`]: workflowJson(OLD_WORKFLOW),
     ...main,
   })
