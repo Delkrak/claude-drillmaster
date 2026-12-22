@@ -9,6 +9,7 @@ import { JsonlStore } from '../../src/adapters/stores.js'
 import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
 
 // Issue #68: the Drillmaster repository is the only lasting store. The local events.jsonl keeps
 // only what this machine hasn't pushed yet, and pushed artifacts leave the machine too.
@@ -32,6 +33,9 @@ const buildAndShip = [
   },
 ]
 
+// Here too, not only in the test file: the hooks below are registered when this file is imported,
+// before the test file's own call, and a hook keeps the timeout set at that moment.
+useRepositoryTimeout()
 beforeAll(async () => {
   root = await tempDir('local-buffer')
 })

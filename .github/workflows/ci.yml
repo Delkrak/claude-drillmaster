@@ -54,6 +54,10 @@ jobs:
           cache-dependency-path: server/package-lock.json
       - run: npm ci
       - run: npm run build
+      # The first git on PATH is a wrapper that starts the real one, on every call. PRs call the real
+      # one and save about a fifth of these tests' time. Main's runs keep the wrapper, as most users have it.
+      - if: github.event_name == 'pull_request'
+        run: Join-Path (git --exec-path) '..\..\bin' -Resolve | Tee-Object -Append -FilePath $env:GITHUB_PATH
       - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   windows-node-22:
@@ -78,23 +82,6 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
-
-  measure:
-    # Temporary (round 32, D7): removed once the results are in the plan.
-    if: github.event_name == 'pull_request'
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: server
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      - run: node scripts/ci-measure.mjs
 
   viewer:
     runs-on: ubuntu-latest
