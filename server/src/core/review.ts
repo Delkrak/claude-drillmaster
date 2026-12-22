@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { DrillmasterEvent, GateSubmitted, LabelsChecked, LabelsNeeded, Position, ReportedLabel, StepSkipRequested, WorkItemStarted, WorkTrace } from './events.js'
 import { sameKey, startKeyOf } from './issueKey.js'
 import { namesStepInFull, type OwnerWords } from './ownerWords.js'
@@ -27,10 +28,35 @@ const formatCaptures = (trace: WorkTrace) =>
 /** One tool call in one session, by Claude Code's id of the call; undefined for a trace of no call, or without the id. */
 const callOf = (trace: WorkTrace) => (trace.tool_use_id ? `${trace.session_id} ${trace.tool_use_id}` : undefined)
 
-/** Leaves out the PreToolUse trace of each call whose result, which holds the input too, is among the traces. */
+const objectIn = (text: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a call's result shows all of the input the call began with. Most results repeat it, some with
+ * more (the answers to a question), but Claude Code empties a plan's. An input cut to its longest
+ * length is no JSON any more: then the one text must begin with the other.
+ */
+function holdsInput(result: string | undefined, start: string | undefined) {
+  if (start === undefined || result === start) return true
+  if (result === undefined) return false
+  const [began, ended] = [objectIn(start), objectIn(result)]
+  if (began && ended) return Object.entries(began).every(([key, value]) => isDeepStrictEqual(ended[key], value))
+  return began !== undefined && result.startsWith(start.slice(0, -1))
+}
+
+/** Leaves out the PreToolUse trace of each call whose result, among the traces, holds its input. */
 function withoutFinishedCalls(traces: readonly WorkTrace[]) {
-  const finished = new Set(traces.filter((trace) => (trace.hook === 'PostToolUse' || trace.hook === 'PostToolUseFailure') && trace.input !== undefined).map(callOf))
-  return traces.filter((trace) => trace.hook !== 'PreToolUse' || callOf(trace) === undefined || !finished.has(callOf(trace)))
+  const results = new Map(traces.filter((trace) => trace.hook === 'PostToolUse' || trace.hook === 'PostToolUseFailure').map((trace) => [callOf(trace), trace]))
+  return traces.filter((trace) => {
+    const result = trace.hook === 'PreToolUse' && callOf(trace) !== undefined ? results.get(callOf(trace)) : undefined
+    return !result || !holdsInput(result.input, trace.input)
+  })
 }
 
 /**
@@ -40,17 +66,16 @@ function withoutFinishedCalls(traces: readonly WorkTrace[]) {
  */
 function shownTraces(traces: readonly WorkTrace[]) {
   const shown = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT))
-  const shownIds = new Set(shown.map((trace) => trace.id))
-  // The id of a trace left out stays on its result's line: a report may name it.
-  const leftOut = new Map(traces.filter((trace) => trace.hook === 'PreToolUse' && !shownIds.has(trace.id)).map((trace) => [callOf(trace), trace.id]))
+  // The id of the trace a call began with is on its result's line: a report may name it, though it is left out.
+  const beganAs = new Map(traces.filter((trace) => trace.hook === 'PreToolUse').map((trace) => [callOf(trace), trace.id]))
   return {
     shown: shown.length,
     total: withoutFinishedCalls(traces).length,
-    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, callOf(trace) && leftOut.get(callOf(trace)))) : ['- none'],
+    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, trace.hook === 'PreToolUse' || !callOf(trace) ? undefined : beganAs.get(callOf(trace)))) : ['- none'],
   }
 }
 
-const TRACE_LINES_NOTE = 'A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here: denied, or still running.'
+const TRACE_LINES_NOTE = 'A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here (denied, or still running), or one whose result, on a line of its own, does not repeat its input.'
 
 const formatTraceLine = (trace: WorkTrace, callId?: string) =>
   `- ${trace.id}${callId ? ` (call ${callId})` : ''} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ''}${trace.input ? ` ${trace.input}` : ''}${trace.agent_answers?.length ? ' (Agent filled in the answers, not Owner)' : ''}${trace.error ? ' (error)' : ''}${trace.exit_code !== undefined ? ` exit ${trace.exit_code}` : ''}${formatCaptures(trace)}${trace.output ? `\n  output (tail): ${trace.output.split('\n').slice(-5).join('\n  ')}` : ''}${trace.prompt ? ` Owner: "${trace.prompt}"` : ''}`

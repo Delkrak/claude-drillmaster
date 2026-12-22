@@ -84,6 +84,33 @@ describe('the work traces in the gate, skip and label prompts (issue #91)', () =
     inEveryPrompt([trace('pre_a', 'PreToolUse', 'a'), trace('post_a', 'PostToolUse', 'a', { input: undefined })], (prompt, name) => expect(traceLines(prompt), name).toHaveLength(2))
   })
 
+  it('keeps the start of a call whose result does not hold its input, as a plan has it', () => {
+    const plan = { tool: 'ExitPlanMode' }
+    for (const input of ['{}', '{"planWasEdited":false}']) {
+      const traces = [trace('pre_a', 'PreToolUse', 'a', { ...plan, input: '{"plan":"# The plan Owner saw"}' }), trace('post_a', 'PostToolUse', 'a', { ...plan, input, output: 'approved' })]
+      inEveryPrompt(traces, (prompt, name) => {
+        expect(traceLines(prompt), name).toEqual([
+          `- pre_a ${at} PreToolUse ExitPlanMode {"plan":"# The plan Owner saw"}`,
+          `- post_a (call pre_a) ${at} PostToolUse ExitPlanMode ${input}`,
+        ])
+      })
+    }
+  })
+
+  it('shows a call once when its result holds its input and more, in any order, also when cut', () => {
+    const start = '{"questions":["Ship?"],"n":{"a":1,"b":2}}'
+    const long = `{"questions":["${'x'.repeat(1970)}"]}`
+    const pairs: [string, string][] = [
+      [start, '{"questions":["Ship?"],"n":{"a":1,"b":2},"answers":{"Ship?":"yes"}}'],
+      [start, '{"n":{"b":2,"a":1},"answers":{"Ship?":"yes"},"questions":["Ship?"]}'],
+      [long, `${long.slice(0, -1)},"answers":{"Ship?":"yes"}}`.slice(0, 2000) + '...'],
+      [`{"plan":"${'x'.repeat(3000)}`.slice(0, 2000) + '...', `{"plan":"${'x'.repeat(3000)}`.slice(0, 2000) + '...'],
+    ]
+    for (const [before, after] of pairs) {
+      inEveryPrompt([trace('pre_a', 'PreToolUse', 'a', { input: before }), trace('post_a', 'PostToolUse', 'a', { input: after })], (prompt, name) => expect(traceLines(prompt), name).toHaveLength(1))
+    }
+  })
+
   it('shows every action the last 120 traces held before, whatever they are', () => {
     const calls = Array.from({ length: 200 }, (_, n) => (n % 7 === 0 ? [trace(`pre_${n}`, 'PreToolUse', `${n}`)] : n % 11 === 0 ? [trace(`t_${n}`, 'UserPromptSubmit', undefined, { prompt: 'go on' })] : finished(`${n}`))).flat()
     // One trace more puts the cut between a call and its result.
