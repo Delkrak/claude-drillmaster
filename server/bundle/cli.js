@@ -33,7 +33,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-INLW4QOD.js";
+} from "./chunk-EFTJQ7RQ.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -137,6 +137,7 @@ import {
   isOpen,
   isTokenRecord,
   isUpgradeCommand,
+  isUpgrading,
   iso_exports,
   itemJoiningStartRecord,
   itemLine,
@@ -282,7 +283,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-KJ6EBPNJ.js";
+} from "./chunk-EBJLMXCT.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -13757,6 +13758,8 @@ var Drillmaster = class {
   options;
   lockByProject = /* @__PURE__ */ new Map();
   knownVersionsByProject = /* @__PURE__ */ new Map();
+  /** Waiting hook events this version could not make events of (round 36, D8), until the server ends. */
+  unreadableHooksByProject = /* @__PURE__ */ new Map();
   publishChainByProject = /* @__PURE__ */ new Map();
   repositoryProblemByProject = /* @__PURE__ */ new Map();
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
@@ -13907,15 +13910,28 @@ var Drillmaster = class {
     const files = this.ports.waitingHooks;
     const log = this.logOf(project2.key);
     if (!files || !log.loaded || this.options.mayTrim?.() === false) return;
+    const unreadable = this.unreadableHooksByProject.get(project2.key) ?? /* @__PURE__ */ new Set();
+    this.unreadableHooksByProject.set(project2.key, unreadable);
     for (const { name, at, hookEvent, payload } of files.list(project2.key).waiting) {
+      if (unreadable.has(name)) continue;
       const { events, state } = await log.snapshot();
       const known = new Set(events.map((event) => event.id));
-      const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false);
+      let outcome;
+      try {
+        outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false);
+      } catch {
+        unreadable.add(name);
+        continue;
+      }
       for (const [index, event] of outcome.events.entries()) {
         const id = `ev_${name}-${event.type}`;
         if (!known.has(id)) await this.appendEvent(project2, event, { id, at: new Date(Date.parse(at) + index).toISOString() });
       }
-      files.remove(project2.key, name);
+      try {
+        files.remove(project2.key, name);
+      } catch {
+        continue;
+      }
       const sessionId = payload.session_id;
       if (typeof sessionId === "string" && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project2, sessionId));
     }
@@ -14194,7 +14210,7 @@ var Drillmaster = class {
     if (log.conversionProblems.length) {
       notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join("; ")}. The log keeps it as it was written.`);
     }
-    const unknownHooks = this.ports.waitingHooks?.list(project2.key).unknown;
+    const unknownHooks = (this.ports.waitingHooks?.list(project2.key).unknown ?? 0) + (this.unreadableHooksByProject.get(project2.key)?.size ?? 0);
     if (unknownHooks) notes.push(`${unknownHooks} hook event${unknownHooks === 1 ? "" : "s"} on this machine ${unknownHooks === 1 ? "waits" : "wait"} in a form Drillmaster ${VERSION} can't read, such as one of a newer version: kept as they are, in the project's waiting-hooks folder.`);
     const kept = this.keptOnMachineByProject.get(project2.key);
     if (kept) notes.push(`${kept} event${kept === 1 ? "" : "s"} that the Drillmaster repository doesn't have ${kept === 1 ? "is" : "are"} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`);
@@ -16489,7 +16505,6 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
 
 // src/mcp/bridgeProcess.ts
 import { spawn as spawn4 } from "node:child_process";
-import readline from "node:readline";
 
 // src/upgrade.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -16497,14 +16512,27 @@ import { pathToFileURL } from "node:url";
 
 // src/pluginUpdate.ts
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync as existsSync3, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path5 from "node:path";
 var CLAUDE_TIMEOUT_MS = 12e4;
 var MAX_OUTPUT_IN_PROBLEM = 300;
 var majorOf = (version) => version.split(".")[0];
-var samePath = (one, other) => path5.relative(path5.resolve(one), path5.resolve(other)) === "";
+var realPath = (folder) => {
+  try {
+    return realpathSync.native(folder);
+  } catch {
+    return path5.resolve(folder);
+  }
+};
+var samePath = (one, other) => path5.relative(realPath(one), realPath(other)) === "";
+var isInside = (folder, outer) => {
+  const way = path5.relative(realPath(outer), realPath(folder));
+  return !way.startsWith("..") && !path5.isAbsolute(way);
+};
+var installFor = (projectDir, installs) => installs.find((one) => one.projectPath && samePath(one.projectPath, projectDir)) ?? installs.find((one) => one.projectPath && isInside(projectDir, one.projectPath)) ?? installs.find((one) => one.scope === "user") ?? installs[0];
 function runClaude(args, cwd, env) {
   const { name, command, prefixArgs } = claudeProgram(env);
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
   return new Promise((resolve, reject) => {
     const child = spawn(command, [...prefixArgs, ...args], { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -16542,12 +16570,14 @@ function newestOf(marketplaceFolder) {
 }
 var updateCommands = (marketplace, scope) => `claude plugin marketplace update ${marketplace}, then claude plugin update drillmaster@${marketplace} --scope ${scope}`;
 async function updatePlugin(projectDir, env, own = ownBuild()) {
-  const claude = (...args) => runClaude(args, projectDir, env);
+  let folder = projectDir;
+  const claude = (...args) => runClaude(args, folder, env);
   let commands = updateCommands("claude-drillmaster", "<user or project>");
   try {
     const installs = JSON.parse(await claude("plugin", "list", "--json")).filter((install2) => install2.id.startsWith("drillmaster@") && samePath(path5.dirname(install2.installPath), path5.dirname(own.root)));
-    const install = installs.find((one) => one.projectPath && samePath(one.projectPath, projectDir)) ?? installs.find((one) => one.scope === "user") ?? installs[0];
+    const install = installFor(projectDir, installs);
     if (!install) return { build: own, newestIn: `this plugin's own folder (${own.root})` };
+    if (install.projectPath && existsSync3(install.projectPath)) folder = install.projectPath;
     const marketplace = install.id.slice("drillmaster@".length);
     commands = updateCommands(marketplace, install.scope);
     await claude("plugin", "marketplace", "update", marketplace);
@@ -16559,10 +16589,10 @@ async function updatePlugin(projectDir, env, own = ownBuild()) {
     }
     const build = buildOf(newest, own);
     if (build) return { build, newestIn: `the marketplace ${marketplace}` };
-    return { build: buildsHere(own)[0], problem: `The marketplace has Drillmaster ${newest}, but Claude Code did not put it on this machine. In a terminal, in this folder, Owner runs: ${commands}. Then Owner types /drillmaster:upgrade again.` };
+    return { build: buildsHere(own)[0], problem: `The marketplace has Drillmaster ${newest}, but Claude Code did not put it on this machine. In a terminal, in ${folder}, Owner runs: ${commands}. Then Owner types /drillmaster:upgrade again.` };
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    return { build: buildsHere(own)[0], problem: `Drillmaster could not look for a newer version: ${why}. In a terminal, in this folder, Owner can run: ${commands}. Then Owner types /drillmaster:upgrade again.` };
+    return { build: buildsHere(own)[0], problem: `Drillmaster could not look for a newer version: ${why}. In a terminal, in ${folder}, Owner can run: ${commands}. Then Owner types /drillmaster:upgrade again.` };
   }
 }
 
@@ -16578,7 +16608,7 @@ async function upgradeInSession(projectDir, env, toolUseId) {
   const project2 = projectToServe(projectDir);
   if (!project2) return { text: NOT_A_PROJECT, isError: true };
   if (!toolUseId) {
-    return { text: `Claude Code did not say which call this is, so Drillmaster can't see whether Owner asked for it. Nothing moved. Owner can upgrade from a terminal: update the plugin as the Drillmaster README says ("Upgrading").`, isError: true };
+    return { text: `Claude Code did not say which call this is, so Drillmaster can't see whether Owner asked for it. Nothing moved. Owner can upgrade from a terminal, in ${projectDir}: ${updateCommands("claude-drillmaster", "<user or project>")}, then node "<folder of the new version>/server/bundle/cli.js" upgrade. "claude plugin list --json" names that folder (installPath).`, isError: true };
   }
   const command = ownerCommandOf(projectsRootOf(env), project2.key, toolUseId);
   if (!command) {
@@ -16638,6 +16668,7 @@ async function startServerOf(build, project2, env) {
 
 // src/mcp/bridge.ts
 var NOT_SENT = "drillmaster/not_sent";
+var STARTS_WITHIN_MS = 3e4;
 var Child = class {
   constructor(build) {
     this.build = build;
@@ -16660,26 +16691,35 @@ var Bridge = class {
   }
   ports;
   child;
+  /** Every child that has not ended: the session's, and older ones with calls still open. */
+  children = /* @__PURE__ */ new Set();
+  closed = false;
   initialize;
   nextId = 0;
   /** Changes of the child, one at a time. */
   turn = Promise.resolve();
   /** The version the session worked on before, until its Agent is told of the change. */
   changedFrom;
-  /** Requests Claude Code cancelled: it expects no answer to them. */
+  /** Claude Code's requests with no answer yet, and those of them it cancelled: it expects no answer to these. */
+  open = /* @__PURE__ */ new Set();
   cancelled = /* @__PURE__ */ new Set();
   /** Takes one message of Claude Code. */
   async take(message) {
     if (message.method === void 0) return;
     if (message.id === void 0) return this.notify(message);
+    this.open.add(message.id);
     const answer = await this.answerOf(message).catch((error) => ({ jsonrpc: "2.0", error: { code: -32603, message: messageOf2(error) } }));
+    this.open.delete(message.id);
     if (!this.cancelled.delete(message.id)) this.ports.toClient({ ...answer, id: message.id });
   }
-  /** The session ended: so does each child, once it has answered. */
+  /** The session ended: so does each child, once it has answered, and no other starts. */
   close() {
-    if (!this.child) return;
-    this.child.retired = true;
-    this.child.endWhenAnswered();
+    this.closed = true;
+    for (const child of this.children) this.retire(child);
+  }
+  retire(child) {
+    child.retired = true;
+    if (!child.ended) child.endWhenAnswered();
   }
   async answerOf(message) {
     if (message.method === "initialize") return this.firstStart(message);
@@ -16689,8 +16729,12 @@ var Bridge = class {
   }
   async firstStart(message) {
     this.initialize = message;
-    this.child = this.start(await this.ports.build(true));
-    const answer = await this.ask(this.child, message);
+    const pinned = await this.ports.build(true);
+    const { child, answer } = await this.openBuild(pinned).catch((error) => {
+      if (pinned.root === this.ports.own.root) throw error;
+      return this.openBuild(this.ports.own);
+    });
+    this.child = child;
     const capabilities = answer.result?.capabilities;
     return answer.result ? { ...answer, result: { ...answer.result, capabilities: { ...capabilities, tools: { listChanged: true } } } } : answer;
   }
@@ -16700,7 +16744,7 @@ var Bridge = class {
       if (own) return await this.callOwn(own, message);
       const first = await this.callOnce(message);
       const result = isNotSent(first) ? await this.callOnce(message) : first;
-      return this.toldOfChange(withoutMark(result));
+      return this.cancelled.has(message.id) ? result : this.toldOfChange(withoutMark(result));
     } catch (error) {
       return errorResult(`Drillmaster could not answer in this session: ${messageOf2(error)}`);
     }
@@ -16709,12 +16753,19 @@ var Bridge = class {
   async callOwn(own, message) {
     const result = await own.call(message);
     if (result.isError) return result;
-    await this.currentChild(true);
+    try {
+      await this.currentChild(true);
+    } catch (error) {
+      return { ...result, content: [...result.content, { type: "text", text: `This session is not on it yet: ${messageOf2(error)} The next call tries it again.` }] };
+    }
     return this.toldOfChange(result);
   }
   async callOnce(message) {
     await this.ports.upgradeEnded();
-    const answer = await this.ask(await this.currentChild(true), message, message.id);
+    if (this.closed) return errorResult("The session ended before this call was made.");
+    const child = await this.currentChild(true);
+    if (this.cancelled.has(message.id)) return errorResult("Cancelled before it was made.");
+    const answer = await this.ask(child, message, message.id);
     if (answer.error) return errorResult(answer.error.message);
     return answer.result;
   }
@@ -16747,14 +16798,11 @@ var Bridge = class {
   }
   async change(from, build) {
     if (!this.initialize) throw new Error("Claude Code has not opened the connection yet.");
-    const next = this.start(build);
-    const answer = await this.ask(next, this.initialize);
-    if (answer.error) throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}`);
+    const { child: next } = await this.openBuild(build);
     next.process.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     this.child = next;
     if (from) {
-      from.retired = true;
-      if (!from.ended) from.endWhenAnswered();
+      this.retire(from);
       if (from.build.version !== build.version) {
         this.changedFrom ??= from.build.version;
         this.ports.toClient({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
@@ -16762,13 +16810,32 @@ var Bridge = class {
     }
     return next;
   }
+  /** Starts a build and opens it as Claude Code opened this connection. One that can't is ended. */
+  async openBuild(build) {
+    if (this.closed) throw new Error("The session ended.");
+    const child = this.start(build);
+    const withinMs = this.ports.startsWithinMs ?? STARTS_WITHIN_MS;
+    let timer;
+    const late = new Promise((resolve) => timer = setTimeout(() => resolve({ jsonrpc: "2.0", error: { code: -32e3, message: `it did not answer within ${withinMs / 1e3} s` } }), withinMs));
+    const answer = await Promise.race([this.ask(child, this.initialize), late]);
+    clearTimeout(timer);
+    if (answer.error) {
+      child.waiting.clear();
+      this.retire(child);
+      throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}.`);
+    }
+    if (this.closed) this.retire(child);
+    return { child, answer };
+  }
   start(build) {
     const child = new Child(build);
+    this.children.add(child);
     child.process = this.ports.start(
       build,
       (message) => this.fromChild(child, message),
       () => {
         child.ended = true;
+        this.children.delete(child);
         const lost = [...child.waiting.values()];
         child.waiting.clear();
         for (const one of lost) one.settle({ jsonrpc: "2.0", error: { code: -32e3, message: `Drillmaster ${build.version} ended in this session before it answered. The call may have been stored: look with work_item_status before you make it again.` } });
@@ -16796,15 +16863,21 @@ var Bridge = class {
     });
   }
   notify(message) {
-    const child = this.child;
-    if (!child || child.ended) return;
-    if (message.method !== "notifications/cancelled") return child.process.send(message);
-    const waiting = [...child.waiting].find(([, one]) => one.clientId === message.params?.requestId);
-    if (!waiting) return;
-    child.process.send({ ...message, params: { ...message.params, requestId: waiting[0] } });
-    child.waiting.delete(waiting[0]);
-    this.cancelled.add(waiting[1].clientId);
-    waiting[1].settle({ jsonrpc: "2.0", error: { code: -32800, message: "cancelled" } });
+    if (message.method !== "notifications/cancelled") {
+      if (this.child && !this.child.ended) this.child.process.send(message);
+      return;
+    }
+    const cancelled = message.params?.requestId;
+    if (!this.open.has(cancelled)) return;
+    this.cancelled.add(cancelled);
+    for (const child of this.children) {
+      const waiting = [...child.waiting].find(([, one]) => one.clientId === cancelled);
+      if (!waiting) continue;
+      child.process.send({ ...message, params: { ...message.params, requestId: waiting[0] } });
+      child.waiting.delete(waiting[0]);
+      waiting[1].settle({ jsonrpc: "2.0", error: { code: -32800, message: "cancelled" } });
+      child.endWhenAnswered();
+    }
   }
 };
 var isNotSent = (result) => result._meta?.[NOT_SENT] === true;
@@ -16813,6 +16886,30 @@ function withoutMark(result) {
   const { _meta, ...rest } = result;
   const { [NOT_SENT]: _mark, ...others } = _meta;
   return Object.keys(others).length ? { ...rest, _meta: others } : rest;
+}
+
+// src/mcp/lines.ts
+function readLines(stream, onLine, onEnd = () => {
+}) {
+  stream.setEncoding("utf8");
+  let unfinished = [];
+  const finish = (rest) => {
+    const line = [...unfinished, rest].join("").replace(/\r$/, "");
+    unfinished = [];
+    if (line) onLine(line);
+  };
+  stream.on("data", (chunk) => {
+    const [first, ...others] = chunk.split("\n");
+    if (!others.length) return void unfinished.push(first);
+    finish(first);
+    const last = others.pop();
+    for (const line of others) finish(line);
+    if (last) unfinished.push(last);
+  });
+  stream.on("end", () => {
+    finish("");
+    onEnd();
+  });
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -20251,6 +20348,7 @@ function openInBrowser(url) {
 }
 
 // src/mcp/shim.ts
+var LIST_WITHIN_MS = 2e4;
 var errorResult2 = (text) => ({ content: [{ type: "text", text }], isError: true });
 var reachedNoServer = (error, projectKey2, env) => error.cause?.code === "ECONNREFUSED" || error instanceof CannotServeProject && (localPin(projectsRootOf(env), projectKey2) ?? VERSION) !== VERSION;
 function setupPlaceOf(projectDir, toolName, toolArgs) {
@@ -20282,13 +20380,12 @@ async function runShim(env = process.env) {
   };
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
     const project2 = projectToServe(projectDir);
-    if (!project2) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
-    try {
-      const { tools } = await requestJson(await serverUrlOf(project2), "GET", "/tools");
-      return { tools: [...tools, VIEWER_OPEN_TOOL] };
-    } catch {
-      return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
-    }
+    const ownTools = { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
+    if (!project2 || isUpgrading(projectsRootOf(env), project2.key)) return ownTools;
+    const fromServer = serverUrlOf(project2).then((url) => requestJson(url, "GET", "/tools")).then(({ tools }) => ({ tools: [...tools, VIEWER_OPEN_TOOL] })).catch(() => ownTools);
+    let timer;
+    const late = new Promise((resolve) => timer = setTimeout(() => resolve(ownTools), LIST_WITHIN_MS));
+    return Promise.race([fromServer, late]).finally(() => clearTimeout(timer));
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {});
@@ -20331,7 +20428,7 @@ function startChild(build, env, onMessage, onExit) {
   child.on("close", end);
   child.stdin.on("error", () => {
   });
-  readline.createInterface({ input: child.stdout }).on("line", (line) => {
+  readLines(child.stdout, (line) => {
     const message = parsed(line);
     if (message) onMessage(message);
   });
@@ -20351,6 +20448,7 @@ function runBridge(env = process.env) {
   const bridge = new Bridge({
     start: (build, onMessage, onExit) => startChild(build, env, onMessage, onExit),
     build: (first) => buildForSession(project2(), env, { first }),
+    own: ownBuild(),
     upgradeEnded: async () => {
       const served = project2();
       if (served) await upgradeEnded(projectsRootOf(env), served.key);
@@ -20367,12 +20465,14 @@ function runBridge(env = process.env) {
       }
     ]
   });
-  const input = readline.createInterface({ input: process.stdin });
-  input.on("line", (line) => {
-    const message = parsed(line);
-    if (message) void bridge.take(message);
-  });
-  input.on("close", () => bridge.close());
+  readLines(
+    process.stdin,
+    (line) => {
+      const message = parsed(line);
+      if (message) void bridge.take(message);
+    },
+    () => bridge.close()
+  );
 }
 
 // src/cli.ts

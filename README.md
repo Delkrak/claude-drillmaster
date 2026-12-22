@@ -27,9 +27,10 @@ reloads or starts a session.
   nothing moves: type the command again later.
 - Each session says once that it changed. Its tools work at once; `/reload-plugins` also loads the
   new version's commands and skills, when you want them.
-- Only Owner's typed command upgrades, and the pin never moves back. Typing it again is always safe.
+- In a session, only Owner's typed command upgrades. The pin never moves back. Typing it again is always safe.
 - A newer plugin that came another way (an update of Claude Code's, say) stops nobody: sessions work
-  on the pinned version, and a new one says that a newer version waits.
+  on the pinned version, and a new one says that a newer version waits. Do type the command within two
+  weeks: Claude Code may then delete the older version's folder, and work waits for the command.
 
 **2. Owner types it on each other machine** that works on the project. Until then Drillmaster takes no
 work there. Events already stored there wait, and are published after the upgrade. Work on other
@@ -400,7 +401,7 @@ on different versions run side by side and know nothing of each other.
 - `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) is done by the bridge. The hooks note the
   command in `projects/<project>/upgrade-commands/`, for the session Owner typed it in. The bridge gets
   the plugin through `claude plugin`, and runs that build's own `drillmaster upgrade`: it marks the
-  project with `upgrading.json` (which no longer counts once its process is gone, or after 6 minutes),
+  project with `upgrading.json` (which no longer counts once its process is gone, or after 10 minutes),
   stops the server, waits until it has exited, and pushes the pin. No build starts a server, and each
   bridge holds its calls, while the mark is there.
 - A hook event that finds no server waits in `projects/<project>/waiting-hooks/`, with secrets

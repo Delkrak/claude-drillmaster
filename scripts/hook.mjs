@@ -9,6 +9,9 @@ const POST_TIMEOUT_MS = 4000
 const SESSION_START_POST_TIMEOUT_MS = 10_000
 /** A session's start is killed after 60 s, and an upgrade can wait minutes for a gate review: past this, it says so. */
 const UPGRADE_WAIT_AT_SESSION_START_MS = Number(process.env.DRILLMASTER_TEST_UPGRADE_WAIT_MS) || 20_000
+/** Claude Code ends a session start's hook after 60 s: the event is kept, and Owner told, before that. The post that follows has 10 s of its own. */
+const START_LIMIT_MS = Number(process.env.DRILLMASTER_TEST_START_LIMIT_MS) || 45_000
+const START_LATE = "Drillmaster's server did not start in time for this session's brief. Its tools find or start it when called: Agent calls work_item_status first."
 const UPGRADE_RUNS =
   'An upgrade of Drillmaster runs in this project and waits for work that is under way. Drillmaster tools answer once it is done. Agent calls work_item_status then, as this session got no brief.'
 // The plugin's committed bundle: a marketplace install has no build of its own.
@@ -38,6 +41,15 @@ class NoServer extends Error {}
 
 /** Whether a hook's request certainly reached no server: none is announced, or its port refused the connection. */
 const reachedNoServer = (error) => error instanceof NoServer || error?.cause?.code === 'ECONNREFUSED'
+
+/** The result of `work`, or `late` when it takes longer than what is left of the hook's time. */
+const inTime = async (work, late) => {
+  let timer
+  const timeUp = new Promise((resolve) => (timer = setTimeout(() => resolve(late), Math.max(0, START_LIMIT_MS - process.uptime() * 1000))))
+  // What it still says after that reaches nobody.
+  work.catch(() => {})
+  return Promise.race([work, timeUp]).finally(() => clearTimeout(timer))
+}
 
 const forwardHook = async () => {
   const hookEvent = process.argv[2]
@@ -76,6 +88,7 @@ const forwardHook = async () => {
   let serverAnswer
   // A session start whose server can't start says why (a pin behind this version, the server says itself).
   let pinNotice
+  let late = false
   try {
     // The fast path: the server named in daemon.json, which refuses a folder of another project.
     const announced = await readProjectServerInfo(project.key)
@@ -97,19 +110,24 @@ const forwardHook = async () => {
       }
       let serverUrl
       try {
-        build = await buildForSession(project, process.env, { first: true })
-        serverUrl = await start().catch(async (error) => {
-          // The start read the pin again: another machine may have moved it to a build that is here too.
-          const refused = build
-          build = await buildForSession(project)
-          if (build.root === refused.root) throw error
-          return start()
-        })
+        const startPinned = async () => {
+          build = await buildForSession(project, process.env, { first: true })
+          return start().catch(async (error) => {
+            // The start read the pin again: another machine may have moved it to a build that is here too.
+            const refused = build
+            build = await buildForSession(project)
+            if (build.root === refused.root) throw error
+            return start()
+          })
+        }
+        serverUrl = await inTime(startPinned(), undefined)
+        late = !serverUrl
+        if (late) throw new NoServer('late')
         serverAnswer = await postHookEvent(serverUrl, hookEvent, body)
       } catch (error) {
         keepIfNotSent(serverUrl ? error : new NoServer(error?.message))
         // Not silent: a server that can't start says why, and what to do.
-        pinNotice = `Drillmaster can't serve this project: ${error instanceof Error ? error.message : String(error)}`
+        pinNotice = late ? START_LATE : `Drillmaster can't serve this project: ${error instanceof Error ? error.message : String(error)}`
       }
     }
   }
@@ -118,7 +136,8 @@ const forwardHook = async () => {
     pinNotice = newerWaitsNotice(build)
   }
   const output = withNotices(serverAnswer?.output, [pinNotice, oldPluginWarning])
-  if (output) process.stdout.write(JSON.stringify(output))
+  // A start that still runs would hold this process, and so the session, up.
+  if (output) process.stdout.write(JSON.stringify(output), () => late && process.exit(0))
 }
 
 /**

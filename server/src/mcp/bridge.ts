@@ -33,12 +33,18 @@ export interface BridgePorts {
   start(build: Build, onMessage: (message: Message) => void, onExit: () => void): ChildProcess
   /** The build this session works on now. `first`: at the session's start, which may ask the repository. */
   build(first: boolean): Promise<Build>
+  /** The build the bridge itself is of. */
+  own: Build
+  /** How long a build's MCP program may take to open. */
+  startsWithinMs?: number
   /** Resolves once no upgrade of the project runs. */
   upgradeEnded(): Promise<unknown>
   toClient(message: Message): void
   /** The tools the bridge answers itself, whatever the child: an old one names its own version. */
   ownTools: { definition: ToolDefinition; call(message: Message): Promise<CallToolResult> }[]
 }
+
+const STARTS_WITHIN_MS = 30_000
 
 interface Waiting {
   clientId: Id | undefined
@@ -65,13 +71,17 @@ const changedNotice = (from: string, to: string) =>
 
 export class Bridge {
   private child: Child | undefined
+  /** Every child that has not ended: the session's, and older ones with calls still open. */
+  private readonly children = new Set<Child>()
+  private closed = false
   private initialize: Message | undefined
   private nextId = 0
   /** Changes of the child, one at a time. */
   private turn: Promise<unknown> = Promise.resolve()
   /** The version the session worked on before, until its Agent is told of the change. */
   private changedFrom: string | undefined
-  /** Requests Claude Code cancelled: it expects no answer to them. */
+  /** Claude Code's requests with no answer yet, and those of them it cancelled: it expects no answer to these. */
+  private readonly open = new Set<Id>()
   private readonly cancelled = new Set<Id>()
 
   constructor(private readonly ports: BridgePorts) {}
@@ -80,15 +90,21 @@ export class Bridge {
   async take(message: Message): Promise<void> {
     if (message.method === undefined) return
     if (message.id === undefined) return this.notify(message)
+    this.open.add(message.id)
     const answer = await this.answerOf(message).catch((error: unknown): Message => ({ jsonrpc: '2.0', error: { code: -32603, message: messageOf(error) } }))
+    this.open.delete(message.id)
     if (!this.cancelled.delete(message.id)) this.ports.toClient({ ...answer, id: message.id })
   }
 
-  /** The session ended: so does each child, once it has answered. */
+  /** The session ended: so does each child, once it has answered, and no other starts. */
   close() {
-    if (!this.child) return
-    this.child.retired = true
-    this.child.endWhenAnswered()
+    this.closed = true
+    for (const child of this.children) this.retire(child)
+  }
+
+  private retire(child: Child) {
+    child.retired = true
+    if (!child.ended) child.endWhenAnswered()
   }
 
   private async answerOf(message: Message): Promise<Message> {
@@ -100,8 +116,13 @@ export class Bridge {
 
   private async firstStart(message: Message): Promise<Message> {
     this.initialize = message
-    this.child = this.start(await this.ports.build(true))
-    const answer = await this.ask(this.child, message)
+    const pinned = await this.ports.build(true)
+    // When the pinned build does not start, the session opens on the bridge's own: each call tries the pinned one again, and says why it can't.
+    const { child, answer } = await this.openBuild(pinned).catch((error: unknown) => {
+      if (pinned.root === this.ports.own.root) throw error
+      return this.openBuild(this.ports.own)
+    })
+    this.child = child
     const capabilities = answer.result?.capabilities as Record<string, unknown> | undefined
     // The tools change with the build, so Claude Code is told to listen for it.
     return answer.result ? { ...answer, result: { ...answer.result, capabilities: { ...capabilities, tools: { listChanged: true } } } } : answer
@@ -114,7 +135,8 @@ export class Bridge {
       const first = await this.callOnce(message)
       // It reached no server, as one was just replaced: the call goes once more, to the build of now.
       const result = isNotSent(first) ? await this.callOnce(message) : first
-      return this.toldOfChange(withoutMark(result))
+      // A cancelled call's answer reaches nobody: the next one tells of the change.
+      return this.cancelled.has(message.id!) ? result : this.toldOfChange(withoutMark(result))
     } catch (error) {
       return errorResult(`Drillmaster could not answer in this session: ${messageOf(error)}`)
     }
@@ -124,13 +146,20 @@ export class Bridge {
   private async callOwn(own: BridgePorts['ownTools'][number], message: Message): Promise<CallToolResult> {
     const result = await own.call(message)
     if (result.isError) return result
-    await this.currentChild(true)
+    try {
+      await this.currentChild(true)
+    } catch (error) {
+      return { ...result, content: [...result.content, { type: 'text', text: `This session is not on it yet: ${messageOf(error)} The next call tries it again.` }] }
+    }
     return this.toldOfChange(result)
   }
 
   private async callOnce(message: Message): Promise<CallToolResult> {
     await this.ports.upgradeEnded()
-    const answer = await this.ask(await this.currentChild(true), message, message.id)
+    if (this.closed) return errorResult('The session ended before this call was made.')
+    const child = await this.currentChild(true)
+    if (this.cancelled.has(message.id!)) return errorResult('Cancelled before it was made.')
+    const answer = await this.ask(child, message, message.id)
     if (answer.error) return errorResult(answer.error.message)
     return answer.result as CallToolResult
   }
@@ -166,14 +195,11 @@ export class Bridge {
 
   private async change(from: Child | undefined, build: Build): Promise<Child> {
     if (!this.initialize) throw new Error('Claude Code has not opened the connection yet.')
-    const next = this.start(build)
-    const answer = await this.ask(next, this.initialize)
-    if (answer.error) throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}`)
+    const { child: next } = await this.openBuild(build)
     next.process.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
     this.child = next
     if (from) {
-      from.retired = true
-      if (!from.ended) from.endWhenAnswered()
+      this.retire(from)
       if (from.build.version !== build.version) {
         this.changedFrom ??= from.build.version
         this.ports.toClient({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
@@ -182,13 +208,33 @@ export class Bridge {
     return next
   }
 
+  /** Starts a build and opens it as Claude Code opened this connection. One that can't is ended. */
+  private async openBuild(build: Build): Promise<{ child: Child; answer: Message }> {
+    if (this.closed) throw new Error('The session ended.')
+    const child = this.start(build)
+    const withinMs = this.ports.startsWithinMs ?? STARTS_WITHIN_MS
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<Message>((resolve) => (timer = setTimeout(() => resolve({ jsonrpc: '2.0', error: { code: -32000, message: `it did not answer within ${withinMs / 1000} s` } }), withinMs)))
+    const answer = await Promise.race([this.ask(child, this.initialize!), late])
+    clearTimeout(timer)
+    if (answer.error) {
+      child.waiting.clear()
+      this.retire(child)
+      throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}.`)
+    }
+    if (this.closed) this.retire(child)
+    return { child, answer }
+  }
+
   private start(build: Build): Child {
     const child = new Child(build)
+    this.children.add(child)
     child.process = this.ports.start(
       build,
       (message) => this.fromChild(child, message),
       () => {
         child.ended = true
+        this.children.delete(child)
         const lost = [...child.waiting.values()]
         child.waiting.clear()
         for (const one of lost) one.settle({ jsonrpc: '2.0', error: { code: -32000, message: `Drillmaster ${build.version} ended in this session before it answered. The call may have been stored: look with work_item_status before you make it again.` } })
@@ -221,16 +267,23 @@ export class Bridge {
   }
 
   private notify(message: Message) {
-    const child = this.child
-    if (!child || child.ended) return
-    if (message.method !== 'notifications/cancelled') return child.process.send(message)
-    const waiting = [...child.waiting].find(([, one]) => one.clientId === message.params?.requestId)
-    if (!waiting) return
-    child.process.send({ ...message, params: { ...message.params, requestId: waiting[0] } })
-    // An MCP server answers no cancelled request, so nothing waits for this one any more.
-    child.waiting.delete(waiting[0])
-    this.cancelled.add(waiting[1].clientId!)
-    waiting[1].settle({ jsonrpc: '2.0', error: { code: -32800, message: 'cancelled' } })
+    if (message.method !== 'notifications/cancelled') {
+      if (this.child && !this.child.ended) this.child.process.send(message)
+      return
+    }
+    const cancelled = message.params?.requestId as Id
+    // Held for an upgrade, it is never made; its answer to nobody is left out.
+    if (!this.open.has(cancelled)) return
+    this.cancelled.add(cancelled)
+    for (const child of this.children) {
+      const waiting = [...child.waiting].find(([, one]) => one.clientId === cancelled)
+      if (!waiting) continue
+      child.process.send({ ...message, params: { ...message.params, requestId: waiting[0] } })
+      // An MCP server answers no cancelled request, so nothing waits for this one any more.
+      child.waiting.delete(waiting[0])
+      waiting[1].settle({ jsonrpc: '2.0', error: { code: -32800, message: 'cancelled' } })
+      child.endWhenAnswered()
+    }
   }
 }
 

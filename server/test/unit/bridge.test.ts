@@ -1,9 +1,11 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildOf, type Build } from '../../src/builds.js'
 import { keepLocalPin, localPin } from '../../src/localPin.js'
 import { Bridge, NOT_SENT, type Message } from '../../src/mcp/bridge.js'
+import { readLines } from '../../src/mcp/lines.js'
 import { isUpgrading, markUpgrading, upgradeEnded } from '../../src/upgradeMark.js'
 import { tempDir } from '../helpers.js'
 
@@ -27,6 +29,7 @@ class FakeChild {
   send(message: Message) {
     this.got.push(message)
     if (message.id === undefined) return
+    if (message.method === 'initialize' && this.world.muteBuilds.has(this.version)) return
     if (message.method === 'initialize') return this.answer(message, this.world.brokenBuilds.has(this.version) ? undefined : { serverInfo: { version: this.version }, capabilities: { tools: {} } })
     if (message.method === 'tools/list') return this.answer(message, { tools: [{ name: 'work', description: this.version }, { name: 'drillmaster_upgrade', description: 'the child\'s own' }] })
     const name = message.params?.name as string
@@ -46,6 +49,8 @@ class World {
   pin = '1.0.0'
   readonly children: FakeChild[] = []
   readonly brokenBuilds = new Set<string>()
+  /** These never answer. */
+  readonly muteBuilds = new Set<string>()
   refusals = 0
   upgrade: Promise<unknown> = Promise.resolve()
   readonly toClient: Message[] = []
@@ -56,6 +61,8 @@ class World {
       return child
     },
     build: async () => build(this.pin),
+    own: build('1.0.0'),
+    startsWithinMs: 50,
     upgradeEnded: () => this.upgrade,
     toClient: (message) => void this.toClient.push(message),
     ownTools: [{ definition: { name: 'drillmaster_upgrade', description: 'the bridge\'s', inputSchema: { type: 'object', properties: {} } }, call: async () => ({ content: [{ type: 'text', text: 'upgraded' }] }) }],
@@ -172,6 +179,90 @@ describe('the bridge of a session', () => {
     expect(child.ended).toBe(true)
     expect(world.answerTo(77)).toBeUndefined()
   })
+
+  it('never makes a call that was cancelled while an upgrade held it', async () => {
+    let end = () => {}
+    world.upgrade = new Promise<void>((resolve) => (end = resolve))
+    const held = world.bridge.take({ jsonrpc: '2.0', id: 78, method: 'tools/call', params: { name: 'work' } })
+    await settled()
+    await world.bridge.take({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 78 } })
+    end()
+    await held
+    expect(world.children[0]!.got.filter((message) => message.method === 'tools/call')).toEqual([])
+    expect(world.answerTo(78)).toBeUndefined()
+  })
+
+  it('passes a cancel on to the old build that still has the call', async () => {
+    const call = world.bridge.take({ jsonrpc: '2.0', id: 79, method: 'tools/call', params: { name: 'slow' } })
+    await settled()
+    world.pin = '1.1.0'
+    await world.call('work')
+    const old = world.children[0]!
+    expect(old.ended).toBe(false)
+    await world.bridge.take({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 79 } })
+    await call
+    expect(old.got.at(-1)).toMatchObject({ method: 'notifications/cancelled', params: { requestId: old.held[0]!.id } })
+    expect(old.ended).toBe(true)
+    expect(world.answerTo(79)).toBeUndefined()
+  })
+
+  it('does not wait for ever on a build that never answers, and ends it', async () => {
+    world.pin = '1.1.0'
+    world.muteBuilds.add('1.1.0')
+    expect((await world.call('work'))[0]).toMatch(/Drillmaster 1\.1\.0 did not start in this session/)
+    expect(world.children[1]!.ended).toBe(true)
+    world.muteBuilds.clear()
+    expect((await world.call('work'))[0]).toBe('work on 1.1.0')
+  })
+
+  it('still tells of an upgrade that worked when its build does not start here at once', async () => {
+    world.pin = '1.1.0'
+    world.brokenBuilds.add('1.1.0')
+    const answer = await world.request('tools/call', { name: 'drillmaster_upgrade' })
+    expect(answer!.result!.isError).toBeUndefined()
+    expect((answer!.result!.content as { text: string }[]).map((part) => part.text)).toEqual(['upgraded', expect.stringMatching(/This session is not on it yet: Drillmaster 1\.1\.0 did not start.*next call tries it again/)])
+  })
+
+  it('makes no held call and starts no build once the session ended', async () => {
+    let end = () => {}
+    world.upgrade = new Promise<void>((resolve) => (end = resolve))
+    const held = world.call('work')
+    await settled()
+    world.pin = '1.1.0'
+    world.bridge.close()
+    end()
+    await held
+    expect(world.children).toHaveLength(1)
+    expect(world.children[0]!.ended).toBe(true)
+    expect(world.children[0]!.got.filter((message) => message.method === 'tools/call')).toEqual([])
+  })
+})
+
+describe('a session whose pinned build does not start', () => {
+  it.each(['brokenBuilds', 'muteBuilds'] as const)('opens on its own build, and tries the pinned one at each call (%s)', async (how) => {
+    const world = new World()
+    world.pin = '1.1.0'
+    world[how].add('1.1.0')
+    expect((await world.open()).result).toMatchObject({ serverInfo: { version: '1.0.0' } })
+    expect(world.children[0]!.ended).toBe(true)
+    expect((await world.call('work'))[0]).toMatch(/Drillmaster 1\.1\.0 did not start in this session/)
+    world[how].clear()
+    expect((await world.call('work'))[0]).toBe('work on 1.1.0')
+  })
+})
+
+describe('messages on stdio', () => {
+  it('are split at line feeds only, also over chunks', async () => {
+    const stream = new PassThrough()
+    const lines: string[] = []
+    const ended = new Promise<void>((resolve) => readLines(stream, (line) => lines.push(line), resolve))
+    const text = JSON.stringify({ text: 'a\u2028b\u2029c \u00e6' })
+    const bytes = Buffer.from(`${text}\r\n${text}\nlast`)
+    for (const byte of bytes) stream.write(Buffer.from([byte]))
+    stream.end()
+    await ended
+    expect(lines).toEqual([text, text, 'last'])
+  })
 })
 
 describe('what the bridge goes by on this machine', () => {
@@ -207,12 +298,24 @@ describe('what the bridge goes by on this machine', () => {
   it('has one upgrade at a time, and does not count a mark whose process is gone or that is too old', async () => {
     const release = markUpgrading(root.dir, 'p')!
     expect(isUpgrading(root.dir, 'p')).toBe(true)
-    expect(isUpgrading(root.dir, 'p', Date.now() + 7 * 60_000)).toBe(false)
+    expect(isUpgrading(root.dir, 'p', Date.now() + 11 * 60_000)).toBe(false)
     expect(markUpgrading(root.dir, 'p')).toBeUndefined()
     expect(await upgradeEnded(root.dir, 'p', 150)).toBe(false)
     release()
     expect(await upgradeEnded(root.dir, 'p', 150)).toBe(true)
     await writeFile(path.join(root.dir, 'p', 'upgrading.json'), JSON.stringify({ format: 1, pid: 2 ** 30, started_at: new Date().toISOString() }))
+    expect(isUpgrading(root.dir, 'p')).toBe(false)
+    expect(markUpgrading(root.dir, 'p')).toBeDefined()
+  })
+
+  it('counts a mark another upgrade is just writing, and not one that stays empty', async () => {
+    const file = path.join(root.dir, 'p', 'upgrading.json')
+    await mkdir(path.dirname(file), { recursive: true })
+    await writeFile(file, '')
+    expect(isUpgrading(root.dir, 'p')).toBe(true)
+    expect(markUpgrading(root.dir, 'p')).toBeUndefined()
+    const before = new Date(Date.now() - 60_000)
+    await utimes(file, before, before)
     expect(isUpgrading(root.dir, 'p')).toBe(false)
     expect(markUpgrading(root.dir, 'p')).toBeDefined()
   })

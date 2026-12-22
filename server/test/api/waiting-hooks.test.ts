@@ -88,4 +88,28 @@ describe('hook events that found no server', () => {
     expect(JSON.stringify(output)).toMatch(/1 hook event on this machine waits in a form/)
     expect(files()).toEqual(['000000000000001-1-aa.json'])
   })
+
+  it('that can not be stored hold nothing else up: they are kept, and told at session start', async () => {
+    wait('PostToolUse', { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: { questions: [] }, tool_response: { answers: null } }, 5)
+    wait('UserPromptSubmit', { session_id: 's1', prompt: 'the next' }, 10)
+    await app.hook(dir.dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'live' })
+    expect((await traces()).map((event) => event.prompt)).toEqual(['the next', 'live'])
+    expect(files()).toHaveLength(1)
+    const { output } = await app.hook(dir.dir, 'SessionStart', { session_id: 's1', source: 'startup' })
+    expect(JSON.stringify(output)).toMatch(/1 hook event on this machine waits in a form/)
+  })
+
+  it('whose file can not be removed yet are stored once', async () => {
+    const waitingHooks = ports.waitingHooks!
+    const remove = waitingHooks.remove.bind(waitingHooks)
+    waitingHooks.remove = () => {
+      throw new Error('EBUSY')
+    }
+    wait('UserPromptSubmit', { session_id: 's1', prompt: 'busy' }, 10)
+    await app.hook(dir.dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'live' })
+    waitingHooks.remove = remove
+    await app.hook(dir.dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'after' })
+    expect((await traces()).map((event) => event.prompt)).toEqual(['busy', 'live', 'after'])
+    expect(files()).toEqual([])
+  })
 })

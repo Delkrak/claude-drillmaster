@@ -4,8 +4,10 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { GitRepository } from '../../src/adapters/gitRepository.js'
+import { repositoryOptionsFromEnv } from '../../src/env.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
 import { stopProjectServer, upgradeProject } from '../../src/projectServer.js'
+import { markUpgrading } from '../../src/upgradeMark.js'
 import { VERSION } from '../../src/version.js'
 import { Drillmaster } from '../../src/app.js'
 import { fromSources, pinByHand, testPorts } from '../helpers.js'
@@ -144,6 +146,25 @@ describe('drillmaster upgrade', () => {
         await other.exit
       }
       await pin(VERSION)
+    }
+  }, 60_000)
+
+  it('finds it done when another upgrade moved the pin meanwhile, and leaves its server alone', async () => {
+    await pin('0.3.0')
+    const { projectsRoot } = repositoryOptionsFromEnv(env)
+    const release = markUpgrading(projectsRoot, key)!
+    const second = upgradeProject(work, env)
+    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await pin(VERSION)
+    const started = await stoppingStandIn({ workMs: 100 })
+    release()
+    try {
+      expect(await second).toMatchObject({ version: VERSION, stopped: false })
+      expect(await started.markerLines()).toEqual([])
+      expect(processRuns(started.pid)).toBe(true)
+    } finally {
+      await stopProjectServer(key, env)
+      await started.exit
     }
   }, 60_000)
 

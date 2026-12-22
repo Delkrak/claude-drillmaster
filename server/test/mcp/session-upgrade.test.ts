@@ -35,6 +35,21 @@ describe('/drillmaster:upgrade', { timeout: 150_000 }, () => {
     expect((await a.upgrade()).text).toBe(`Nothing to move: this project is pinned to Drillmaster ${LATER}, and the newest in the marketplace test-market is ${LATER}. This session works on ${LATER}.`)
   })
 
+  it('typed in two sessions at the same moment, upgrades once and works in both', async () => {
+    const w = await world('two-at-once')
+    const on = machine(w, 'w_a')
+    const [a, b] = [await session(on, 's-a'), await session(on, 's-b')]
+    await Promise.all([a.types(UPGRADE), b.types(UPGRADE)])
+    const answers = await Promise.all([a.upgrade(), b.upgrade()])
+    for (const answer of answers) {
+      expect(answer.isError, answer.text).toBe(false)
+      expect(answer.text).toContain(`changed from ${VERSION} to ${LATER} without a restart`)
+    }
+    expect(pinOf(w.remote)).toBe(LATER)
+    expect(servedBy(on)).toBe(LATER)
+    for (const one of [a, b]) expect((await one.call('work_item_find')).isError).toBe(false)
+  })
+
   it('lets a second machine, whose plugin is behind the pin and where no server can run, work again', async () => {
     const w = await world('second')
     await pinByHand(w.remote, 'shop', LATER, w.dir)

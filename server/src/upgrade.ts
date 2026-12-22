@@ -5,7 +5,7 @@ import { buildOf, inBundle, ownBuild, type Build } from './builds.js'
 import { compareVersions } from './core/workflow.js'
 import { ownerCommandOf } from './ownerCommand.js'
 import { UPGRADE_SKILL } from './pins.js'
-import { updatePlugin } from './pluginUpdate.js'
+import { updateCommands, updatePlugin } from './pluginUpdate.js'
 import { projectToServe, runningProjectServerOf, type ProjectToServe } from './projectLocator.js'
 import { cannotServeReason, findOrStartProjectServer, ownCliCommand, pinnedVersion } from './projectServer.js'
 import { projectsRootOf } from './sessionBuild.js'
@@ -27,7 +27,7 @@ export async function upgradeInSession(projectDir: string, env: NodeJS.ProcessEn
   const project = projectToServe(projectDir)
   if (!project) return { text: NOT_A_PROJECT, isError: true }
   if (!toolUseId) {
-    return { text: `Claude Code did not say which call this is, so Drillmaster can't see whether Owner asked for it. Nothing moved. Owner can upgrade from a terminal: update the plugin as the Drillmaster README says ("Upgrading").`, isError: true }
+    return { text: `Claude Code did not say which call this is, so Drillmaster can't see whether Owner asked for it. Nothing moved. Owner can upgrade from a terminal, in ${projectDir}: ${updateCommands('claude-drillmaster', '<user or project>')}, then node "<folder of the new version>/server/bundle/cli.js" upgrade. "claude plugin list --json" names that folder (installPath).`, isError: true }
   }
   const command = ownerCommandOf(projectsRootOf(env), project.key, toolUseId)
   if (!command) {

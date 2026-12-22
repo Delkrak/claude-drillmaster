@@ -909,6 +909,8 @@ const MAX_SESSIONS_TOLD_UPGRADE_LINE = 1000
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
+  /** Waiting hook events this version could not make events of (round 36, D8), until the server ends. */
+  private readonly unreadableHooksByProject = new Map<string, Set<string>>()
   private readonly publishChainByProject = new Map<string, Promise<void>>()
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
@@ -1087,15 +1089,30 @@ export class Drillmaster {
     const files = this.ports.waitingHooks
     const log = this.logOf(project.key)
     if (!files || !log.loaded || this.options.mayTrim?.() === false) return
+    const unreadable = this.unreadableHooksByProject.get(project.key) ?? new Set<string>()
+    this.unreadableHooksByProject.set(project.key, unreadable)
     for (const { name, at, hookEvent, payload } of files.list(project.key).waiting) {
+      if (unreadable.has(name)) continue
       const { events, state } = await log.snapshot()
       const known = new Set(events.map((event) => event.id))
-      const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false)
+      let outcome: ReturnType<typeof handleHook>
+      try {
+        outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false)
+      } catch {
+        // Kept for a later version, and named at session start: it must not hold up the rest.
+        unreadable.add(name)
+        continue
+      }
       for (const [index, event] of outcome.events.entries()) {
         const id = `ev_${name}-${event.type}`
         if (!known.has(id)) await this.appendEvent(project, event, { id, at: new Date(Date.parse(at) + index).toISOString() })
       }
-      files.remove(project.key, name)
+      try {
+        files.remove(project.key, name)
+      } catch {
+        // Held by another program for a moment: the next turn removes it, and stores nothing twice.
+        continue
+      }
       const sessionId = payload.session_id
       if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project, sessionId))
     }
@@ -1400,7 +1417,7 @@ export class Drillmaster {
     if (log.conversionProblems.length) {
       notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join('; ')}. The log keeps it as it was written.`)
     }
-    const unknownHooks = this.ports.waitingHooks?.list(project.key).unknown
+    const unknownHooks = (this.ports.waitingHooks?.list(project.key).unknown ?? 0) + (this.unreadableHooksByProject.get(project.key)?.size ?? 0)
     if (unknownHooks) notes.push(`${unknownHooks} hook event${unknownHooks === 1 ? '' : 's'} on this machine ${unknownHooks === 1 ? 'waits' : 'wait'} in a form Drillmaster ${VERSION} can't read, such as one of a newer version: kept as they are, in the project's waiting-hooks folder.`)
     const kept = this.keptOnMachineByProject.get(project.key)
     if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)

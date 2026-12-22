@@ -1,0 +1,24 @@
+{
+  "pin.json": {
+    "drillmaster_version": "0.32.0"
+  },
+  "upgrading.json": {
+    "format": 1,
+    "pid": 0,
+    "started_at": "2026-12-22T09:00:00.000Z"
+  },
+  "waiting-hooks/001798000000000-4711-0a1b2c3d.json": {
+    "format": 1,
+    "at": "2026-12-22T09:00:00.000Z",
+    "hook_event": "UserPromptSubmit",
+    "payload": {
+      "session_id": "s1",
+      "prompt": "kept by 0.32.0"
+    }
+  },
+  "upgrade-commands/s1.json": {
+    "format": 1,
+    "at": "2026-12-22T09:00:00.000Z",
+    "call": "toolu_1"
+  }
+}

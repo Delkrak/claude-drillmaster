@@ -135,6 +135,10 @@ describe('sessions on builds side by side', { timeout: 120_000 }, () => {
       const brief = await hook(VERSION, 'SessionStart', { session_id: 's-during', source: 'startup' }, { DRILLMASTER_TEST_UPGRADE_WAIT_MS: '500' })
       expect(brief.systemMessage).toMatch(/An upgrade of Drillmaster runs in this project/)
       expect(answered).toBe(false)
+      // A session that opens meanwhile has its tools at once: without them it would never call, so never change.
+      const opened = await session(VERSION)
+      expect((await opened.listTools(undefined, { timeout: 15_000 })).tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['work_item_status', 'drillmaster_upgrade']))
+      expect(answered).toBe(false)
       expect(existsSync(path.join(projects(), key(), 'daemon.json'))).toBe(false)
       release()
       expect(await held).toMatchObject({ isError: false })
@@ -143,6 +147,23 @@ describe('sessions on builds side by side', { timeout: 120_000 }, () => {
     }
     const { events } = (await (await fetch(`${JSON.parse(readFileSync(path.join(projects(), key(), 'daemon.json'), 'utf8')).url}/state?project=${encodeURIComponent(project)}`)).json()) as { events: { type: string; session_id?: string }[] }
     expect(events.filter((event) => event.session_id === 's-during').map((event) => event.type)).toContain('session_registered')
+  })
+
+  it('a session start that takes too long says so, and loses no event', async () => {
+    await setUp()
+    await stopServer()
+    const brief = await hook(VERSION, 'SessionStart', { session_id: 's-late', source: 'startup' }, { DRILLMASTER_TEST_START_LIMIT_MS: '1' })
+    expect(brief.systemMessage).toMatch(/Drillmaster's server did not start in time/)
+    await call(await session(VERSION), 'work_item_find')
+    const { events } = (await (await fetch(`${JSON.parse(readFileSync(path.join(projects(), key(), 'daemon.json'), 'utf8')).url}/state?project=${encodeURIComponent(project)}`)).json()) as { events: { type: string; session_id?: string }[] }
+    expect(events.filter((event) => event.session_id === 's-late').map((event) => event.type)).toContain('session_registered')
+  })
+
+  it('passes on text with the line separators U+2028 and U+2029', async () => {
+    const open = await setUp()
+    const started = await call(open, 'work_item_start', { key: '#9', title: 'a\u2028b\u2029c', description: 'under test' })
+    expect(started).toMatchObject({ isError: false })
+    expect((await call(open, 'work_item_find')).text).toMatch(/a(\u2028|\\u2028)b/)
   })
 
   it('carries the real 0.31.0, which has no bridge, and follows the pin away from it', async (context) => {

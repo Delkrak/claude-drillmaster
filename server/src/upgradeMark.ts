@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import path from 'node:path'
 
 /**
@@ -7,7 +7,10 @@ import path from 'node:path'
  * by a crash does not count: not once that process is gone, nor past the longest an upgrade may take.
  */
 export const UPGRADE_WAIT_MS = 5 * 60_000
-const MARK_COUNTS_MS = UPGRADE_WAIT_MS + 60_000
+/** After the wait the pin is pushed, whose git commands have a minute each. */
+const MARK_COUNTS_MS = UPGRADE_WAIT_MS + 5 * 60_000
+/** A mark appears empty, and its text a moment later. */
+const EMPTY_COUNTS_MS = 5_000
 const POLL_MS = 100
 const FORMAT = 1
 
@@ -41,9 +44,31 @@ const counts = (mark: UpgradeMark, now: number) => {
   return age >= -MARK_COUNTS_MS && age < MARK_COUNTS_MS && Number.isInteger(mark.pid) && isRunning(mark.pid)
 }
 
-export function isUpgrading(projectsRoot: string, projectKey: string, now = Date.now()) {
-  const mark = readMark(fileOf(projectsRoot, projectKey))
-  return mark !== undefined && counts(mark, now)
+const isJustMade = (file: string, now: number) => {
+  try {
+    return Math.abs(now - statSync(file).mtimeMs) < EMPTY_COUNTS_MS
+  } catch {
+    return false
+  }
+}
+
+function fileCounts(file: string, now: number) {
+  const mark = readMark(file)
+  return mark ? counts(mark, now) : isJustMade(file, now)
+}
+
+export const isUpgrading = (projectsRoot: string, projectKey: string, now = Date.now()) => fileCounts(fileOf(projectsRoot, projectKey), now)
+
+/** Takes a mark away that an upgrade left when it ended without removing it. Moved first, so that of two upgrades only one takes it, and a new mark of the other is put back. */
+function takeAway(file: string) {
+  const taken = `${file}.${process.pid}.tmp`
+  try {
+    renameSync(file, taken)
+    if (fileCounts(taken, Date.now())) renameSync(taken, file)
+    else rmSync(taken, { force: true })
+  } catch {
+    // Another upgrade took it: the next attempt sees what is there now.
+  }
 }
 
 /** Waits until no upgrade of the project runs; false when one still runs after `withinMs`. */
@@ -71,8 +96,7 @@ export function markUpgrading(projectsRoot: string, projectKey: string): (() => 
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       if (isUpgrading(projectsRoot, projectKey)) return undefined
-      // Left by an upgrade that ended without removing it.
-      rmSync(file, { force: true })
+      takeAway(file)
     }
   }
   return undefined

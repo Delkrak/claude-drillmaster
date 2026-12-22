@@ -9,7 +9,7 @@ import { nodeClaimPorts } from './daemon/claimPorts.js'
 import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
-import { keepLocalPin } from './localPin.js'
+import { keepLocalPin, localPin } from './localPin.js'
 import { markUpgrading, UPGRADE_WAIT_MS, upgradeEnded } from './upgradeMark.js'
 import { drillmasterHome, projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServerOf, type DaemonInfo, type ProjectToServe } from './projectLocator.js'
 import { pinStanding, UPGRADE_SKILL, wayForward } from './pins.js'
@@ -293,12 +293,22 @@ export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv 
   let from = await checkedPin()
   await checkLogReads(publisher)
   let unmark = markUpgrading(projectsRoot, project.key)
+  let waited = false
   while (!unmark) {
+    waited = true
     await upgradeEnded(projectsRoot, project.key)
-    from = await checkedPin()
     unmark = markUpgrading(projectsRoot, project.key)
   }
   try {
+    // Another upgrade may have moved the pin since it was read: then its new server is left alone.
+    if (waited || (from !== VERSION && localPin(projectsRoot, project.key) === VERSION)) {
+      const before = from
+      from = await checkedPin()
+      if (from === VERSION) {
+        keepLocalPin(projectsRoot, project.key, VERSION)
+        return { project, from: before ?? null, version: VERSION, stopped: false }
+      }
+    }
     const stopped = await stopEveryServer(project.key, env, exitWithinMs)
     await publisher.pushPin(VERSION)
     keepLocalPin(projectsRoot, project.key, VERSION)

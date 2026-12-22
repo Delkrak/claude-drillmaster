@@ -23664,10 +23664,11 @@ function ownerCommandOf(projectsRoot, projectKey2, toolUseId) {
 }
 
 // src/upgradeMark.ts
-import { closeSync, mkdirSync as mkdirSync4, openSync, readFileSync as readFileSync7, rmSync as rmSync4, writeSync } from "node:fs";
+import { closeSync, mkdirSync as mkdirSync4, openSync, readFileSync as readFileSync7, renameSync as renameSync4, rmSync as rmSync4, statSync as statSync2, writeSync } from "node:fs";
 import path7 from "node:path";
 var UPGRADE_WAIT_MS = 5 * 6e4;
-var MARK_COUNTS_MS = UPGRADE_WAIT_MS + 6e4;
+var MARK_COUNTS_MS = UPGRADE_WAIT_MS + 5 * 6e4;
+var EMPTY_COUNTS_MS = 5e3;
 var POLL_MS = 100;
 var FORMAT2 = 1;
 var fileOf2 = (projectsRoot, projectKey2) => path7.join(projectsRoot, projectKey2, "upgrading.json");
@@ -23690,9 +23691,26 @@ var counts = (mark, now) => {
   const age = now - Date.parse(mark.started_at);
   return age >= -MARK_COUNTS_MS && age < MARK_COUNTS_MS && Number.isInteger(mark.pid) && isRunning(mark.pid);
 };
-function isUpgrading(projectsRoot, projectKey2, now = Date.now()) {
-  const mark = readMark(fileOf2(projectsRoot, projectKey2));
-  return mark !== void 0 && counts(mark, now);
+var isJustMade = (file2, now) => {
+  try {
+    return Math.abs(now - statSync2(file2).mtimeMs) < EMPTY_COUNTS_MS;
+  } catch {
+    return false;
+  }
+};
+function fileCounts(file2, now) {
+  const mark = readMark(file2);
+  return mark ? counts(mark, now) : isJustMade(file2, now);
+}
+var isUpgrading = (projectsRoot, projectKey2, now = Date.now()) => fileCounts(fileOf2(projectsRoot, projectKey2), now);
+function takeAway(file2) {
+  const taken = `${file2}.${process.pid}.tmp`;
+  try {
+    renameSync4(file2, taken);
+    if (fileCounts(taken, Date.now())) renameSync4(taken, file2);
+    else rmSync4(taken, { force: true });
+  } catch {
+  }
 }
 async function upgradeEnded(projectsRoot, projectKey2, withinMs = MARK_COUNTS_MS) {
   const deadline = Date.now() + withinMs;
@@ -23716,7 +23734,7 @@ function markUpgrading(projectsRoot, projectKey2) {
     } catch (error62) {
       if (error62.code !== "EEXIST") throw error62;
       if (isUpgrading(projectsRoot, projectKey2)) return void 0;
-      rmSync4(file2, { force: true });
+      takeAway(file2);
     }
   }
   return void 0;
@@ -24004,6 +24022,7 @@ export {
   noteOwnerCommand,
   ownerCommandOf,
   UPGRADE_WAIT_MS,
+  isUpgrading,
   upgradeEnded,
   markUpgrading,
   drillmasterHome,

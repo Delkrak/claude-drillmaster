@@ -8,9 +8,13 @@ import { projectToServe } from '../projectLocator.js'
 import { CannotServeProject, findOrStartProjectServer } from '../projectServer.js'
 import { localPin } from '../localPin.js'
 import { projectsRootOf } from '../sessionBuild.js'
+import { isUpgrading } from '../upgradeMark.js'
 import { NOT_SENT } from './bridge.js'
 import { VERSION } from '../version.js'
 import { openViewer, systemBrowserOf, VIEWER_OPEN_ARGUMENTS, VIEWER_OPEN_TOOL } from '../viewer.js'
+
+/** Claude Code gives up on a list of tools that takes too long, and the session then has none. */
+const LIST_WITHIN_MS = 20_000
 
 const errorResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true })
 
@@ -62,15 +66,17 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
 
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
     const project = projectToServe(projectDir)
-    if (!project) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
-    try {
-      const { tools } = await requestJson<{ tools: ToolDefinition[] }>(await serverUrlOf(project), 'GET', '/tools')
-      return { tools: [...tools, VIEWER_OPEN_TOOL] }
-    } catch {
-      // No server can serve the project (its pin, say): the tools are still listed, each says why
-      // when called.
-      return { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
-    }
+    const ownTools = { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
+    // The start of a server waits for an upgrade, minutes long.
+    if (!project || isUpgrading(projectsRootOf(env), project.key)) return ownTools
+    // When no server can serve the project (its pin, say), the tools are still listed, and each says why when called.
+    const fromServer = serverUrlOf(project)
+      .then((url) => requestJson<{ tools: ToolDefinition[] }>(url, 'GET', '/tools'))
+      .then(({ tools }) => ({ tools: [...tools, VIEWER_OPEN_TOOL] }))
+      .catch(() => ownTools)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<typeof ownTools>((resolve) => (timer = setTimeout(() => resolve(ownTools), LIST_WITHIN_MS)))
+    return Promise.race([fromServer, late]).finally(() => clearTimeout(timer))
   })
 
   mcp.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {

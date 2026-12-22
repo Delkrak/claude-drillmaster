@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process'
-import readline from 'node:readline'
 import { inBundle, ownBuild, type Build } from '../builds.js'
 import { projectToServe } from '../projectLocator.js'
 import { ownCliCommand } from '../projectServer.js'
@@ -7,6 +6,7 @@ import { buildForSession, projectsRootOf } from '../sessionBuild.js'
 import { upgradeInSession, UPGRADE_TOOL } from '../upgrade.js'
 import { upgradeEnded } from '../upgradeMark.js'
 import { Bridge, type ChildProcess, type Message } from './bridge.js'
+import { readLines } from './lines.js'
 import { toolUseIdOf } from './shim.js'
 
 /** Set for a bridge's child, so that it runs the MCP program itself and starts no bridge of its own. */
@@ -27,7 +27,7 @@ function startChild(build: Build, env: NodeJS.ProcessEnv, onMessage: (message: M
   // After 'close' its output is read to the end: an answer it gave last is not lost.
   child.on('close', end)
   child.stdin.on('error', () => {})
-  readline.createInterface({ input: child.stdout }).on('line', (line) => {
+  readLines(child.stdout, (line) => {
     const message = parsed(line)
     if (message) onMessage(message)
   })
@@ -49,6 +49,7 @@ export function runBridge(env: NodeJS.ProcessEnv = process.env) {
   const bridge = new Bridge({
     start: (build, onMessage, onExit) => startChild(build, env, onMessage, onExit),
     build: (first) => buildForSession(project(), env, { first }),
+    own: ownBuild(),
     upgradeEnded: async () => {
       const served = project()
       if (served) await upgradeEnded(projectsRootOf(env), served.key)
@@ -64,11 +65,13 @@ export function runBridge(env: NodeJS.ProcessEnv = process.env) {
       },
     ],
   })
-  const input = readline.createInterface({ input: process.stdin })
-  input.on('line', (line) => {
-    const message = parsed(line)
-    if (message) void bridge.take(message)
-  })
   // The children end with their input; this process ends once they have, as nothing else keeps it.
-  input.on('close', () => bridge.close())
+  readLines(
+    process.stdin,
+    (line) => {
+      const message = parsed(line)
+      if (message) void bridge.take(message)
+    },
+    () => bridge.close(),
+  )
 }

@@ -149,8 +149,8 @@ inside the desktop app) where it says "desktop build". We did not test inside th
   - While the mark is there, no build from this release on starts a server. The bridge of each session
     holds the calls, and sends them to the new version after it. This protects a 0.31.0 child too.
   - Only one upgrade can make the mark. It names its process and its start time. It does not count when
-    that process is gone, or after 6 minutes.
-  - The wait is as long as the longest call that runs, and at most 5 minutes. (To test: does Claude Code let a call wait that long?) After that nothing moves,
+    that process is gone, or after 10 minutes.
+  - The wait is as long as the longest call that runs, and at most 5 minutes. (Tested: Claude Code let a call wait 330 seconds, and took its answer.) After that nothing moves,
     and the next call starts a server of the old version, as after a stop today.
   - A session that starts or is compacted during an upgrade waits at most 20 seconds. Then its hook
     stores the event (D8) and says that an upgrade runs, and what to call after it.
@@ -251,17 +251,29 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 4. 🟩 A sandbox that can show an upgrade. `sandbox.mjs` starts Claude with `--plugin-dir`, and there D6
    downloads nothing. The new option makes a sandbox with its own Claude config, a local marketplace and
    two versions, as in our experiment.
-5. 🟥 Texts (D11), version 0.32.0, the bundle, and a draft PR that closes #105.
+5. 🟩 Texts (D11), version 0.32.0, the bundle, and a draft PR that closes #105.
+6. 🟩 What the code review found, each with a test where one can show it:
+   - The bridge reads a message up to its line feed only. A text with U+2028 lost its call before.
+   - A session that opens during an upgrade gets its tool list at once.
+   - A waiting hook event that cannot be stored holds nothing else up. It is kept, and named at session start.
+   - A second upgrade at the same time finds the first one done, and leaves the new server alone.
+   - On Windows the upgrade never runs a `claude.exe` that a project folder brings.
+   - It finds the plugin through a linked folder, and updates an install of a repository from that repository.
+   - A cancelled call that waits is not made. A build that does not answer in 30 seconds is given up, and
+     at a session's start the bridge's own build opens the session instead.
+   - A session start that takes too long keeps its event and says so, before Claude Code ends the hook.
 
 ## Verification
 
 - 🟥 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and the viewer tests if it changed. CI is
   green.
-- 🟥 **V2.** The two-session test of "Facts" again, with the real build and Claude Code: 0.32.0 to a
+- 🟩 **V2.** The two-session test of "Facts" again, with the real build and Claude Code: 0.32.0 to a
   made-up 0.33.0, with a gate review that runs in the second session and a third session that works. Then
-  compact the second session.
-- 🟥 **V3.** The step from the real 0.31.0 to this release: what an open 0.31.0 session says, and that a new
-  session goes on with its work item.
+  compact the second session. Done with three real sessions: the review's verdict was stored, the waiting
+  call ran on the new version, and no event was missing or double.
+- 🟩 **V3.** The step from the real 0.31.0 to this release: what an open 0.31.0 session says, and that a new
+  session goes on with its work item. Done with the real 0.31.0 build, in the tests: its first call after
+  the move says "fetch failed", the next one that the pin is newer.
 - 🟥 **V4.** A sandbox and a short guide for Owner: an upgrade from an older build with a second session
   open and working, in a terminal. The PR stays a draft until Owner has tested it.
 - 🟥 **V5.** The same inside the desktop app, also before the PR is ready: the issue asks for it, and we have

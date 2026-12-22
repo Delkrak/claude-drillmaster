@@ -42,7 +42,7 @@ import {
   wayForward,
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-KJ6EBPNJ.js";
+} from "./chunk-EBJLMXCT.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -2537,12 +2537,21 @@ async function upgradeProject(projectDir, env = process.env, { exitWithinMs = UP
   let from = await checkedPin();
   await checkLogReads(publisher);
   let unmark = markUpgrading(projectsRoot, project.key);
+  let waited = false;
   while (!unmark) {
+    waited = true;
     await upgradeEnded(projectsRoot, project.key);
-    from = await checkedPin();
     unmark = markUpgrading(projectsRoot, project.key);
   }
   try {
+    if (waited || from !== VERSION && localPin(projectsRoot, project.key) === VERSION) {
+      const before = from;
+      from = await checkedPin();
+      if (from === VERSION) {
+        keepLocalPin(projectsRoot, project.key, VERSION);
+        return { project, from: before ?? null, version: VERSION, stopped: false };
+      }
+    }
     const stopped = await stopEveryServer(project.key, env, exitWithinMs);
     await publisher.pushPin(VERSION);
     keepLocalPin(projectsRoot, project.key, VERSION);
