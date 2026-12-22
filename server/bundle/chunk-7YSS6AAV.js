@@ -25185,7 +25185,7 @@ var ClaudeReviewer = class {
       ...model ? ["--model", model] : []
     ];
     return new Promise((resolve, reject) => {
-      const env = { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir(), DISABLE_PROMPT_CACHING: "1" };
+      const env = { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir(), DISABLE_PROMPT_CACHING: "1", CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" };
       const child = spawn2(command, args, { cwd: os2.tmpdir(), windowsHide: true, env });
       let stdout = "";
       let stderr = "";
