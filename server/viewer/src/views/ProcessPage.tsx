@@ -1,4 +1,6 @@
 import * as stylex from '@stylexjs/stylex'
+import type { RemovedStep } from '../types'
+import { RefLinks, refHrefOf } from '../ui/refs'
 import { useEffect, useRef, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -73,7 +75,7 @@ interface ShownStage {
   mark?: 'new' | 'changed' | null
   was?: { name: string; purpose: string; when: string | null } | null
   steps: ShownStep[]
-  removed?: { ref: string; name: string }[]
+  removed?: RemovedStep[]
 }
 
 const KEY_ORDER: readonly KeyMark[] = ['always', 'if', 'approve', 'review']
@@ -154,7 +156,9 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
 
   useEffect(() => {
     if (!step || loaded.status !== 'ready' || scrolledStep.current === step) return
-    const target = document.getElementById(stepAnchorId(step))
+    // A reference to a stage leads here with the stage's GUID.
+    const stage = [...(loaded.data.after?.stages ?? []), ...loaded.data.stages].find((candidate) => candidate.guid === step)
+    const target = document.getElementById(stage ? stageAnchorId(stage.n) : stepAnchorId(step))
     if (!target) return
     scrolledStep.current = step
     target.scrollIntoView({ behavior: 'auto', block: 'start' })
@@ -164,6 +168,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
   const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
   return (
+    <RefLinks.Provider value={refHrefOf(projectId, at, loaded.status === 'ready' ? loaded.data : null)}>
     <Shell title="Process" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.process(projectId)} currentPage="process" staged={staged} />}>
       <Loading loaded={loaded}>
         {(page) => {
@@ -185,7 +190,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
             return candidate.process.rules.some(
               (rule) =>
                 rule.policy.toLowerCase().includes(needle) ||
-                rule.id.toLowerCase().includes(needle) ||
+                rule.name.toLowerCase().includes(needle) ||
                 rule.rule.toLowerCase().includes(needle) ||
                 rule.verified_by.toLowerCase().includes(needle),
             )
@@ -329,7 +334,6 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
               const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
               return {
                 id: stageAnchorId(stage.n),
-                number: stage.n,
                 label: stage.name,
                 badge: stage.mark ?? (innerChanges > 0 ? `${innerChanges} ${innerChanges === 1 ? 'change' : 'changes'}` : undefined),
                 badgeTone: stage.mark === 'new' ? 'new' : stage.mark === 'changed' ? 'changed' : innerChanges > 0 ? 'note' : undefined,
@@ -426,5 +430,6 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
       <Tip />
       {historyTarget && <StepHistoryModal projectId={projectId} guid={historyTarget.guid} label={historyTarget.label} onClose={() => setHistoryTarget(null)} />}
     </Shell>
+    </RefLinks.Provider>
   )
 }

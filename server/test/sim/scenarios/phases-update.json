@@ -15,17 +15,15 @@
           {
             "n": 1,
             "name": "write the spec",
-            "instruction": "Write docs/spec-<issue number>.md: what the change does, and how Owner can see that it works. Write no code yet.",
+            "instruction": "Write docs/spec-<issue number>.md: what the change does, and how Owner can see that it works. Write no code yet. Follow {{rule spec clear}}.",
             "gate": "self",
-            "rules": ["spec 1.1"],
             "report": ["the spec file"]
           },
           {
             "n": 2,
             "name": "Owner approves the spec",
-            "instruction": "Show Owner the spec, and ask Owner to approve it.",
+            "instruction": "Show Owner the spec, and ask Owner to approve it. Follow {{rule spec clear}}.",
             "gate": "owner",
-            "rules": ["spec 1.1"],
             "report": ["the spec file"]
           }
         ]
@@ -38,27 +36,25 @@
           {
             "n": 1,
             "name": "write the code and its test",
-            "instruction": "Build what the approved spec says, with a test for it under test/. Run npm test until it is green.",
+            "instruction": "Build what the approved spec says, with a test for it under test/. Run npm test until it is green. Follow {{rule test green}}.",
             "gate": "self",
-            "rules": ["test 1.1"],
             "report": ["the test output"],
             "update": "minor"
           },
           {
             "n": 2,
             "name": "note the change",
-            "instruction": "Add one line to CHANGES.md saying what changed.",
+            "instruction": "Add one line to CHANGES.md saying what changed. Follow {{rule changes noted}}.",
             "gate": "self",
-            "rules": ["changes 1.1"],
             "report": ["the CHANGES.md line"]
           }
         ]
       }
     ],
     "policies": [
-      { "name": "spec", "rules": [{ "id": "1.1", "rule": "the spec says what changes and how Owner can see it works", "verified_by": "reading the spec file" }] },
-      { "name": "test", "rules": [{ "id": "1.1", "rule": "every new function has a test, and npm test is green", "verified_by": "the npm test output" }] },
-      { "name": "changes", "rules": [{ "id": "1.1", "rule": "CHANGES.md has a line for the change", "verified_by": "reading CHANGES.md" }] }
+      { "name": "spec", "rules": [{ "name": "clear", "rule": "the spec says what changes and how Owner can see it works", "verified_by": "reading the spec file" }] },
+      { "name": "test", "rules": [{ "name": "green", "rule": "every new function has a test, and npm test is green", "verified_by": "the npm test output" }] },
+      { "name": "changes", "rules": [{ "name": "noted", "rule": "CHANGES.md has a line for the change", "verified_by": "reading CHANGES.md" }] }
     ],
     "inputs": [],
     "experiments": []

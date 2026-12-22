@@ -15,7 +15,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     const w = await world('crash')
     const noTrim = w.server('w_a', { mayTrim: () => false })
     const item = await w.start(noTrim, '#1')
-    await noTrim.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await noTrim.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await noTrim.idle()
     expect(remoteIds(w.remote).has((await w.buffer()).at(-1)!.id)).toBe(true)
 
@@ -41,7 +41,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     const w = await world('old')
     const old = w.server('w_a', { mayTrim: () => false })
     const item = await w.start(old, '#1')
-    await old.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await old.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await old.idle()
     const lines = (await w.buffer()).length
     // A 0.24 log also holds what it imported, and events written before writers had names.

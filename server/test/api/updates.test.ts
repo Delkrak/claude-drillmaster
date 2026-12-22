@@ -3,13 +3,13 @@ import { Drillmaster } from '../../src/app.js'
 import { folderKey } from '../../src/adapters/projects.js'
 import type { ReviewRequest } from '../../src/ports.js'
 import { pendingOwnerQuestions } from '../../src/core/questions.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { VERSION } from '../../src/version.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
+import { workItemView } from '../../src/core/views.js'
 import type { WorkItemTimelineEvent } from '../../viewer/src/types.js'
 import { buildTimeline } from '../../viewer/src/views/item/timeline.js'
-import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { FINDINGS, ownerDecides, seedWorkflow, stageAndApply, testPorts, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
@@ -18,10 +18,10 @@ const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.
 const workflowWith = (extra: (workflow: WorkflowDocument) => void = () => {}) => {
   const workflow = structuredClone(WORKFLOW_3)
   extra(workflow)
-  return migrateWorkflow(workflow)
+  return testWorkflow(workflow)
 }
 
-/** WORKFLOW_3 where step 1.2 has a Drillmaster gate. */
+/** WORKFLOW_3 where step build "say what the pull request changes" has a Drillmaster gate. */
 const drillmasterAt12 = () =>
   workflowWith((draft) => {
     draft.stages[0]!.steps[1]!.gate = 'drillmaster'
@@ -63,8 +63,8 @@ async function project(dir: string, workflow: WorkflowDocument, script: Record<s
 
 const askedOwner = async (app: Drillmaster, dir: string) => pendingOwnerQuestions(await app.state(dir)).map((question) => question.question)
 
-const emailStep = { name: 'send email to stakeholder', instruction: 'Email the stakeholders what is coming.', gate: 'self', rules: [], report: [] }
-const NEW_INSTRUCTION = 'Write the PR description, with a line on the risk.'
+const emailStep = { name: 'send email to stakeholder', instruction: 'Email the stakeholders what is coming.', gate: 'self', report: [] }
+const NEW_INSTRUCTION = 'Write the PR description, with a line on the risk. Follow {{rule pr described}}.'
 
 describe('versions on every event', () => {
   it('stamps each event with the workflow and Drillmaster versions it was made under', async () => {
@@ -77,14 +77,14 @@ describe('versions on every event', () => {
 describe('the forced upgrade (round 33, D1 and D2)', () => {
   it('T1: moves an item with a rejected hand-in to the newest version at once, at the same step, and the gate judges with its text', async () => {
     const dir = '/projects/real-case'
-    const { app, ports, gate, changeWorkflow, item, status } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr 1.1', why: 'The PR says nothing.' }] })
-    await gate('1.1', ['test 1.1'])
-    expect((await gate('1.2', ['pr 1.1'])).structuredContent).toMatchObject({ verdict: 'rejected', next: { stage: 1, step: 2 } })
+    const { app, ports, gate, changeWorkflow, item, status } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr described', why: 'The PR says nothing.' }] })
+    await gate('build "run the tests"', ['test green'])
+    expect((await gate('build "say what the pull request changes"', ['pr described'])).structuredContent).toMatchObject({ verdict: 'rejected', next: { stage: 'build', step: 'build "say what the pull request changes"' } })
     // Several versions come while the item waits at 1.2.
-    const first = await changeWorkflow([{ op: 'add_step', stage: '1', after: '0', step: emailStep }])
+    const first = await changeWorkflow([{ op: 'add_step', stage: 'build', after: '0', step: emailStep }])
     expect(first).toMatchObject({ workflow_version: '4.0.0', note: expect.stringMatching(/moved to workflow 4\.0\.0, each on its step/) })
     expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 3 })
-    await changeWorkflow([{ op: 'change_step', step: '1.3', instruction: NEW_INSTRUCTION }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: NEW_INSTRUCTION }])
     expect(await item()).toMatchObject({ workflow_version: '4.1.0', stage: 1, step: 3, pending_gate: null })
     const updates = (await app.events(dir)).filter((event) => event.type === 'work_item_updated')
     expect(updates.map((event) => [event.from_version, event.to_version])).toEqual([
@@ -94,32 +94,32 @@ describe('the forced upgrade (round 33, D1 and D2)', () => {
     // Agent reads the upgrade notice of both versions at once (round 33, D5).
     expect((await status()).upgrade_notice).toMatchObject({ from_version: '3.0.0', to_version: '4.1.0' })
     ports.reviewer.enqueue('gate', { accepted: true, rule: null, why: 'The PR names the risk.' })
-    expect((await gate('1.3', ['pr 1.1'])).structuredContent).toMatchObject({ verdict: 'accepted', next: { stage: 2, step: 1 } })
+    expect((await gate('build "say what the pull request changes"', ['pr described'])).structuredContent).toMatchObject({ verdict: 'accepted', next: { stage: 'review', step: 'review "Owner approves"' } })
     const prompts = ports.reviewer.requests.filter((request) => request.kind === 'gate').map((request) => request.prompt)
     expect(prompts[1]).toContain(NEW_INSTRUCTION)
   })
 
   it('keeps the steps the item passed, and does not send it back for a step added behind it', async () => {
     const { gate, changeWorkflow, item, status } = await project('/projects/added', WORKFLOW_3)
-    await gate('1.1', ['test 1.1'])
-    await changeWorkflow([{ op: 'add_step', stage: '1', after: '0', step: emailStep }])
+    await gate('build "run the tests"', ['test green'])
+    await changeWorkflow([{ op: 'add_step', stage: 'build', after: '0', step: emailStep }])
     expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 1, step: 3 })
-    expect(await status()).toMatchObject({ passed_steps: ['1.2'] })
+    expect(await status()).toMatchObject({ passed_steps: ['build "run the tests"'] })
   })
 
   it('moves a stopped item, and leaves a delivered one on its version', async () => {
     const dir = '/projects/stopped'
     const { app, token, changeWorkflow, item } = await project(dir, WORKFLOW_3)
     await app.callTool(dir, 'work_item_stop', { token, why: 'Owner needs me on other work' })
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     expect(await item()).toMatchObject({ status: 'active', held_by: null, workflow_version: '3.1.0', stage: 1, step: 1 })
   })
 
   it('places an item whose own step the new version removes on the step after the last step it completed that both versions have, and keeps its passes', async () => {
     const { gate, changeWorkflow, item } = await project('/projects/removed', WORKFLOW_3)
-    await gate('1.1', ['test 1.1'])
+    await gate('build "run the tests"', ['test green'])
     const passed = (await item()).passed_step_guids
-    await changeWorkflow([{ op: 'remove_step', step: '1.2' }])
+    await changeWorkflow([{ op: 'remove_step', step: 'build "say what the pull request changes"' }])
     expect(await item()).toMatchObject({ workflow_version: '4.0.0', stage: 2, step: 1, passed_step_guids: passed })
   })
 
@@ -130,7 +130,7 @@ describe('the forced upgrade (round 33, D1 and D2)', () => {
     const withOpenItems = await app.callTool(dir, 'workflow_stage', { action: 'add', change: 'c', purpose: 'p', ops: [], open_items: 'redo' })
     expect(withOpenItems.isError).toBe(true)
     expect(textOf(withOpenItems)).toMatch(/`open_items` was removed in Drillmaster 0\.29\.0/)
-    const withUpdate = await app.callTool(dir, 'workflow_stage', { action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'add_step', stage: '1', step: { ...emailStep, update: 'minor' } }] })
+    const withUpdate = await app.callTool(dir, 'workflow_stage', { action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'add_step', stage: 'build', step: { ...emailStep, update: 'minor' } }] })
     expect(textOf(withUpdate)).toMatch(/`update` was removed in Drillmaster 0\.29\.0/)
     expect((await app.events(dir)).length).toBe(before)
   })
@@ -140,10 +140,10 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
   it('withdraws a waiting Owner gate, also when the step did not change; a withdrawn hand-in is not a rejection', async () => {
     const dir = '/projects/withdraw-owner'
     const { app, token, gate, changeWorkflow, item, status } = await project(dir, WORKFLOW_3)
-    await gate('1.1', ['test 1.1'])
-    await gate('1.2', ['pr 1.1'])
-    expect((await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await gate('build "run the tests"', ['test green'])
+    await gate('build "say what the pull request changes"', ['pr described'])
+    expect((await app.callTool(dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     const after = await item()
     expect(after).toMatchObject({ workflow_version: '3.1.0', stage: 2, step: 1, pending_gate: null, withdrawn: { kind: 'gate', why: 'update' } })
     expect(after.rejections).toBe(0)
@@ -152,8 +152,8 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
     const update = (await app.events(dir)).find((event) => event.type === 'work_item_updated')!
     expect(update).toMatchObject({ withdrawn_gate: expect.anything() })
     // Agent hands it in again, and Owner decides it.
-    await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })
-    expect(await askedOwner(app, dir)).toEqual([expect.stringMatching(/step 2\.1/)])
+    await app.callTool(dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #7' })
+    expect(await askedOwner(app, dir)).toEqual([expect.stringMatching(/step review "Owner approves"/)])
     await ownerDecides(app, dir, () => 'Approve')
     expect(await item()).toMatchObject({ status: 'active', gates_done: true })
   })
@@ -164,10 +164,10 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
       draft.stages[0]!.steps[1]!.skippable = 'owner'
     })
     const { app, token, gate, changeWorkflow, item } = await project(dir, workflow)
-    await gate('1.1', ['test 1.1'])
-    await app.callTool(dir, 'work_item_skip', { token, step: '1.2', why: 'Owner writes the PR text' })
+    await gate('build "run the tests"', ['test green'])
+    await app.callTool(dir, 'work_item_skip', { token, step: 'build "say what the pull request changes"', why: 'Owner writes the PR text' })
     expect(await item()).toMatchObject({ pending_skip: expect.objectContaining({ decided_by: 'owner' }) })
-    await changeWorkflow([{ op: 'change_stage', stage: '2', purpose: 'Owner accepts the change, with the PR open' }])
+    await changeWorkflow([{ op: 'change_stage', stage: 'review', purpose: 'Owner accepts the change, with the PR open' }])
     expect(await item()).toMatchObject({ workflow_version: '3.1.0', stage: 1, step: 2, pending_skip: null, withdrawn: { kind: 'skip', why: 'update' } })
     expect(await askedOwner(app, dir)).toEqual([])
   })
@@ -175,11 +175,11 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
   it('withdraws a Drillmaster hand-in when the new version comes during the review: the late verdict has no effect', async () => {
     const dir = '/projects/withdraw-during'
     const { app, ports, gate, changeWorkflow, item, holdGateReviews } = await project(dir, drillmasterAt12(), { gate: [{ accepted: true, rule: null, why: 'Fine.' }] })
-    await gate('1.1', ['test 1.1'])
+    await gate('build "run the tests"', ['test green'])
     const { reviewStarted, release } = holdGateReviews()
-    const judged = gate('1.2', ['pr 1.1'])
+    const judged = gate('build "say what the pull request changes"', ['pr described'])
     await reviewStarted
-    await changeWorkflow([{ op: 'change_step', step: '1.2', instruction: NEW_INSTRUCTION }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: NEW_INSTRUCTION }])
     release()
     const answer = await judged
     expect(answer.structuredContent).toMatchObject({ verdict: 'superseded' })
@@ -192,11 +192,11 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
   it('withdraws a Drillmaster hand-in made before the new version, though the step did not change', async () => {
     const dir = '/projects/withdraw-before'
     const { gate, changeWorkflow, item, holdGateReviews } = await project(dir, drillmasterAt12(), { gate: [{ accepted: true, rule: null, why: 'Fine.' }] })
-    await gate('1.1', ['test 1.1'])
+    await gate('build "run the tests"', ['test green'])
     const { reviewStarted, release } = holdGateReviews()
-    const judged = gate('1.2', ['pr 1.1'])
+    const judged = gate('build "say what the pull request changes"', ['pr described'])
     await reviewStarted
-    await changeWorkflow([{ op: 'change_stage', stage: '2', purpose: 'Owner accepts the change, with the PR open' }])
+    await changeWorkflow([{ op: 'change_stage', stage: 'review', purpose: 'Owner accepts the change, with the PR open' }])
     release()
     expect((await judged).structuredContent).toMatchObject({ verdict: 'superseded' })
     expect(await item()).toMatchObject({ workflow_version: '3.1.0', stage: 1, step: 2, withdrawn: { kind: 'gate', why: 'update' } })
@@ -204,10 +204,10 @@ describe('an upgrade resets the active step (round 33, T3)', () => {
 
   it('gives no effect to an old verdict when Agent hands the same step in again during the review', async () => {
     const dir = '/projects/again-during'
-    const { app, gate, item, holdGateReviews, ports } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr 1.1', why: 'The first PR text says nothing.' }] })
-    await gate('1.1', ['test 1.1'])
+    const { app, gate, item, holdGateReviews, ports } = await project(dir, drillmasterAt12(), { gate: [{ accepted: false, rule: 'pr described', why: 'The first PR text says nothing.' }] })
+    await gate('build "run the tests"', ['test green'])
     const { reviewStarted, release } = holdGateReviews()
-    const first = gate('1.2', ['pr 1.1'], 'first text')
+    const first = gate('build "say what the pull request changes"', ['pr described'], 'first text')
     await reviewStarted
     // The same step handed in again while the first review runs: the item then waits for the second.
     const state = await app.state(dir)
@@ -226,9 +226,9 @@ describe('an upgrade on the pages (round 33, D17, T13)', () => {
   it('shows a step the new version added before the item as not done, and the upgrade in the timeline', async () => {
     const dir = '/projects/upgrade-pages'
     const { app, workItemId, gate, changeWorkflow } = await project(dir, WORKFLOW_3)
-    await gate('1.1', ['test 1.1'])
-    await gate('1.2', ['pr 1.1'])
-    const { workflow_version: version } = await changeWorkflow([{ op: 'add_step', stage: '1', after: '0', step: emailStep }])
+    await gate('build "run the tests"', ['test green'])
+    await gate('build "say what the pull request changes"', ['pr described'])
+    const { workflow_version: version } = await changeWorkflow([{ op: 'add_step', stage: 'build', after: '0', step: emailStep }])
     const events = await app.events(dir)
     const page = workItemPageView(events, workItemId)!
     expect(page.workflow_version).toBe(version)
@@ -238,8 +238,8 @@ describe('an upgrade on the pages (round 33, D17, T13)', () => {
       ['passed', null],
       ['passed', null],
     ])
-    const itemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId) as unknown as WorkItemTimelineEvent[]
+    const itemEvents = workItemView(events, workItemId)!.timeline as unknown as WorkItemTimelineEvent[]
     const upgrade = buildTimeline(itemEvents).entries.find((entry) => entry.type === 'work_item_updated')!
-    expect(upgrade).toMatchObject({ badge: 'upgraded', category: 'lifecycle', summary: `Moved to workflow v${version} from v3.0.0, at step 2.1` })
+    expect(upgrade).toMatchObject({ badge: 'upgraded', category: 'lifecycle', summary: `Moved to workflow v${version} from v3.0.0, at step review "Owner approves"` })
   })
 })

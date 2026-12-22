@@ -354,27 +354,28 @@ if (staged) {
   const latestWorkflow = [...events].reverse().find((event) => event.type === 'workflow_changed')?.workflow
   const baseVersion = latestWorkflow?.version ?? '3.0.0'
   const at = new Date().toISOString()
+  // The staged edits are in the form of this version; the recorded run stays as it was written, and is converted.
+  const drillmaster_version = JSON.parse(readFileSync(path.join(SERVER_DIR, 'package.json'), 'utf8')).version
   events.push(
     {
       id: 'demo_stage_1',
       at,
+      drillmaster_version,
       type: 'change_staged',
       base: null,
       edit: 'add',
       on_version: baseVersion,
       change: 'run lint and typecheck before tests',
       purpose: 'Catch syntax and type errors in `src/` before running the full test suite.',
-      open_items: 'go_through',
       ops: [
         {
           op: 'add_step',
-          stage: '3',
+          stage: 'build',
           after: '0',
           step: {
             name: 'lint and typecheck',
             instruction: 'Run `npm run typecheck` and fix every warning before editing tests.\n\n- Report any type error you found.\n- Do not suppress errors with `any`.',
             gate: 'self',
-            rules: [],
             report: ['typecheck output'],
           },
         },
@@ -383,44 +384,44 @@ if (staged) {
     {
       id: 'demo_stage_2',
       at,
+      drillmaster_version,
       type: 'change_staged',
       base: 'demo_stage_1',
       edit: 'add',
       on_version: baseVersion,
       change: 'check edge inputs when reproducing bugs',
-      purpose: 'Non-number inputs like `null` or `"2.5"` slipped past step 3.1.',
-      open_items: 'redo',
+      purpose: 'Non-number inputs like `null` or `"2.5"` slipped past step build "reproduce the bug with a failing test".',
       ops: [
         {
           op: 'change_step',
-          step: '3.2',
+          step: 'build "reproduce the bug with a failing test"',
           instruction:
-            'Write a failing test that reproduces the bug **and** probes at least one edge input (`null`, `0`, or negative values).\n\n1. Run `npm test` and confirm it fails for the reported cause.\n2. Keep the failing output in your gate report.',
+            'Write a failing test that reproduces the bug **and** probes at least one edge input (`null`, `0`, or negative values). Follow {{rule test 1.2}}.\n\n1. Run `npm test` and confirm it fails for the reported cause.\n2. Keep the failing output in your gate report.',
         },
       ],
     },
     {
       id: 'demo_stage_3',
       at,
+      drillmaster_version,
       type: 'change_staged',
       base: 'demo_stage_2',
       edit: 'add',
       on_version: baseVersion,
       change: 'drop redundant manual docs step',
       purpose: 'Documentation checks are now covered during review.',
-      open_items: 'go_through',
-      ops: [{ op: 'remove_step', step: '3.4' }],
+      ops: [{ op: 'remove_step', step: 'build "document it for users"' }],
     },
     {
       id: 'demo_stage_4',
       at,
+      drillmaster_version,
       type: 'change_staged',
       base: 'demo_stage_3',
       edit: 'add',
       on_version: baseVersion,
       change: 'verify edge-case coverage during review and track rework',
       purpose: 'Review should explicitly check edge-case tests, and we should measure rework separately.',
-      open_items: 'go_through',
       ops: [
         {
           op: 'change_rule',
@@ -448,11 +449,12 @@ if (staged) {
     {
       id: 'demo_hand_in_1',
       at,
+      drillmaster_version,
       type: 'stage_handed_in',
       base: 'demo_stage_4',
       hand_in: 1,
       review:
-        'Checked all four staged edits against workflow `3.0.0`.\n\n- **Low risk**: `lint and typecheck` runs fast and catches broken imports before test runs.\n- **Stronger bug reproduction**: probing edge inputs directly addresses the `#8` `formatMoney` finding.\n- **Watch out**: removing `document it for users` shifts README checks onto `4.4 have the change reviewed`.\n- **Measures**: clarifying `policy friction` and adding `rework` makes post-review bouncebacks visible.',
+        'Checked all four staged edits against workflow `3.0.0`.\n\n- **Low risk**: `lint and typecheck` runs fast and catches broken imports before test runs.\n- **Stronger bug reproduction**: probing edge inputs directly addresses the `#8` `formatMoney` finding.\n- **Watch out**: removing `document it for users` shifts README checks onto `test "have the change reviewed"`.\n- **Measures**: clarifying `policy friction` and adding `rework` makes post-review bouncebacks visible.',
     },
   )
 }

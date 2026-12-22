@@ -10,6 +10,7 @@ import { compareVersions } from '../../src/core/versions.js'
 import { DotDrillmasterResolver, projectKey } from '../../src/adapters/projects.js'
 import { projectServerInfoFile } from '../../src/projectLocator.js'
 import { VERSION } from '../../src/version.js'
+import { testWorkflow } from '../helpers.js'
 import { checkRun, type RunFacts } from './assertions.js'
 import { claudeTurn } from './claude.js'
 import { defaultAnswers, listenForOwnerQuestions, OWNER_PERMISSION_TOOL, ownerMcpConfig, type AskedQuestion, type OwnerAnswers } from './ownerAnswers.js'
@@ -77,7 +78,7 @@ function seedWorkflow(home: string, project: string, scenario: Scenario, drillma
   writeFileSync(path.join(project, '.drillmaster'), JSON.stringify({ drillmaster_repository: place.url, folder: place.folder }, null, 2) + '\n')
   const projectFolder = path.join(home, 'projects', projectKey(place))
   mkdirSync(projectFolder, { recursive: true })
-  const workflow = { ...scenario.seed_workflow, objective: { text: scenario.objective, measures: scenario.measures } }
+  const workflow = testWorkflow({ ...scenario.seed_workflow, objective: { text: scenario.objective, measures: scenario.measures } })
   const init = { id: 'ev_seed', at: new Date().toISOString(), drillmaster_version: VERSION, type: 'project_initialized', dir: project, workflow }
   writeFileSync(path.join(projectFolder, 'events.jsonl'), JSON.stringify(init) + '\n')
 }

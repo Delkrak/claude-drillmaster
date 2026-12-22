@@ -48,7 +48,7 @@ describe("the retrospective's questions, answered with query_logs", () => {
   })
 
   it('R4: what Agent handed in before a rejection: the self check and evidence', () => {
-    const handIns = ask({ kinds: ['gate_submitted'], items: [log.items.gated.key], steps: ['1.1'] }).records
+    const handIns = ask({ kinds: ['gate_submitted'], items: [log.items.gated.key], steps: ['build "reproduce the bug"'] }).records
     expect(handIns.some((record) => (record.self_check as { evidence: string }[]).some((check) => check.evidence === '2 tests red'))).toBe(true)
   })
 

@@ -24,7 +24,7 @@ describe('the changes page', () => {
     // Its experiment's purpose went with the experiments: a change made outside a staged change has none (issue #66).
     expect(failingTest).toMatchObject({ from_version: '2.0.0', change: expect.stringContaining('quote the failing test output'), purpose: null })
     expect(handOver!.edits).toEqual([
-      { what: 'new', kind: 'step', ref: 'step 5.1', name: 'hand the work item over to Owner', was: null },
+      { what: 'new', kind: 'step', ref: 'step "hand over" "hand the work item over to Owner"', name: 'hand the work item over to Owner', was: null },
       { what: 'new', kind: 'rule', ref: 'rule handover 1.1', name: expect.stringContaining('the delivery summary restates'), was: null },
     ])
   })
@@ -70,14 +70,15 @@ describe('the changes page', () => {
     ])
   })
 
-  it('names a step that moved, and a step or rule that went away', () => {
+  it('names a step that moved among those still there, and a step or rule that went away', () => {
     const [build, review] = WORKFLOW_3.stages
     const moved = { ...WORKFLOW_3, stages: [{ ...build!, steps: [{ ...build!.steps[1]!, n: 1 }] }, review!], policies: WORKFLOW_3.policies.slice(1) }
     expect(workflowEdits(WORKFLOW_3, moved)).toEqual([
-      { what: 'moved', kind: 'step', ref: 'step 1.1', name: 'say what the pull request changes', was: 'step 1.2' },
-      { what: 'removed', kind: 'step', ref: 'step 1.1', name: 'run the tests', was: null },
-      { what: 'removed', kind: 'rule', ref: 'rule test 1.1', name: 'the tests run green before a PR', was: null },
+      { what: 'removed', kind: 'step', ref: 'step build "run the tests"', name: 'run the tests', was: null },
+      { what: 'removed', kind: 'rule', ref: 'rule test green', name: 'the tests run green before a PR', was: null },
     ])
+    const turned = { ...WORKFLOW_3, stages: [{ ...build!, steps: [{ ...build!.steps[1]!, n: 1 }, { ...build!.steps[0]!, n: 2 }] }, review!] }
+    expect(workflowEdits(WORKFLOW_3, turned)).toEqual([expect.objectContaining({ what: 'moved', kind: 'step', was: null })])
   })
 
   it("names the project's own key pattern when a version sets, changes or removes it (issue #39)", () => {

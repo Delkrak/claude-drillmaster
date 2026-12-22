@@ -74,13 +74,13 @@ describe("a workflow version's scoreboard (issue #66)", () => {
     const [one, , three] = scoreboardsOf(history())
     expect(one!.steps).toEqual(
       expect.arrayContaining([
-        { step: `1.1 ${testsStep!.name}`, rejections: 1, occurrences: { 'policy friction': 1 } },
+        { step: `build "${testsStep!.name}"`, rejections: 1, occurrences: { 'policy friction': 1 } },
         { step: STEP_NOT_RECORDED, rejections: 1, occurrences: {} },
       ]),
     )
     expect(three!.steps).toEqual(
       expect.arrayContaining([
-        { step: `1.1 ${testsStep!.name}`, rejections: 0, occurrences: { 'policy friction': 1 } },
+        { step: `build "${testsStep!.name}"`, rejections: 0, occurrences: { 'policy friction': 1 } },
         { step: NO_STEP_COVERS_IT, rejections: 0, occurrences: { 'policy friction': 1 } },
       ]),
     )

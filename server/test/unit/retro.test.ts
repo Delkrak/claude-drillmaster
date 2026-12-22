@@ -1,20 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems, TOKEN_MEASURES, TOKENS_LEFT_OUT } from '../../src/core/measures.js'
-import { applyWorkflowOps, InvalidChange, levelOfOps, readStageReviewAnswer, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
+import { applyWorkflowOps, InvalidChange, levelOfOp, readStageReviewAnswer, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero, WorkflowDocument as WorkflowSchema } from '../../src/core/workflow.js'
-import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
+import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const w0 = workflowZero(OBJECTIVE as never)
 const sequentialGuids = () => {
   let made = 0
   return () => `guid-${++made}`
 }
-const testStep = { name: 'run the tests', instruction: 'Run npm test.', gate: 'self' as const, rules: ['test 1.1'], report: ['test result'] }
-const testRule = { id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }
+const testStep = { name: 'run the tests', instruction: 'Run npm test. Follow {{rule test green}}.', gate: 'self' as const, report: ['test result'] }
+const testRule = { name: 'green', rule: 'the tests run green before a PR', verified_by: 'the test output' }
 
 /** A staged change applied as apply does: its changes in order, as one version, with no experiment (issue #66). */
 function applyPlan(current: WorkflowDocument, plan: { changes: { change: string; ops: unknown[] }[] }) {
@@ -33,15 +32,17 @@ describe('workflow operations', () => {
       sequentialGuids(),
     )
     expect(next.version).toBe('1.0.0')
-    expect(next.policies).toEqual([{ guid: 'guid-1', name: 'test', rules: [{ guid: 'guid-2', ...testRule }] }])
-    expect(next.stages).toEqual([{ guid: 'guid-3', n: 1, name: 'build', purpose: 'the change works', steps: [{ guid: 'guid-4', n: 1, ...testStep }] }])
+    expect(next.policies).toEqual([{ guid: 'guid-2', name: 'test', rules: [{ guid: 'guid-1', ...testRule }] }])
+    // The names in its text are stored as the GUID they name.
+    expect(next.stages[0]!.steps[0]!.instruction).toBe('Run npm test. Follow {{guid-1}}.')
+    expect(next.stages).toEqual([{ guid: 'guid-4', n: 1, name: 'build', purpose: 'the change works', steps: [{ guid: 'guid-3', n: 1, ...testStep, instruction: 'Run npm test. Follow {{guid-1}}.' }] }])
   })
 
   it('renumbers after inserting and removing', () => {
     const next = applyWorkflowOps(WORKFLOW_3, [
-      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [] } },
-      { op: 'remove_step', step: '1.3' },
-      { op: 'add_stage', name: 'refine', purpose: 'Owner and Agent agree', after: '0', steps: [{ name: 'write criteria', instruction: 'Write them.', gate: 'owner', rules: [], report: [] }] },
+      { op: 'add_step', stage: 'build', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', report: [] } },
+      { op: 'remove_step', step: 'build "say what the pull request changes"' },
+      { op: 'add_stage', name: 'refine', purpose: 'Owner and Agent agree', after: '0', steps: [{ name: 'write criteria', instruction: 'Write them.', gate: 'owner', report: [] }] },
     ])
     expect(next.stages.map((s) => [s.n, s.name, s.steps.map((x) => `${x.n}:${x.name}`)])).toEqual([
       [1, 'refine', ['1:write criteria']],
@@ -52,8 +53,8 @@ describe('workflow operations', () => {
 
   it('changes steps, rules and the objective', () => {
     const next = applyWorkflowOps(WORKFLOW_3, [
-      { op: 'change_step', step: '1.2', gate: 'drillmaster' },
-      { op: 'change_rule', rule: 'pr 1.1', verified_by: 'reading the PR' },
+      { op: 'change_step', step: 'build "say what the pull request changes"', gate: 'drillmaster' },
+      { op: 'change_rule', rule: 'pr described', verified_by: 'reading the PR' },
       { op: 'set_objective', measures: ['gate_rejections_per_item'] },
     ])
     expect(next.stages[0]!.steps[1]!.gate).toBe('drillmaster')
@@ -62,28 +63,26 @@ describe('workflow operations', () => {
   })
 
   it('refuses changes that leave the workflow invalid', () => {
-    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'remove_rule', rule: 'pr 1.1' }])).toThrow(/unknown rule/)
-    expect(() => applyWorkflowOps(w0, [{ op: 'remove_stage', stage: '1' }])).toThrow(InvalidChange)
-    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'add_step', stage: '1', after: '2.1', step: testStep }])).toThrow(/not in stage 1/)
-    expect(() => applyWorkflowOps(w0, [{ op: 'add_stage', name: 'b', purpose: 'p', steps: [{ ...testStep }] }])).toThrow(/unknown rule/)
+    expect(() => applyWorkflowOps(w0, [{ op: 'remove_stage', stage: 'build' }])).toThrow(InvalidChange)
+    expect(() => applyWorkflowOps(WORKFLOW_3, [{ op: 'add_step', stage: 'build', after: 'review "Owner approves"', step: testStep }])).toThrow(/not in stage "?build/)
   })
 
   it('keeps the GUIDs of what it changes; a label renamed is renamed in every if, and refuses removal while an if names it', () => {
     const withLarge = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_label', label: { name: 'large', description: 'It touches several files.' } }], sequentialGuids())
     expect(withLarge.labels).toEqual([{ guid: 'guid-1', name: 'large', description: 'It touches several files.' }])
     const next = applyWorkflowOps(withLarge, [
-      { op: 'add_step', stage: '1', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', rules: [], report: [], if: 'large' } },
-      { op: 'change_step', step: 'step 1.3', name: 'describe the pull request' },
+      { op: 'add_step', stage: 'build', after: '0', step: { name: 'read the issue', instruction: 'Read it.', gate: 'self', report: [], if: 'large' } },
+      { op: 'change_step', step: 'step build "say what the pull request changes"', name: 'describe the pull request' },
       { op: 'change_label', label: 'large', name: 'big' },
     ])
     expect(next.stages[0]!.steps[2]).toMatchObject({ name: 'describe the pull request', guid: WORKFLOW_3.stages[0]!.steps[1]!.guid })
     expect([next.labels[0], next.stages[0]!.steps[0]!.if]).toEqual([{ guid: 'guid-1', name: 'big', description: 'It touches several files.' }, 'big'])
-    expect(() => applyWorkflowOps(next, [{ op: 'remove_label', label: 'big' }])).toThrow(/Label "big" is named in the if of step 1\.1\. Change those first\./)
-    expect(applyWorkflowOps(next, [{ op: 'change_step', step: '1.1', if: '' }, { op: 'remove_label', label: 'big' }]).labels).toEqual([])
+    expect(() => applyWorkflowOps(next, [{ op: 'remove_label', label: 'big' }])).toThrow(/Label "big" is named in the if of step build "read the issue"\. Change those first\./)
+    expect(applyWorkflowOps(next, [{ op: 'change_step', step: 'build "read the issue"', if: '' }, { op: 'remove_label', label: 'big' }]).labels).toEqual([])
   })
 
   it('takes no operation in a form that is gone (round 34, D4)', () => {
-    for (const op of [{ op: 'add_input', input: {} }, { op: 'change_step', stage: 1, step: 2, gate: 'drillmaster' }, { op: 'remove_metric', name: 'size' }, { op: 'change_rule', ref: 'pr 1.1', rule: 'reworded' }]) expect(WorkflowOp.safeParse(op).success, op.op).toBe(false)
+    for (const op of [{ op: 'add_input', input: {} }, { op: 'change_step', stage: 1, step: 2, gate: 'drillmaster' }, { op: 'remove_metric', name: 'size' }, { op: 'change_rule', ref: 'pr described', rule: 'reworded' }]) expect(WorkflowOp.safeParse(op).success, op.op).toBe(false)
   })
 
   it('reads an old name of a measure in the objective as its name now', () => {
@@ -92,7 +91,7 @@ describe('workflow operations', () => {
 
   it('fills in where a label came from, in a document stored before labels kept that', () => {
     const size = { name: 'size', options: [{ value: 's', description: 'Small.' }, { value: 'l', description: 'large' }], instruction: 'How big is it?' }
-    const withSize = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [size] })
+    const withSize = testWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [size] })
     expect(withSize.labels.map((label) => [label.name, label.description, label.from_input?.option])).toEqual([
       ['s', 'Small. How big is it? One of: s, l.', 's'],
       ['l', 'large. How big is it? One of: s, l.', 'l'],
@@ -103,8 +102,8 @@ describe('workflow operations', () => {
     expect(WorkflowSchema.safeParse(stored).success).toBe(true)
     // After the version that kept it, from that version; with none, from its description.
     const origins = withSize.labels.map((label) => label.from_input)
-    expect(migrateWorkflow(stored, withSize).labels.map((label) => label.from_input)).toEqual(origins)
-    expect(migrateWorkflow(stored).labels.map((label) => label.from_input)).toEqual(origins)
+    expect(testWorkflow(stored, withSize).labels.map((label) => label.from_input)).toEqual(origins)
+    expect(testWorkflow(stored).labels.map((label) => label.from_input)).toEqual(origins)
   })
 })
 
@@ -123,7 +122,7 @@ describe('applying a plan', () => {
 
   it('ends the experiments an old workflow still runs, and reads end_experiment as nothing to do', () => {
     const running = { ...WORKFLOW_3, experiments: [{ ...EXPERIMENT_1, id: 4 }] }
-    expect(applyWorkflowOps(running, [{ op: 'change_stage', stage: '1', purpose: 'it works' }]).experiments).toEqual([])
+    expect(applyWorkflowOps(running, [{ op: 'change_stage', stage: 'build', purpose: 'it works' }]).experiments).toEqual([])
     const ended = applyPlan(running, { changes: [{ change: 'keep experiment 4', ops: [{ op: 'end_experiment', id: 4, outcome: 'kept' }] }] })
     expect(ended).toMatchObject({ level: 'patch', workflow: { version: '3.0.1', experiments: [] } })
     expect(applyWorkflowOps(WORKFLOW_3, [{ op: 'end_experiment', id: 9, outcome: 'kept' }]).experiments).toEqual([])
@@ -143,12 +142,11 @@ describe("reading Drillmaster's review of a staged change", () => {
   })
 
   it('sets the version level from what changes', () => {
-    expect(levelOfOps([{ op: 'add_step', stage: '1', step: { ...testStep } }])).toBe('major')
-    expect(levelOfOps([{ op: 'change_step', step: '1.1', rules: [] }])).toBe('major')
-    expect(levelOfOps([{ op: 'change_step', step: '1.1', instruction: 'Run it twice.' }])).toBe('minor')
-    expect(levelOfOps([{ op: 'change_rule', rule: 'pr 1.1', text: 'reworded' }])).toBe('minor')
-    expect(levelOfOps([{ op: 'end_experiment', id: 1, outcome: 'kept' }])).toBe('patch')
-    expect(applyWorkflowOps(WORKFLOW_3, [{ op: 'change_stage', stage: '1', purpose: 'it works' }]).version).toBe('3.1.0')
+    expect(levelOfOp({ op: 'add_step', stage: 'build', step: { ...testStep } })).toBe('major')
+    expect(levelOfOp({ op: 'change_step', step: 'build "run the tests"', instruction: 'Run it twice.' })).toBe('minor')
+    expect(levelOfOp({ op: 'change_rule', rule: 'pr described', text: 'reworded' })).toBe('minor')
+    expect(levelOfOp({ op: 'end_experiment', id: 1, outcome: 'kept' })).toBe('patch')
+    expect(applyWorkflowOps(WORKFLOW_3, [{ op: 'change_stage', stage: 'build', purpose: 'it works' }]).version).toBe('3.1.0')
   })
 })
 
@@ -200,7 +198,7 @@ describe('the measures a retrospective defines', () => {
   it('adds, changes and removes a measure, as a patch', () => {
     const added = applyWorkflowOps(w0, [{ op: 'add_measure', measure: policyFriction }])
     expect(added).toMatchObject({ version: '0.0.1', measures: [policyFriction] })
-    expect(levelOfOps([{ op: 'add_measure', measure: policyFriction }])).toBe('patch')
+    expect(levelOfOp({ op: 'add_measure', measure: policyFriction })).toBe('patch')
     const changed = applyWorkflowOps(added, [{ op: 'change_measure', measure: 'policy friction', show: false }])
     expect(changed.measures).toEqual([{ ...policyFriction, show: false }])
     expect(applyWorkflowOps(changed, [{ op: 'remove_measure', measure: 'policy friction' }]).measures).toEqual([])
@@ -219,7 +217,7 @@ describe("a project's own key pattern (issue #39)", () => {
   it('sets it, changes it and removes it with "", as a patch', () => {
     const set = applyWorkflowOps(WORKFLOW_3, [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
     expect(set).toMatchObject({ version: '3.0.1', key_pattern: 'KEE-\\d+' })
-    expect(levelOfOps([{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])).toBe('patch')
+    expect(levelOfOp({ op: 'set_key_pattern', pattern: 'KEE-\\d+' })).toBe('patch')
     const plan = { changes: [{ change: 'keys are Linear keys', ops: [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }] }] }
     expect(applyPlan(WORKFLOW_3, plan)).toMatchObject({ level: 'patch', workflow: { key_pattern: 'KEE-\\d+' } })
     expect(applyWorkflowOps(set, [{ op: 'set_key_pattern', pattern: '(KEE|OPS)-\\d+' }]).key_pattern).toBe('(KEE|OPS)-\\d+')

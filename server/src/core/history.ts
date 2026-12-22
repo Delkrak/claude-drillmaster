@@ -1,6 +1,6 @@
 import type { DrillmasterEvent } from './events.js'
 import { feedbackOfEvents } from './feedback.js'
-import { refOfGuid, type RefKind } from './refs.js'
+import { readable, refOfGuid, type RefKind } from './refs.js'
 import { foldState, labelNameOf } from './state.js'
 import { canonicalJson } from './updates.js'
 import type { WorkflowDocument } from './workflow.js'
@@ -9,16 +9,17 @@ import type { WorkflowDocument } from './workflow.js'
 function definitionIn(workflow: WorkflowDocument, guid: string): { kind: RefKind; name: string; definition: unknown } | undefined {
   const ref = refOfGuid(workflow, guid)
   if (!ref) return undefined
+  const read = readable(workflow)
   const withoutPlacement = <T extends object>(component: T) => Object.fromEntries(Object.entries(component).filter(([key]) => key !== 'guid' && key !== 'n' && key !== 'steps'))
   switch (ref.kind) {
     case 'stage':
-      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.stages.find((stage) => stage.guid === guid)!) }
+      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(read.stages.find((stage) => stage.guid === guid)!) }
     case 'step':
-      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.stages.flatMap((stage) => stage.steps).find((step) => step.guid === guid)!) }
+      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(read.stages.flatMap((stage) => stage.steps).find((step) => step.guid === guid)!) }
     case 'policy':
       return { kind: ref.kind, name: ref.name, definition: { name: ref.name } }
     case 'rule':
-      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.policies.flatMap((policy) => policy.rules).find((rule) => rule.guid === guid)!) }
+      return { kind: ref.kind, name: ref.name, definition: withoutPlacement(read.policies.flatMap((policy) => policy.rules).find((rule) => rule.guid === guid)!) }
     case 'capture':
       return { kind: ref.kind, name: ref.name, definition: withoutPlacement(workflow.tool_captures.find((capture) => capture.guid === guid)!) }
     default: {
@@ -27,6 +28,12 @@ function definitionIn(workflow: WorkflowDocument, guid: string): { kind: RefKind
       return { kind: ref.kind, name: ref.name, definition: label ? withoutPlacement(label) : { labels: workflow.labels.filter((candidate) => candidate.from_input?.guid === guid).map(withoutPlacement) } }
     }
   }
+}
+
+/** A stage, step or rule as the version stores it, without what only places it. */
+function storedPart(workflow: WorkflowDocument, guid: string) {
+  const part = [...workflow.stages, ...workflow.stages.flatMap((stage) => stage.steps), ...workflow.policies.flatMap((policy) => policy.rules)].find((candidate) => candidate.guid === guid)
+  return part && Object.fromEntries(Object.entries(part).filter(([key]) => key !== 'n' && key !== 'steps'))
 }
 
 export interface HistoryEntry {
@@ -53,7 +60,8 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   state.versions.forEach((workflow, index) => {
     const event = versionEvents[index]!
     const found = definitionIn(workflow, guid)
-    const json = found ? canonicalJson(found.definition) : undefined
+    // Its own fields, as stored: another part renamed changes the text shown, not this one.
+    const json = found ? canonicalJson(storedPart(workflow, guid) ?? found.definition) : undefined
     if (!found && previous === undefined) return
     kind ??= found?.kind
     const change = !found ? 'removed' : previous === undefined ? 'added' : json !== previous ? 'changed' : 'same'
@@ -63,7 +71,6 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
   })
   if (!kind) return undefined
 
-  const names = new Set(versions.map((version) => version.name).filter((name): name is string => name !== null))
   // An input with options is the labels its options became.
   const fromInputs = state.versions.flatMap((workflow) => workflow.labels.filter((label) => label.guid === guid || label.from_input?.guid === guid))
   const labelGuids = new Set(fromInputs.map((label) => label.guid))
@@ -92,7 +99,7 @@ export function componentHistory(events: readonly DrillmasterEvent[], guid: stri
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `reported: ${labelsInWords(reported, event.work_item_id)}` }]
     }
     // An Owner verdict names its step's rules without citing any of them (D34).
-    if (kind === 'rule' && event.type === 'gate_verdict' && event.by !== 'owner' && event.rule && [...names].some((name) => event.rule!.split(', ').includes(name))) {
+    if (kind === 'rule' && event.type === 'gate_verdict' && event.by !== 'owner' && event.rule?.split(', ').includes(guid)) {
       return [{ id: event.id, at: event.at, type: event.type, work_item_id: event.work_item_id, text: `${event.accepted ? 'accepted' : 'rejected'} by ${event.by}, citing it: ${event.why}` }]
     }
     return []

@@ -1,3 +1,4 @@
+import { stepRef } from './refs.js'
 import type { NewEvent } from './events.js'
 import { WORK_ITEM_ID_PATTERN } from './issueKey.js'
 import { pendingOwnerQuestions } from './questions.js'
@@ -367,12 +368,12 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
       : item?.status === 'delivered'
       ? `Your last work item, ${item.work_item_id} (${item.issue}), is delivered. What Owner asks for on it still counts on it; start new work with work_item_start, or take up one from an earlier session with work_item_resume.`
       : item
-        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work step ${item.stage}.${item.step}`}, on workflow version ${item.workflow_version}.${item.redo.length ? ` ${queueLine(workflowOfWorkItem(state, item), item)}` : ''}`
+        ? `You are on work item ${item.work_item_id} (${item.issue}), at ${item.stage === null ? 'no work stage yet' : `work ${stepRef(workflowOfWorkItem(state, item), item)}`}, on workflow version ${item.workflow_version}.${item.redo.length ? ` ${queueLine(workflowOfWorkItem(state, item), item)}` : ''}`
         : "Start every work item with the work_item_start tool, with its ticket's key (create the ticket first, or ask Owner for its key), or take up one from an earlier session with work_item_resume, and report to Drillmaster as you go. The /drillmaster:work skill shows how.",
     ...(holding ? [holding] : []),
   ]
   if (item?.pending_gate) {
-    lines.push(`The ${item.pending_gate.gate} gate of work step ${item.pending_gate.stage}.${item.pending_gate.step} is pending.`)
+    lines.push(`The ${item.pending_gate.gate} gate of work ${stepRef(workflowOfWorkItem(state, item), item.pending_gate)} is pending.`)
   }
   const ownerQuestions = pendingOwnerQuestions(state)
   if (ownerQuestions.length) {

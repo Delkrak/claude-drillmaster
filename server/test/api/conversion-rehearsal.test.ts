@@ -12,37 +12,28 @@ import { OLD_LOGS } from '../fixtures/oldLogs.js'
 import { EMPTY_POST_MORTEM, ownerDecides, seedWorkflow, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 /**
- * Round 34, T8: a rehearsal of the next release that changes the data (issue #94). Its conversion
- * renames the policies, moves each step's rules into its instruction, renames the label `ui`, and
- * adds a last stage that never applies. Only this conversion knows the old forms: nothing else in
- * Drillmaster is changed for it.
+ * Round 34, T8: a rehearsal of a later release that changes the data. Its conversion renames the
+ * policies and the label `ui`, adds a line to each instruction, and adds a last stage that never
+ * applies. Only this conversion knows the old forms: nothing else in Drillmaster is changed for it.
  */
 const newPolicy = (name: string) => (name.endsWith('-policy') ? name : `${name}-policy`)
-const LAST = 'migration (please delete)'
-const ruleOf = (workflow: WorkflowDocument | undefined, ref: string) => {
-  const [policy, id] = ref.trim().split(' ')
-  return workflow?.policies.find((candidate) => candidate.name === policy)?.rules.find((rule) => rule.id === id)
-}
+const LAST = 'a rehearsed last stage'
 const REHEARSAL: Conversion = {
   release: '9.0.0',
   workflow(raw) {
     const workflow = raw as WorkflowDocument
-    const texts = (refs: readonly string[]) => refs.map((ref) => ruleOf(workflow, ref)?.rule ?? workflow.policies.flatMap((policy) => policy.rules).find((rule) => rule.guid === ref)?.rule).filter(Boolean)
     const labels = workflow.labels.map((label) => (label.name === 'ui' ? { ...label, name: 'screen' } : label))
     const stages = workflow.stages.map((stage) => ({
       ...stage,
-      steps: stage.steps.map((step) => ({ ...step, rules: [], ...(step.if ? { if: step.if.replace(/\bui\b/g, 'screen') } : {}), instruction: [step.instruction, ...texts(step.rules).map((text) => `Rule: ${text}`)].join('\n') })),
+      steps: stage.steps.map((step) => ({ ...step, ...(step.if ? { if: step.if.replace(/\bui\b/g, 'screen') } : {}), instruction: `${step.instruction}
+Rehearsed.` })),
     }))
     const seen = stages.some((stage) => stage.name === LAST)
     const never = labels[0] && `${labels[0].name} and not ${labels[0].name}`
-    const last = { guid: guidFromSeed('rehearsal:stage'), n: stages.length + 1, name: LAST, purpose: 'to delete', ...(never ? { if: never } : {}), steps: [{ guid: guidFromSeed('rehearsal:step'), n: 1, name: 'nothing', instruction: 'Nothing.', gate: 'self' as const, rules: [], report: [] }] }
+    const last = { guid: guidFromSeed('rehearsal:stage'), n: stages.length + 1, name: LAST, purpose: 'to delete', ...(never ? { if: never } : {}), steps: [{ guid: guidFromSeed('rehearsal:step'), n: 1, name: 'nothing', instruction: 'Nothing.', gate: 'self' as const, report: [] }] }
     return { ...workflow, labels, policies: workflow.policies.map((policy) => ({ ...policy, name: newPolicy(policy.name) })), stages: seen || !never ? stages : [...stages, last] }
   },
-  event(event, versions) {
-    // A rule is found by its old name in the version before the conversion; its GUID is the same after it.
-    const guidOf = (ref: string) => ref.split(',').map((one) => ruleOf(versions.before(event.workflow_version), one)?.guid ?? one.trim()).join(', ')
-    if (event.type === 'gate_verdict' && event.rule) return { ...event, rule: guidOf(event.rule) }
-    if (event.type === 'gate_submitted') return { ...event, self_check: event.self_check.map((check) => ({ ...check, rule: guidOf(check.rule) })) }
+  event(event) {
     if (event.type === 'labels_reported') return { ...event, labels: event.labels.map((label) => (label.name === 'ui' ? { ...label, name: 'screen' } : label)) }
     return /^(change_staged|stage_)/.test(event.type) ? undefined : event
   },
@@ -110,9 +101,9 @@ describe('an open work item under the conversion', () => {
     }
     const { agent_token: token, work_item_id: id } = await ok(old, 'work_item_start', { key: '#5', title: 'export', description: 'd', labels: { ui: true } })
     const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
-    await ok(old, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
-    await ok(old, 'work_item_gate', { token, step: '1.2', self_check_report: check('pr 1.1'), text: 'described' })
-    await ok(old, 'work_item_gate', { token, step: '2.1', self_check_report: [], text: 'PR #7' })
+    await ok(old, 'work_item_gate', { token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
+    await ok(old, 'work_item_gate', { token, step: 'build "say what the pull request changes"', self_check_report: check('pr described'), text: 'described' })
+    await ok(old, 'work_item_gate', { token, step: 'review "Owner approves"', self_check_report: [], text: 'PR #7' })
     await old.idle()
 
     const now = serve(WITH_REHEARSAL)

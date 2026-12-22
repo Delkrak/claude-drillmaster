@@ -21,7 +21,7 @@ async function project() {
   const stage = (args: Record<string, unknown>) => app.callTool(DIR, 'workflow_stage', args)
   const add = async (change: string) => {
     await ownerAsksToStage(app, DIR)
-    const added = await stage({ action: 'add', change, purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: `Run npm test: ${change}.` }] })
+    const added = await stage({ action: 'add', change, purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: `Run npm test: ${change}. Follow {{rule test green}}.` }] })
     if (added.isError) throw new Error(added.content[0]?.text)
   }
   const staged = async () => (await app.state(DIR)).staged
@@ -93,7 +93,7 @@ describe('the new events in the repository (issue #66)', () => {
 
 describe('a retrospective from before 0.24 shows nowhere (issue #66)', () => {
   const at = (n: number) => `2026-12-01T10:0${n}:00Z`
-  const step = { ref: 'step 1.1', guid: testsStep!.guid }
+  const step = { ref: 'step build "run the tests"', guid: testsStep!.guid }
   const events = [
     { id: 'i', at: at(0), type: 'project_initialized', dir: DIR, workflow: WORKFLOW_3 },
     { id: 'old', at: at(1), type: 'retrospective_ran', retro_id: 'retro_1', work_items: [], findings: { should: 's', did: 'd', why: 'w', keep: [], improve: [{ refs: [step, { ref: 'tool work_item_gate', guid: null }], text: 'old finding' }] }, proposals: [] },

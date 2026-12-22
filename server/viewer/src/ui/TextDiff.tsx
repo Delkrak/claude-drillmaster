@@ -6,6 +6,7 @@ import * as stylex from '@stylexjs/stylex'
 import { Fragment } from 'react'
 import { colors, font } from '../styles/tokens.stylex'
 import { highlightString } from './HighlightText'
+import { plainRefs } from './refText'
 
 const styles = stylex.create({
   prose: {
@@ -219,7 +220,7 @@ export function TextDiff({
   highlight?: string
   testId?: string
 }) {
-  const chunks = computeTextDiff(before, after)
+  const chunks = computeTextDiff(plainRefs(before), plainRefs(after))
 
   return (
     <p {...stylex.props(styles.prose, fullWidth && styles.proseFullWidth, compact && styles.proseCompact)} data-testid={testId}>

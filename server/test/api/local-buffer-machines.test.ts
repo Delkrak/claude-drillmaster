@@ -12,7 +12,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
   it("puts on main the events another machine left out when it merged and deleted their item's branch, and doesn't bring the branch back", async () => {
     const w = await world('merged-elsewhere')
     const item = await w.start(w.app, '#1')
-    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await w.app.idle()
     const branch = `drillmaster/${item.work_item_id}`
     // What another machine saw of the branch: everything up to here.
@@ -54,8 +54,8 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     await machineB.idle()
     const a = await w.start(w.app, '#1')
     const b = await w.start(machineB, '#2', second)
-    await w.app.callTool(w.work, 'work_item_gate', { token: a.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
-    await machineB.callTool(second, 'work_item_gate', { token: b.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    await w.app.callTool(w.work, 'work_item_gate', { token: a.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
+    await machineB.callTool(second, 'work_item_gate', { token: b.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     await Promise.all([w.app.idle(), machineB.idle()])
     await w.app.hook(w.work, 'SessionStart', { session_id: 'a2', source: 'startup' })
     await machineB.hook(second, 'SessionStart', { session_id: 'b2', source: 'startup' })

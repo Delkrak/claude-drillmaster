@@ -1,6 +1,6 @@
 import type { DrillmasterEvent } from './events.js'
 import { averageMeasure, COUNTED_MEASURE_NAMES, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './measures.js'
-import { refOfGuid } from './refs.js'
+import { refOfGuid, stepName } from './refs.js'
 import { foldState } from './state.js'
 import { compareVersions, type WorkflowDocument } from './workflow.js'
 
@@ -25,7 +25,7 @@ export interface ScoreboardMeasure {
 }
 
 export interface ScoreboardStep {
-  /** "1.2 Write the tests", or STEP_NOT_RECORDED, NO_STEP_COVERS_IT or STEP_GONE. */
+  /** `build "write tests"`, or STEP_NOT_RECORDED, NO_STEP_COVERS_IT or STEP_GONE. */
   step: string
   rejections: number
   /** Judged occurrences, by measure. */
@@ -59,7 +59,7 @@ export function stepLabel(versionsNewestFirst: readonly WorkflowDocument[], work
   if (guid === STEP_NOT_RECORDED) return STEP_NOT_RECORDED
   for (const candidate of [workflow, ...versionsNewestFirst]) {
     const ref = refOfGuid(candidate, guid)
-    if (ref?.kind === 'step') return `${ref.name} ${ref.title}`
+    if (ref?.kind === 'step') return ref.name
   }
   return STEP_GONE
 }
@@ -123,6 +123,9 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
       }
     }
     const made = madeAt.get(workflow.version)
+    // In the order of the workflow; what is not a step of it comes last.
+    const order = workflow.stages.flatMap((stage) => stage.steps.map((step) => stepName(workflow, stage.n, step.n)))
+    const placeOf = (label: string) => (order.includes(label) ? order.indexOf(label) : order.length)
     return {
       version: workflow.version,
       at: made?.at ?? null,
@@ -130,7 +133,7 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
       delivered: items.map((item) => ({ work_item_id: item.work_item_id, issue: item.issue })),
       abandoned: Object.values(state.workItems).filter((item) => item.status === 'abandoned' && item.workflow_version === workflow.version).length,
       measures,
-      steps: [...steps.values()].sort((a, b) => a.step.localeCompare(b.step, undefined, { numeric: true })),
+      steps: [...steps.values()].sort((a, b) => placeOf(a.step) - placeOf(b.step) || a.step.localeCompare(b.step)),
     }
   })
 }

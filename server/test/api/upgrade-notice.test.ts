@@ -7,7 +7,7 @@ import { ownerAsksToStage, ownerDecides, reviewOf, seedWorkflow, testPorts, WORK
 
 const check = (rule: string) => [{ rule, accepted: true, evidence: 'checked' }]
 const textOf = (result: { content: { text?: string }[] }) => result.content[0]!.text ?? ''
-const NEW_INSTRUCTION = 'Write the PR description, with a line on the risk.'
+const NEW_INSTRUCTION = 'Write the PR description, with a line on the risk. Follow {{rule pr described}}.'
 
 async function project(dir: string, ports = testPorts()) {
   await seedWorkflow(ports, dir, WORKFLOW_3)
@@ -48,9 +48,9 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
   it('refuses a gate once with the notice before Agent knows the new version, and stores nothing else', async () => {
     const dir = '/projects/notice-refuse'
     const { app, gate, changeWorkflow, told } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     const before = (await app.events(dir)).length
-    const refused = await gate('1.1', ['test 1.1'])
+    const refused = await gate('build "run the tests"', ['test green'])
     expect(refused.isError).toBe(true)
     expect(textOf(refused)).toMatch(/work_item_gate is not stored/)
     expect(textOf(refused)).toMatch(/workflow 3\.0\.0 to 3\.1\.0/)
@@ -59,21 +59,21 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
     expect(after.slice(before).map((event) => event.type)).toEqual(['work_item_update_told'])
     expect(await told()).toEqual([expect.objectContaining({ version: '3.1.0' })])
     // The second call goes through.
-    expect((await gate('1.1', ['test 1.1'])).structuredContent).toMatchObject({ verdict: 'accepted', next: { stage: 1, step: 2 } })
+    expect((await gate('build "run the tests"', ['test green'])).structuredContent).toMatchObject({ verdict: 'accepted', next: { stage: 'build', step: 'build "say what the pull request changes"' } })
   })
 
   it('refuses a skip, a report and a deliver once each, before Agent knows the version', async () => {
     const dir = '/projects/notice-each-call'
     const { app, token, changeWorkflow } = await project(dir)
     const calls: [string, Record<string, unknown>][] = [
-      ['work_item_skip', { token, step: '1.1', why: 'not needed' }],
+      ['work_item_skip', { token, step: 'build "run the tests"', why: 'not needed' }],
       ['work_item_report', { token, kind: 'assumption', text: 'the CSV has a header' }],
       ['work_item_deliver', { token, post_mortem: { keep: [], change: [] } }],
     ]
     let n = 0
     for (const [tool, args] of calls) {
       n++
-      await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: `Run npm test ${n} times.` }])
+      await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: `Run npm test ${n} times. Follow {{rule test green}}.` }])
       const refused = await app.callTool(dir, tool, args)
       expect(refused.isError, tool).toBe(true)
       expect(textOf(refused), tool).toMatch(new RegExp(`${tool} is not stored`))
@@ -85,11 +85,11 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
   it('work_item_status by token gives the notice one time, with the withdrawn hand-in and the active step in full', async () => {
     const dir = '/projects/notice-status'
     const { app, token, gate, status, changeWorkflow, told, workItemId } = await project(dir)
-    await gate('1.1', ['test 1.1'])
-    await gate('1.2', ['pr 1.1'])
+    await gate('build "run the tests"', ['test green'])
+    await gate('build "say what the pull request changes"', ['pr described'])
     // An Owner gate waits at 2.1.
-    await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })
-    await changeWorkflow([{ op: 'change_step', step: '2.1', instruction: 'Ask Owner to review the PR and the risk.' }])
+    await app.callTool(dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #7' })
+    await changeWorkflow([{ op: 'change_step', step: 'review "Owner approves"', instruction: 'Ask Owner to review the PR and the risk. Follow {{rule pr described}}.' }])
     // By key, another session reads it without the notice, and Agent is still not told.
     const byKey = (await app.callTool(dir, 'work_item_status', { work_item_id: workItemId })).structuredContent as Record<string, unknown>
     expect(byKey).not.toHaveProperty('upgrade_notice')
@@ -98,25 +98,25 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
     expect(first.upgrade_notice).toMatchObject({
       from_version: '3.0.0',
       to_version: '3.1.0',
-      withdrawn: { kind: 'gate', stage: 2, step: 1, why: 'update' },
+      withdrawn: { kind: 'gate', stage: 'review', step: 'review "Owner approves"', why: 'update' },
       advice: [],
     })
     const notice = first.upgrade_notice as { active_step: string; text: string }
     expect(notice.active_step).toContain('Ask Owner to review the PR and the risk.')
-    expect(notice.text).toMatch(/hand-in of step 2\.1 was withdrawn/)
+    expect(notice.text).toMatch(/hand-in of step review "Owner approves" was withdrawn/)
     expect(await told()).toHaveLength(1)
     expect(await status()).not.toHaveProperty('upgrade_notice')
     expect(await told()).toHaveLength(1)
     // Told, a hand-in goes through.
-    expect((await app.callTool(dir, 'work_item_gate', { token, step: '2.1', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
+    expect((await app.callTool(dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #7' })).structuredContent).toMatchObject({ verdict: 'pending', gate: 'owner' })
   })
 
   it('gives the advice of each version between, in order, in one notice', async () => {
     const dir = '/projects/notice-advice-order'
     const { changeWorkflow, status } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }], 'Redo 1.1 when the tests ran once only.')
-    await changeWorkflow([{ op: 'change_step', step: '1.2', instruction: NEW_INSTRUCTION }])
-    await changeWorkflow([{ op: 'change_step', step: '2.1', instruction: 'Ask Owner to review it.' }], 'Redo 1.2 when the PR has no risk line.')
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }], 'Redo 1.1 when the tests ran once only.')
+    await changeWorkflow([{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: NEW_INSTRUCTION }])
+    await changeWorkflow([{ op: 'change_step', step: 'review "Owner approves"', instruction: 'Ask Owner to review it. Follow {{rule pr described}}.' }], 'Redo 1.2 when the PR has no risk line.')
     const notice = (await status()).upgrade_notice as { from_version: string; to_version: string; advice: unknown[]; text: string }
     expect(notice).toMatchObject({ from_version: '3.0.0', to_version: '3.3.0' })
     expect(notice.advice).toEqual([
@@ -129,27 +129,27 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
   it('a restart changes nothing: the notice and the refusal do not come again', async () => {
     const dir = '/projects/notice-restart'
     const { ports, token, changeWorkflow, status } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     expect(await status()).toHaveProperty('upgrade_notice')
     const restarted = new Drillmaster(ports)
     const again = withApp(restarted, ports, dir, token)
     expect(await again.status()).not.toHaveProperty('upgrade_notice')
-    expect((await again.gate('1.1', ['test 1.1'])).structuredContent).toMatchObject({ verdict: 'accepted' })
+    expect((await again.gate('build "run the tests"', ['test green'])).structuredContent).toMatchObject({ verdict: 'accepted' })
   })
 
   it('a restart before the notice still gives it one time', async () => {
     const dir = '/projects/notice-restart-before'
     const { ports, token, changeWorkflow } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     const restarted = withApp(new Drillmaster(ports), ports, dir, token)
-    expect(textOf(await restarted.gate('1.1', ['test 1.1']))).toMatch(/work_item_gate is not stored/)
+    expect(textOf(await restarted.gate('build "run the tests"', ['test green']))).toMatch(/work_item_gate is not stored/)
     expect(await restarted.status()).not.toHaveProperty('upgrade_notice')
   })
 
   it('apply gives the notice for the work item of its own session', async () => {
     const dir = '/projects/notice-apply'
     const { changeWorkflow, status, told } = await project(dir)
-    const applied = await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }], 'Nothing to redo.', true)
+    const applied = await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }], 'Nothing to redo.', true)
     expect(applied.upgrade_notice).toMatchObject({ from_version: '3.0.0', to_version: '3.1.0', advice: [{ version: '3.1.0', advice: 'Nothing to redo.' }] })
     expect(await told()).toHaveLength(1)
     expect(await status()).not.toHaveProperty('upgrade_notice')
@@ -158,7 +158,7 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
   it('apply in a session that holds no item gives no notice', async () => {
     const dir = '/projects/notice-apply-other'
     const { changeWorkflow, told } = await project(dir)
-    const applied = await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    const applied = await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     expect(applied).not.toHaveProperty('upgrade_notice')
     expect(await told()).toEqual([])
   })
@@ -167,7 +167,7 @@ describe('the upgrade notice (round 33, D5, T4)', () => {
     const dir = '/projects/notice-resume'
     const { app, token, workItemId, changeWorkflow } = await project(dir)
     await app.callTool(dir, 'work_item_stop', { token, why: 'Owner needs me elsewhere' })
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     const resumed = await app.callTool(dir, 'work_item_resume', { work_item_id: workItemId })
     const newToken = (resumed.structuredContent as { agent_token: string }).agent_token
     expect((await app.state(dir)).workItems[workItemId]).toMatchObject({ workflow_version: '3.1.0', told_version: '3.1.0' })
@@ -182,7 +182,7 @@ describe('the upgrade line of the hooks (round 33, D5, T4)', () => {
     const prompt = () => app.hook(dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'go on' })
     const toolDone = (payload: Record<string, unknown> = {}) => app.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'ls' }, tool_response: { stdout: '' }, ...payload })
     expect(context(await prompt())).not.toMatch(/The workflow is now/)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     // A subagent's call never gets it.
     expect(context(await toolDone({ agent_id: 'agent_1', agent_type: 'general-purpose' }))).toBe('')
     expect(context(await toolDone())).toBe('Drillmaster: The workflow is now 3.1.0. Call work_item_status.')
@@ -191,7 +191,7 @@ describe('the upgrade line of the hooks (round 33, D5, T4)', () => {
     // The line does not tell Agent: the notice still comes.
     expect((await app.state(dir)).workItems[Object.keys((await app.state(dir)).workItems)[0]!]!.told_version).toBe('3.0.0')
     // A newer version: the line comes again, here on a prompt.
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test three times.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test three times. Follow {{rule test green}}.' }])
     expect(context(await prompt())).toMatch(/Drillmaster: The workflow is now 3\.2\.0\. Call work_item_status\./)
     expect(context(await toolDone())).toBe('')
   })
@@ -199,7 +199,7 @@ describe('the upgrade line of the hooks (round 33, D5, T4)', () => {
   it('does not come to a session without an item, nor after Agent got the notice', async () => {
     const dir = '/projects/notice-hook-none'
     const { app, changeWorkflow, status, context } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     expect(context(await app.hook(dir, 'PostToolUse', { session_id: 's2', tool_name: 'Bash', tool_input: {}, tool_response: { stdout: '' } }))).toBe('')
     expect(context(await app.hook(dir, 'UserPromptSubmit', { session_id: 's2', prompt: 'hello' }))).not.toMatch(/The workflow is now/)
     await status()
@@ -209,7 +209,7 @@ describe('the upgrade line of the hooks (round 33, D5, T4)', () => {
   it('can come one time more after a restart, as it is kept in memory only', async () => {
     const dir = '/projects/notice-hook-restart'
     const { app, ports, changeWorkflow, context } = await project(dir)
-    await changeWorkflow([{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }])
+    await changeWorkflow([{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }])
     const toolDone = (on: Drillmaster) => on.hook(dir, 'PostToolUse', { session_id: 's1', tool_name: 'Bash', tool_input: {}, tool_response: { stdout: '' } })
     expect(context(await toolDone(app))).toMatch(/3\.1\.0/)
     const restarted = new Drillmaster(ports)
@@ -225,7 +225,7 @@ describe('the redo advice of a version (round 33, D7, T12)', () => {
     const refused = await app.callTool(dir, 'workflow_stage', { action: 'advice', text: 'x' })
     expect(textOf(refused)).toMatch(/Nothing is staged: the redo advice goes with the staged change/)
     await ownerAsksToStage(app, dir)
-    await stage({ action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] })
+    await stage({ action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }] })
     ports.reviewer.enqueue('stage_review', reviewOf())
     await stage({ action: 'hand_in' })
     expect((await app.state(dir)).staged!.hand_in).not.toBeNull()
@@ -242,7 +242,7 @@ describe('the redo advice of a version (round 33, D7, T12)', () => {
     const { app, ports, stage, status, workItemId } = await project(dir)
     const ADVICE = 'Redo 1.1 when the tests ran once only.'
     await ownerAsksToStage(app, dir)
-    await stage({ action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'change_step', step: '1.1', instruction: 'Run npm test twice.' }] })
+    await stage({ action: 'add', change: 'c', purpose: 'p', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice. Follow {{rule test green}}.' }] })
     await stage({ action: 'advice', text: ADVICE })
     ports.reviewer.enqueue('stage_review', reviewOf())
     const handedIn = await stage({ action: 'hand_in' })

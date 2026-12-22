@@ -21,7 +21,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     for (let i = 0; i < 4; i++) await w.app.hook(w.work, 'PreToolUse', { session_id: 's1', tool_name: 'Bash', tool_use_id: `tu_${i}`, tool_input: { command: 'ls' } })
     expect((await w.buffer()).some((event) => event.type === 'work_trace')).toBe(true)
 
-    const gate = await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green' })
+    const gate = await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green' })
     expect(gate.isError, textOf(gate)).toBeUndefined()
     await w.app.idle()
     const onRemote = remoteIds(w.remote)
@@ -29,7 +29,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     expect(afterStage.filter((event) => onRemote.has(event.id))).toEqual([])
     for (const event of await w.app.events(w.work)) expect(onRemote.has(event.id) || afterStage.some((kept) => kept.id === event.id), `${event.type} ${event.id}`).toBe(true)
 
-    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '2.1', self_check_report: [], text: 'tagged' })
+    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'ship "tag it"', self_check_report: [], text: 'tagged' })
     const delivered = await w.app.callTool(w.work, 'work_item_deliver', { token: item.agent_token, post_mortem: postMortem })
     expect(delivered.isError, textOf(delivered)).toBeUndefined()
     await w.app.idle()
@@ -47,7 +47,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     const w = await world('artifacts')
     const item = await w.start(w.app, '#1')
     await writeFile(path.join(w.work, 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]))
-    const gate = await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '1.1', self_check_report: check('test 1.1'), text: 'green', artifacts: ['shot.png'] })
+    const gate = await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green', artifacts: ['shot.png'] })
     expect(gate.isError, textOf(gate)).toBeUndefined()
     await w.app.idle()
     const handIn = (await w.app.events(w.work)).find((event) => event.type === 'gate_submitted' && event.artifacts?.length)!
@@ -56,7 +56,7 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     expect(existsSync(path.join(w.projectDir(), 'artifacts', item.work_item_id))).toBe(false)
     expect((await w.app.artifact(w.key, item.work_item_id, name)).bytes).toEqual(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]))
     // The next publish keeps the artifact on the item's branch, and its merge puts it on main.
-    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: '2.1', self_check_report: [], text: 'tagged' })
+    await w.app.callTool(w.work, 'work_item_gate', { token: item.agent_token, step: 'ship "tag it"', self_check_report: [], text: 'tagged' })
     await w.app.callTool(w.work, 'work_item_deliver', { token: item.agent_token, post_mortem: postMortem })
     await w.app.idle()
     expect(git(w.remote, 'cat-file', '-s', `main:shop/items/${item.work_item_id}/artifacts/${name}`)).toBe('10')

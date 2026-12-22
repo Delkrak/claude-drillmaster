@@ -4,8 +4,8 @@ import { averageMeasure, measureDeliveredItems, TOKEN_MEASURES, TOKENS_LEFT_OUT,
 import { scoreboardsOf } from '../../src/core/scoreboards.js'
 import type { ItemTokens } from '../../src/core/tokenBooking.js'
 import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { WorkflowDocument } from '../../src/core/workflow.js'
+import { testWorkflow } from '../helpers.js'
 
 const bucket = (model: string, counts: Partial<UsageBucket>): UsageBucket => ({ model, speed: 'standard', ...zeroTokens(), replies: 1, ...counts })
 const tokens = (partial: Partial<ItemTokens>): ItemTokens => ({ agent: [], agentAfterClosing: [], drillmaster: [], drillmasterCalls: 0, drillmasterUnknownAttempts: 0, agentRead: true, atSteps: new Map(), atRedo: new Map(), atLastStep: [], atNoStep: [], stepsUnknown: false, ...partial })
@@ -45,14 +45,14 @@ describe('the token measures of a work item (issue #69)', () => {
 
   it('are counted measures, so a workflow cannot define one', () => {
     for (const name of TOKEN_MEASURES) {
-      const workflow = { ...migrateWorkflow({ version: '1.0.0', objective: { text: 'x', measures: [] }, stages: [], policies: [], inputs: [], experiments: [] }), measures: [{ name, short: 'TK', color: 'orange', definition: 'tokens', show: true }] }
+      const workflow = { ...testWorkflow({ version: '1.0.0', objective: { text: 'x', measures: [] }, stages: [], policies: [], inputs: [], experiments: [] }), measures: [{ name, short: 'TK', color: 'orange', definition: 'tokens', show: true }] }
       expect(JSON.stringify(WorkflowDocument.safeParse(workflow).error?.issues)).toContain(`measure \\"${name}\\" is one Drillmaster counts`)
     }
   })
 
   it('on the scoreboard, say how many items each reason left out', () => {
     const at = (minute: number) => `2026-12-17T10:${String(minute).padStart(2, '0')}:00.000Z`
-    const workflow = migrateWorkflow({ version: '1.0.0', objective: { text: 'x', measures: [] }, stages: [], policies: [], inputs: [], experiments: [] })
+    const workflow = testWorkflow({ version: '1.0.0', objective: { text: 'x', measures: [] }, stages: [], policies: [], inputs: [], experiments: [] })
     const item = (id: string, minute: number, version: string): DrillmasterEvent[] => [
       { id: `s_${id}`, at: at(minute), type: 'work_item_started', work_item_id: id, issue: id, key: id, title: id, description: '', workflow_version: '1.0.0', token_hash: 'h', drillmaster_version: version } as unknown as DrillmasterEvent,
       { id: `d_${id}`, at: at(minute + 1), type: 'work_item_delivered', work_item_id: id, drillmaster_version: version } as unknown as DrillmasterEvent,

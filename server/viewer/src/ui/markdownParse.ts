@@ -1,4 +1,5 @@
 import { createElement, Fragment, type ReactNode } from 'react'
+import { plainRefs, refAt, type RefHref } from './refText.js'
 
 export type InlineNode =
   | { type: 'text'; text: string }
@@ -6,6 +7,7 @@ export type InlineNode =
   | { type: 'strong'; children: InlineNode[] }
   | { type: 'em'; children: InlineNode[] }
   | { type: 'link'; href: string; children: InlineNode[] }
+  | { type: 'ref'; ref: string }
   | { type: 'break' }
 
 export type BlockNode =
@@ -40,6 +42,19 @@ export function parseInlines(source: string): InlineNode[] {
     const ch = source[i]!
 
     // Backslash escape for punctuation
+    if (source.startsWith('\\{{', i)) {
+      pushText('{{')
+      i += 3
+      continue
+    }
+
+    const reference = ch === '{' ? refAt(source, i) : null
+    if (reference) {
+      nodes.push({ type: 'ref', ref: reference.ref })
+      i += reference.length
+      continue
+    }
+
     if (ch === '\\' && i + 1 < source.length && /[\\`*_{}[\]()#+\-.!~]/.test(source[i + 1]!)) {
       pushText(source[i + 1]!)
       i += 2
@@ -50,7 +65,7 @@ export function parseInlines(source: string): InlineNode[] {
     if (ch === '`') {
       const end = source.indexOf('`', i + 1)
       if (end !== -1) {
-        nodes.push({ type: 'code', text: source.slice(i + 1, end) })
+        nodes.push({ type: 'code', text: plainRefs(source.slice(i + 1, end)) })
         i = end + 1
         continue
       }
@@ -156,7 +171,7 @@ export function parseMarkdown(source: string): BlockNode[] {
         i += 1
       }
       if (i < lines.length) i += 1
-      blocks.push({ type: 'code', text: codeLines.join('\n') })
+      blocks.push({ type: 'code', text: plainRefs(codeLines.join('\n')) })
       continue
     }
 
@@ -220,7 +235,7 @@ export function parseMarkdown(source: string): BlockNode[] {
 /** Flatten inline nodes to plain text with all markdown syntax removed. */
 export function inlinesToPlainText(nodes: readonly InlineNode[]): string {
   return nodes
-    .map((node) => (node.type === 'break' ? ' ' : node.type === 'text' || node.type === 'code' ? node.text : inlinesToPlainText(node.children)))
+    .map((node) => (node.type === 'break' ? ' ' : node.type === 'ref' ? node.ref : node.type === 'text' || node.type === 'code' ? node.text : inlinesToPlainText(node.children)))
     .join('')
 }
 
@@ -277,7 +292,7 @@ export function splitFirstSentenceInlines(nodes: readonly InlineNode[]): [Inline
         } else {
           intoFirst.push(node)
         }
-      } else if (node.type === 'code') {
+      } else if (node.type === 'code' || node.type === 'ref') {
         intoFirst.push(node)
       } else {
         const childFirst: InlineNode[] = []
@@ -309,7 +324,14 @@ export interface MarkdownRenderProps {
   strong?: Record<string, unknown>
   em?: Record<string, unknown>
   link?: Record<string, unknown>
+  /** Where a reference in the text leads; without it, or where it leads nowhere, its name is plain text. */
+  refHref?: RefHref
   firstSentence?: Record<string, unknown>
+}
+
+function renderRef(ref: string, props: MarkdownRenderProps, key: string): ReactNode {
+  const to = props.refHref?.(ref)
+  return to ? createElement('a', { key, href: to, 'data-testid': 'ref-link', ...props.link }, ref) : createElement(Fragment, { key }, ref)
 }
 
 function renderInlines(nodes: readonly InlineNode[], props: MarkdownRenderProps, keyPrefix: string): ReactNode[] {
@@ -320,6 +342,8 @@ function renderInlines(nodes: readonly InlineNode[], props: MarkdownRenderProps,
         return createElement('br', { key })
       case 'text':
         return createElement(Fragment, { key }, node.text)
+      case 'ref':
+        return renderRef(node.ref, props, key)
       case 'code':
         return createElement('code', { key, ...props.code }, node.text)
       case 'strong':
@@ -389,6 +413,8 @@ export function renderInlineMarkdown(
           return createElement(Fragment, { key }, ' ')
         case 'text':
           return createElement(Fragment, { key }, node.text)
+        case 'ref':
+          return allowLinks ? renderRef(node.ref, props, key) : createElement(Fragment, { key }, node.ref)
         case 'code':
           return createElement('code', { key, ...props.code }, node.text)
         case 'strong':

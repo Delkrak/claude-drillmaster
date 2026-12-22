@@ -1,6 +1,6 @@
 import { conditionText, mapLabels, parseCondition } from './conditions.js'
-import { stepName } from './refs.js'
-import { findRule, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
+import { rulesOfStep, stepRef } from './refs.js'
+import { MIGRATION_STEP_GUID, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 
 function findStep(workflow: WorkflowDocument, guid: string): { stage: WorkStage; step: WorkStep } | undefined {
   for (const stage of workflow.stages) {
@@ -25,11 +25,28 @@ const withoutNumber = ({ n: _n, ...rest }: { n: number } & Record<string, unknow
 const withLabelsByGuid = (workflow: WorkflowDocument, step: WorkStep) =>
   step.if ? { ...step, if: conditionText(mapLabels(parseCondition(step.if), (name) => workflow.labels.find((label) => label.name === name)?.guid ?? name)) } : step
 
-/** The work policies a step's rules belong to, as they are in `workflow`. */
-const policiesOf = (workflow: WorkflowDocument, step: WorkStep) =>
-  [...new Set(step.rules.map((ruleRef) => findRule(workflow, ruleRef)?.policy))].map((name) => canonicalJson(workflow.policies.find((policy) => policy.name === name) ?? null))
+/** The rules a step's gate checks, by GUID and stored text: a rename changes none of them (round 35, D10). */
+const rulesBehind = (workflow: WorkflowDocument, step: WorkStep) => {
+  const stored = new Map(workflow.policies.flatMap((policy) => policy.rules.map((rule) => [rule.guid, rule])))
+  return canonicalJson(rulesOfStep(workflow, step).map(({ guid }) => [guid, stored.get(guid)!.rule, stored.get(guid)!.verified_by]))
+}
 
-/** A step is the same when it, its stage and the policies its rules belong to are unchanged. */
+/** The steps both versions have, in the order of `to`, that a move put elsewhere: not those whose place only shifted as others came or went. */
+export function movedSteps(from: WorkflowDocument, to: WorkflowDocument): ReadonlySet<string> {
+  const orderOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => step.guid))
+  const [before, after] = [orderOf(from), orderOf(to)]
+  const common = after.filter((guid) => before.includes(guid))
+  const placeBefore = common.map((guid) => before.indexOf(guid))
+  // The longest run of steps still in their order stayed; the others moved.
+  const best = placeBefore.map((_place, index) => [index])
+  for (const [index, place] of placeBefore.entries()) {
+    for (let earlier = 0; earlier < index; earlier++) if (placeBefore[earlier]! < place && best[earlier]!.length + 1 > best[index]!.length) best[index] = [...best[earlier]!, index]
+  }
+  const stayed = new Set(best.reduce<number[]>((longest, run) => (run.length > longest.length ? run : longest), []))
+  return new Set(common.filter((_guid, index) => !stayed.has(index)))
+}
+
+/** A step is the same when it, its stage and the rules its gate checks are unchanged, renames of the stage and the rules aside. */
 export function stepUnchanged(from: WorkflowDocument, to: WorkflowDocument, guid: string) {
   const before = findStep(from, guid)
   const after = findStep(to, guid)
@@ -37,23 +54,27 @@ export function stepUnchanged(from: WorkflowDocument, to: WorkflowDocument, guid
   return (
     withoutNumber(withLabelsByGuid(from, before.step)) === withoutNumber(withLabelsByGuid(to, after.step)) &&
     before.stage.guid === after.stage.guid &&
-    before.stage.name === after.stage.name &&
     before.stage.purpose === after.stage.purpose &&
-    policiesOf(from, before.step).join() === policiesOf(to, after.step).join()
+    rulesBehind(from, before.step) === rulesBehind(to, after.step)
   )
 }
 
 /** What changed in the work steps between two versions, matched by GUID. */
 export function describeWorkflowChange(from: WorkflowDocument, to: WorkflowDocument) {
   const lines: string[] = []
-  const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ label: stepName(stage.n, step.n), step })))
+  // The migration step (round 35, D17) is no part of the history.
+  const stepsOf = (workflow: WorkflowDocument) =>
+    workflow.stages.flatMap((stage) => stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => ({ ref: stepRef(workflow, { stage: stage.n, step: step.n }), step })))
   const before = stepsOf(from)
-  for (const { label, step } of stepsOf(to)) {
+  const moved = movedSteps(from, to)
+  for (const { ref, step } of stepsOf(to)) {
     const earlier = before.find((candidate) => candidate.step.guid === step.guid)
-    if (!earlier) lines.push(`- new: step ${label} "${step.name}" (${step.gate} gate)`)
-    else if (!stepUnchanged(from, to, step.guid)) lines.push(`- changed: step ${label} "${step.name}"${earlier.label !== label ? ` (was ${earlier.label})` : ''}`)
-    else if (earlier.label !== label) lines.push(`- moved: step ${label} "${step.name}" (was ${earlier.label})`)
+    const was = earlier && earlier.ref !== ref ? ` (was ${earlier.ref})` : ''
+    if (!earlier) lines.push(`- new: ${ref} (${step.gate} gate)`)
+    else if (!stepUnchanged(from, to, step.guid)) lines.push(`- changed: ${ref}${was}`)
+    else if (was) lines.push(`- renamed: ${ref}${was}`)
+    else if (moved.has(step.guid)) lines.push(`- moved: ${ref}`)
   }
-  for (const { label, step } of before) if (!findStep(to, step.guid)) lines.push(`- removed: step ${label} "${step.name}"`)
+  for (const { ref, step } of before) if (!findStep(to, step.guid)) lines.push(`- removed: ${ref}`)
   return lines.length ? lines : ['- the work steps are the same']
 }

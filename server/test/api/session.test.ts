@@ -47,7 +47,7 @@ describe('a session working one item on workflow_0', () => {
   it('starts the work item and binds the session from the PostToolUse hook', async () => {
     const started = await tool('work_item_report', { action: 'start', key: '#12', title: 'the work item under test' })
     // Workflow 0.0.0 has no stages: the work item starts at the built-in step 0.1.
-    expect(started.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', agent_token: 'secret_1', stage: 0, step: 1 })
+    expect(started.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', agent_token: 'secret_1', stage: 'the work', step: '0.1' })
     token = started.value.agent_token
     await hook('PostToolUse', {
       tool_name: WORK_START,
@@ -87,7 +87,7 @@ describe('a session working one item on workflow_0', () => {
 
   it('answers work_item_status for the token holder only', async () => {
     const status = await tool('work_item_status', { token })
-    expect(status.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', stage: 0, step: 1, pending_gate: null, sessions: [SESSION], traces: 6 })
+    expect(status.value).toMatchObject({ work_item_id: 'wi_1', key: '#12', title: 'the work item under test', stage: 'the work', step: '0.1', pending_gate: null, sessions: [SESSION], traces: 6 })
     const atStep = await tool('work_item_status', { token, step: '0.1' })
     expect(atStep.value.captured.reports).toEqual([])
     expect((await tool('work_item_status', { token: 'stolen' })).isError).toBe(true)

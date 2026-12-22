@@ -3,7 +3,7 @@ import { averageMeasure, measureDeliveredItems } from '../../src/core/measures.j
 import { foldState } from '../../src/core/state.js'
 import { deliveredBeforeJudgingOf, isComplete } from '../../src/core/repositoryLayout.js'
 import { applicabilityOf, labelValuesOf, workflowOfWorkItem } from '../../src/core/work.js'
-import { refOfGuid } from '../../src/core/refs.js'
+import { positionOfStep, refOfGuid } from '../../src/core/refs.js'
 
 export interface Check {
   name: string
@@ -127,8 +127,8 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
       const labels = labelValuesOf(workflow, workItem.labels)
       return workItem.passed_step_guids.flatMap((guid) => {
         const step = refOfGuid(workflow, guid)
-        const [stage, stepNumber] = (step?.name ?? '').split('.').map(Number)
-        return step && applicabilityOf(workflow, stage!, stepNumber!, labels).applies === false ? [`${workItem.issue} passed step ${step.name}`] : []
+        const at = positionOfStep(workflow, guid)
+        return step && at && applicabilityOf(workflow, at.stage, at.step, labels).applies === false ? [`${workItem.issue} passed ${step.ref}`] : []
       })
     })
     checks.push({ name: 'steps were skipped by their if', ok: conditionSkips.length > 0, detail: `${conditionSkips.length} skipped by condition` })

@@ -1,6 +1,6 @@
 import type { DrillmasterEvent } from './events.js'
 import { feedbackOnDrillmaster } from './feedback.js'
-import { refOfGuid } from './refs.js'
+import { readable, refOfGuid, withNames } from './refs.js'
 import { averageMeasure, isTokenRecord, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 
@@ -77,14 +77,14 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
   const workflow = state.workflow!
   return {
     summary,
-    workflow: withoutExperiments(workflow),
+    workflow: withoutExperiments(readable(workflow)),
     versions: events
       .filter((event): event is Extract<DrillmasterEvent, { type: 'project_initialized' | 'workflow_changed' }> => event.type === 'project_initialized' || event.type === 'workflow_changed')
       .map((event, index) => ({
         version: state.versions[index]!.version,
         at: event.at,
         reason: event.type === 'workflow_changed' ? event.reason : "Owner's objective (workflow 0.0.0)",
-        workflow: withoutExperiments(state.versions[index]!),
+        workflow: withoutExperiments(readable(state.versions[index]!)),
       })),
     measures: workflow.objective.measures.map((measure) => ({
       name: measure,
@@ -95,7 +95,7 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
     })),
     work_items: Object.values(state.workItems)
       .sort((a, b) => b.started_at.localeCompare(a.started_at))
-      .map((item) => ({
+      .map((item) => withNames(versionsOf(state, item.workflow_version), {
         work_item_id: item.work_item_id,
         issue: item.issue,
         status: item.status,
@@ -137,17 +137,33 @@ function withoutExperiments<T extends object>(workflow: T): Omit<T, 'experiments
   return rest
 }
 
+/** The versions whose names a page of a work item uses: its own first, then the newest. */
+const versionsOf = (state: ProjectState, version: string) => {
+  const own = findVersion(state, version)
+  return [...(own ? [own] : []), ...[...state.versions].reverse()]
+}
+
+/** An event as the timeline shows it (round 35, D21): names where it has numbers and GUIDs. */
+function eventInNames<Event extends object>(versions: ReturnType<typeof versionsOf>, event: Event) {
+  const { stage_guids: stages } = event as { stage_guids?: string[] }
+  return {
+    ...withNames(versions, event),
+    ...(stages ? { stages: withNames(versions, stages) } : {}),
+  }
+}
+
 export function workItemView(events: readonly DrillmasterEvent[], workItemId: string) {
   const state = foldState(events)
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const { token_hash: _tokenHash, ...itemWithoutHash } = item
-  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event)).map(withoutSecrets)
+  const versions = versionsOf(state, item.workflow_version)
+  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event)).map((event) => eventInNames(versions, withoutSecrets(event)))
   const workflow = findVersion(state, item.workflow_version)
   const stepNames = (guids: readonly string[]) => guids.map((guid) => (workflow && refOfGuid(workflow, guid)?.name) ?? guid)
   return {
-    item: { ...itemWithoutHash, post_mortems: item.post_mortems, passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
-    workflow: workflow ? withoutExperiments(workflow) : undefined,
+    item: { ...withNames(versions, itemWithoutHash), post_mortems: item.post_mortems, passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
+    workflow: workflow ? withoutExperiments(readable(workflow)) : undefined,
     measures: measureDeliveredItems(events).find((measured) => measured.work_item_id === workItemId)?.values ?? null,
     timeline,
     post_mortems: timeline.filter((event) => event.type === 'post_mortem_written'),

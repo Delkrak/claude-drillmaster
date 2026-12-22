@@ -4,18 +4,17 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import { folderKey as projectId } from '../../src/adapters/projects.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
-import { EMPTY_POST_MORTEM, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
+import { EMPTY_POST_MORTEM, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const option = (value: string) => ({ value, description: `a ${value} one` })
 /** WORKFLOW_3 with Agent's size input at 1.1 and Drillmaster's risk input at 1.2, written before labels. */
-const WORKFLOW_INPUTS: WorkflowDocument = migrateWorkflow({
+const WORKFLOW_INPUTS: WorkflowDocument = testWorkflow({
   ...WORKFLOW_3,
   labels: undefined,
   inputs: [
-    { name: 'size', options: [option('small'), option('large')], guid: 'guid-size', set_at: '1.1', by: 'agent', instruction: 'How big is it?' },
-    { name: 'risk', options: [option('low'), option('high')], guid: 'guid-risk', set_at: '1.2', by: 'drillmaster', instruction: 'How risky is it?' },
+    { name: 'size', options: [option('small'), option('large')], guid: 'guid-size', set_at: 'build "run the tests"', by: 'agent', instruction: 'How big is it?' },
+    { name: 'risk', options: [option('low'), option('high')], guid: 'guid-risk', set_at: 'build "say what the pull request changes"', by: 'drillmaster', instruction: 'How risky is it?' },
   ],
 })
 
@@ -44,8 +43,8 @@ describe('work item labels, artifacts and delivery', () => {
     token = (started.structuredContent as { agent_token: string; work_item_id: string }).agent_token
     await app.hook(work.dir, 'PostToolUse', { session_id: 's1', tool_name: 'work_item_start', tool_response: started.content })
     // No if names them, so nothing waits for them: a gate without them goes on.
-    expect(await app.callTool(work.dir, 'work_item_gate', { token, step: '1.1', self_check_report: check('test 1.1'), text: 'green', labels: { small: true, large: false } })).not.toHaveProperty('isError')
-    await app.callTool(work.dir, 'work_item_gate', { token, step: '1.2', self_check_report: check('pr 1.1'), text: 'adds PNG export', labels: { low: false, high: true } })
+    expect(await app.callTool(work.dir, 'work_item_gate', { token, step: 'build "run the tests"', self_check_report: check('test green'), text: 'green', labels: { small: true, large: false } })).not.toHaveProperty('isError')
+    await app.callTool(work.dir, 'work_item_gate', { token, step: 'build "say what the pull request changes"', self_check_report: check('pr described'), text: 'adds PNG export', labels: { low: false, high: true } })
     const item = Object.values((await app.state(work.dir)).workItems)[0]!
     expect(Object.fromEntries(Object.values(item.labels).map((label) => [label.name, label.value]))).toEqual({ small: true, large: false, low: false, high: true })
     const checked = (await app.events(work.dir)).filter((event) => event.type === 'labels_checked')
@@ -60,15 +59,15 @@ describe('work item labels, artifacts and delivery', () => {
     const before = (await app.events(work.dir)).length
     const onReport = await app.callTool(work.dir, 'work_item_report', { token, kind: 'better_way', text: 's', artifacts: ['private.txt'] })
     expect(onReport).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/ignored by git/) }] })
-    const onGate = await app.callTool(work.dir, 'work_item_gate', { token, step: '2.1', text: 'PR #41', artifacts: ['private.txt'] })
+    const onGate = await app.callTool(work.dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #41', artifacts: ['private.txt'] })
     expect(onGate).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/ignored by git/) }] })
     expect((await app.events(work.dir)).length).toBe(before)
   })
 
   it('stores the artifacts of a report and of a gate hand-in, each under its event', async () => {
     const reported = await app.callTool(work.dir, 'work_item_report', { token, kind: 'better_way', text: 'a screenshot says more', artifacts: ['after.png'] })
-    expect(reported.content[0]!.text).toMatch(/Recorded your better_way report at work step 2\.1, with ev_\w+-after\.png\. Carry on\./)
-    await app.callTool(work.dir, 'work_item_gate', { token, step: '2.1', text: 'PR #41: PNG export, checked by eye', artifacts: ['after.png'] })
+    expect(reported.content[0]!.text).toMatch(/Recorded your better_way report at work step review "Owner approves", with ev_\w+-after\.png\. Carry on\./)
+    await app.callTool(work.dir, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #41: PNG export, checked by eye', artifacts: ['after.png'] })
     const events = await app.events(work.dir)
     const report = events.find((event) => event.type === 'work_reported' && event.artifacts)!
     const handIn = events.find((event) => event.type === 'gate_submitted' && event.artifacts)!

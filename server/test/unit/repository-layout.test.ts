@@ -133,8 +133,9 @@ describe('when Drillmaster publishes, and what a merge says', () => {
   })
 
   it('says on which workflow a work item was delivered, and its PR only for one delivered before 0.15', () => {
+    const state = foldState([])
     const item = { work_item_id: 'wi_1', issue: '#1: export', pr: null, workflow_version: '1.0.0', rejections: 1 } as never
-    expect(mergeMessage(item)).toBe('wi_1 (#1: export): delivered on workflow 1.0.0, 1 gate rejection')
-    expect(mergeMessage({ ...(item as object), pr: '#40' } as never)).toBe('wi_1 (#1: export): delivered as #40 on workflow 1.0.0, 1 gate rejection')
+    expect(mergeMessage(state, item)).toBe('wi_1 (#1: export): delivered on workflow 1.0.0, 1 gate rejection')
+    expect(mergeMessage(state, { ...(item as object), pr: '#40' } as never)).toBe('wi_1 (#1: export): delivered as #40 on workflow 1.0.0, 1 gate rejection')
   })
 })

@@ -347,6 +347,10 @@ const styles = stylex.create({
     backgroundColor: colors.sandSoft,
   },
   stepChip: {
+    maxWidth: '180px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
     fontFamily: font.mono,
     fontSize: '10.5px',
     fontWeight: font.weightHeavy,
@@ -359,7 +363,6 @@ const styles = stylex.create({
     borderRadius: '4px',
     paddingInline: '5px',
     paddingBlock: '1px',
-    whiteSpace: 'nowrap',
   },
   summary: {
     minWidth: 0,
@@ -730,7 +733,7 @@ function TimelineRow({
         <span {...stylex.props(styles.badges)}>
           <span {...stylex.props(styles.badge, entry.tone === 'sand' && styles.badgeSand)}>{entry.badge}</span>
           {entry.stepRef && (
-            <span data-tip={entry.stepName ? `Step ${entry.stepRef}: ${entry.stepName}` : `Step ${entry.stepRef}`} {...stylex.props(styles.stepChip)}>
+            <span data-tip={`Step ${entry.stepRef}`} {...stylex.props(styles.stepChip)}>
               {entry.stepRef}
             </span>
           )}
@@ -819,34 +822,13 @@ export function WorkItemTimelineModal({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  const stepNames = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const stage of page.stages) {
-      for (const step of stage.steps) {
-        if (step.guid) map.set(step.guid, step.name)
-        map.set(`${stage.n}.${step.n}`, step.name)
-      }
-    }
-    if (loaded.status === 'ready' && loaded.data.workflow) {
-      for (const stage of loaded.data.workflow.stages) {
-        for (const step of stage.steps) {
-          if (step.guid && !map.has(step.guid)) map.set(step.guid, step.name)
-          const ref = `${stage.n}.${step.n}`
-          if (!map.has(ref)) map.set(ref, step.name)
-        }
-      }
-    }
-    return map
-  }, [page.stages, loaded])
-
   const timeline = useMemo(() => {
     if (loaded.status !== 'ready') return null
     return buildTimeline(loaded.data.timeline ?? [], {
       at,
-      stepNames,
       startLabelRecords: page.label_records,
     })
-  }, [loaded, at, stepNames, page.label_records])
+  }, [loaded, at, page.label_records])
 
   const needle = query.trim().toLowerCase()
   const visibleEntries = useMemo(() => {

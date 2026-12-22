@@ -34,20 +34,30 @@ export interface StepProcess {
   skippable: 'self' | 'drillmaster' | 'owner' | null
   when: string | null
   labels: { name: string; description: string }[]
-  rules: { ref: string; policy: string; id: string; rule: string; verified_by: string }[]
+  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string }[]
 }
 
 /** A stage the staged change takes out, as it is now, with its steps. */
 export interface RemovedStage {
   n: number
   name: string
-  steps: { ref: string; name: string }[]
+  steps: RemovedStep[]
+}
+
+/** A step the staged change takes out: `n` is its place in its stage, which is not shown. */
+export interface RemovedStep {
+  ref: string
+  name: string
+  n: number
 }
 
 /** A step of the workflow after the staged change, marked by how the staged change made it. */
 export interface AfterStep extends Omit<WorkflowPageStep, 'here_now' | 'waiting_here' | 'marks' | 'reviews'> {
   mark: 'new' | 'changed' | 'moved' | null
+  /** The stage it was in, when the staged change moves it to another. */
   was_at: string | null
+  /** Its place in its stage before the staged change, which a removed step is drawn by. */
+  was_n: number | null
   was: (StepProcess & { name: string }) | null
 }
 
@@ -74,7 +84,7 @@ export interface AfterStage {
   mark: 'new' | 'changed' | null
   was?: { name: string; purpose: string; when: string | null } | null
   steps: AfterStep[]
-  removed: { ref: string; name: string }[]
+  removed: RemovedStep[]
 }
 
 export interface ToolCaptureLine {
@@ -148,7 +158,7 @@ export interface AskedBand {
 
 export interface WorkflowPagePolicyRule {
   guid: string
-  id: string
+  name: string
   ref: string
   rule: string
   verified_by: string
@@ -161,11 +171,19 @@ export interface WorkflowPagePolicy {
   rules: WorkflowPagePolicyRule[]
 }
 
+/** What a reference in a text names: a rule with its policy's name. */
+export interface RefLink {
+  kind: 'stage' | 'step' | 'rule' | 'policy'
+  guid: string
+}
+
 export interface WorkflowPage {
   at: string
   workflow_version: string
   stages: WorkflowPageStage[]
-  policies?: WorkflowPagePolicy[]
+  policies: WorkflowPagePolicy[]
+  /** What each reference in a text of the workflow is to, by how it is written: `step build "write tests"`. */
+  links: Record<string, RefLink>
   delivered: number
   abandoned: number
   waiting_to_deliver: WorkItemRef[]
@@ -471,9 +489,9 @@ export interface WorkItemTimelineEvent {
   writer?: string
   work_item_id?: string | null
   session_id?: string
-  stage?: number | null
-  step?: number | null
-  step_guid?: string
+  /** The names of its stage and step: `build`, `build "write tests"`. */
+  stage?: string | null
+  step?: string | null
   [key: string]: unknown
 }
 

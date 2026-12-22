@@ -17,16 +17,40 @@ import { workingSecondsOf } from '../../src/core/workingTime.js'
 import { ProjectLog } from '../../src/projectLog.js'
 import { VERSION } from '../../src/version.js'
 import { OLD_LOGS, resultsOf } from '../fixtures/oldLogs.js'
-import { testPorts, WORKFLOW_3 } from '../helpers.js'
+import { WORKFLOW_030 } from '../fixtures/workflow030.js'
+import { testPorts } from '../helpers.js'
 
 // Round 34: what an older Drillmaster wrote is converted as it enters memory, in one place, or it
 // becomes deprecated: it then changes nothing, and stays findable.
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 const OLD_RESULTS = JSON.parse(readFileSync(new URL('../fixtures/oldLogResults.json', import.meta.url), 'utf8')) as Record<keyof typeof OLD_LOGS, any>
+/**
+ * A workflow of 0.31.0 as 0.30.0 kept it, to compare with its results: a rule's name is the number
+ * it had, a step's rules are the ones its last line lists, and no stage of the migration (round 35).
+ */
+function asBefore031(value: any): any {
+  if (Array.isArray(value)) return value.map(asBefore031)
+  if (!value || typeof value !== 'object') return value
+  if (!value.stages || !value.policies) return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, asBefore031(each)]))
+  const refs = new Map<string, string>(value.policies.flatMap((policy: any) => policy.rules.map((rule: any) => [rule.guid, `${policy.name} ${rule.name}`])))
+  return {
+    ...value,
+    policies: value.policies.map((policy: any) => ({ ...policy, rules: policy.rules.map(({ name, ...rule }: any) => ({ ...rule, id: name })) })),
+    stages: value.stages
+      .filter((stage: any) => stage.name !== 'migration (please delete)')
+      .map((stage: any) => ({
+        ...stage,
+        steps: stage.steps.map((step: any) => {
+          const [instruction, list = ''] = step.instruction.split('\n\nPolicies to follow: ')
+          return { ...step, instruction, rules: [...list.matchAll(/\{\{([^}]+)\}\}/g)].map((match: any) => refs.get(match[1])) }
+        }),
+      })),
+  }
+}
 const LOG_NAMES = Object.keys(OLD_LOGS) as (keyof typeof OLD_LOGS)[]
 
-const V1 = migrateWorkflow(clone(WORKFLOW_3))
+const V1 = migrateWorkflow(clone(WORKFLOW_030))
 const at = (n: number) => `2026-10-01T10:${String(n).padStart(2, '0')}:00.000Z`
 /** An event of an older release; 0.28.2 unless it says otherwise. */
 const old = (id: string, n: number, fields: Record<string, unknown>) => ({ id, at: at(n), workflow_version: '3.0.0', drillmaster_version: '0.28.2', ...fields }) as unknown as DrillmasterEvent
@@ -38,7 +62,7 @@ describe('the logs older Drillmasters wrote (T1)', () => {
   for (const name of LOG_NAMES) {
     it(`${name}: the same versions, items, times, measures and work still to do as 0.29.0 gave`, () => {
       const events = convertLog(OLD_LOGS[name]())
-      const now = clone(resultsOf(events, foldState(events)))
+      const now = asBefore031(clone(resultsOf(events, foldState(events))))
       const then = OLD_RESULTS[name]
       // What inputs of before labels said is gone from the items (D4).
       if (name === 'reviewedRun') for (const item of [...now.items, ...then.items]) delete item.labels
@@ -84,7 +108,7 @@ describe('the logs older Drillmasters wrote (T1)', () => {
 
   it('deprecates only types that are gone', () => {
     const was = LOG_NAMES.flatMap((name) => convertLog(OLD_LOGS[name]())).flatMap((event) => (event.type === 'deprecated' ? [event.was] : []))
-    expect(new Set(was)).toEqual(new Set(['input_set', 'plan_decided', 'retrospective_planned', 'owner_decided', 'complaints_grouped', 'owner_inputs_judged', 'friction_placed'].filter((type) => was.includes(type))))
+    expect(new Set(was)).toEqual(new Set(['input_set', 'plan_decided', 'retrospective_planned', 'owner_decided', 'complaints_grouped', 'owner_inputs_judged', 'friction_placed', 'change_staged', 'stage_handed_in', 'stage_decided', 'stage_noted'].filter((type) => was.includes(type))))
     expect(was.length).toBeGreaterThan(0)
   })
 
@@ -187,7 +211,9 @@ describe('the three results of a conversion (T3)', () => {
 
   it('converts data that is in the new form already to itself', () => {
     for (const name of LOG_NAMES) {
-      const once = convertLog(OLD_LOGS[name]()).filter((event) => event.type !== 'deprecated')
+      const once = convertLog(OLD_LOGS[name]())
+        .filter((event) => event.type !== 'deprecated')
+        .map((event) => ({ ...event, drillmaster_version: VERSION }))
       expect(clone(convertLog(clone(once)))).toEqual(clone(once))
     }
   })
@@ -205,8 +231,8 @@ describe('the three results of a conversion (T3)', () => {
 
   it('leaves out a part of a workflow it cannot convert, and says so', () => {
     const converter = new LogConverter()
-    const events = converter.all([init({ workflow: { ...WORKFLOW_3, policies: [...WORKFLOW_3.policies, null] } }), started])
-    expect(foldState(events).workflow!.policies).toHaveLength(WORKFLOW_3.policies.length)
+    const events = converter.all([init({ workflow: { ...WORKFLOW_030, policies: [...WORKFLOW_030.policies, null] } }), started])
+    expect(foldState(events).workflow!.policies).toHaveLength(WORKFLOW_030.policies.length)
     expect(converter.problems).toEqual([expect.stringMatching(/^workflow 3\.0\.0: policy \d+ could not be converted/)])
     const named = new LogConverter(TWO)
     named.all([init({ workflow: { ...withLabel, broken: true } })])
@@ -254,31 +280,21 @@ describe('what 0.29.0 changed, from each older form', () => {
     expect(converted(pm)).toMatchObject({ type: 'measures_judged', measured: [] })
   })
 
-  it('drops update and open_items from a staged change, and keeps the change', () => {
-    const step = { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [], update: 'minor' }
-    const staged = converted({ type: 'change_staged', base: null, edit: 'add', change: 'lint', purpose: 'p', ops: [{ op: 'add_step', stage: '1', after: '1.1', step }, { op: 'change_step', step: '1.1', update: 'none', instruction: 'x' }], open_items: 'redo', on_version: '3.0.0' })
-    expect(staged).toMatchObject({ type: 'change_staged', ops: [{ op: 'add_step' }, { op: 'change_step', instruction: 'x' }] })
-    expect(JSON.stringify(staged)).not.toMatch(/update|open_items/)
-  })
-
-  it('deprecates a staged change with an operation or a condition in a form that is gone', () => {
+  it('deprecates each staged change: it named its parts by numbers (round 35, D20)', () => {
     const staged = { type: 'change_staged', base: null, edit: 'add', change: 'c', purpose: 'p', on_version: '3.0.0' }
-    expect(converted({ ...staged, ops: [{ op: 'remove_input', input: 'kind' }] }).type).toBe('deprecated')
-    expect(converted({ ...staged, ops: [{ op: 'change_step', step: '1.1', if: "kind == 'bug'" }] }).type).toBe('deprecated')
+    for (const ops of [[{ op: 'remove_input', input: 'kind' }], [{ op: 'change_step', step: '1.1', if: "kind == 'bug'" }], [{ op: 'change_step', step: '1.1', instruction: 'x' }], []])
+      expect(converted({ ...staged, ops, drillmaster_version: '0.30.0' }).type).toBe('deprecated')
   })
 })
 
-/** #94's kind of conversion: no staging event has a form after it. */
-const NO_STAGING: Conversion = { release: '0.40.0', event: (event) => (/^(change_staged|stage_)/.test(event.type) ? undefined : event) }
-
 describe('a staged change that is dropped at an upgrade (T10)', () => {
-  const op = { op: 'change_step', step: '1.1', instruction: 'x' }
+  const op = { op: 'change_step', step: 'build "run the tests"', instruction: 'x' }
   const staged = (id: string, n: number, base: string | null, fields: Record<string, unknown> = {}) => old(id, n, { type: 'change_staged', base, edit: 'add', change: `change ${id}`, purpose: 'p', ops: [op], on_version: '3.0.0', ...fields })
   const handedIn = old('h1', 4, { type: 'stage_handed_in', base: 's2', hand_in: 3, review: 'fine', version: '3.0.1' })
   const log = [init(), staged('s1', 2, null), staged('s2', 3, 's1'), handedIn]
 
   it('stages nothing, says so, counts the hand-in, and starts Owner\'s words again', () => {
-    const state = foldState(new LogConverter([...CONVERSIONS, NO_STAGING]).all(log))
+    const state = foldState(convertLog(log))
     expect(state).toMatchObject({ staged: null, stageAsk: null, latestStagingEvent: 'h1', handIns: 3, stagingWordsSince: 'h1', stagingWordsUsed: {}, stagedLost: { event: 's2' } })
     expect(state.ignoredStaging).toEqual([])
   })
@@ -302,7 +318,7 @@ describe('a staged change that is dropped at an upgrade (T10)', () => {
 
   it('keeps what was staged after Owner dropped such a change', () => {
     const drop = old('drop', 6, { type: 'stage_dropped', base: 'yes', why: 'w' })
-    const events = [init(), gone('s1', 2, null), staged('s2', 3, 's1'), handedIn, approved, drop, staged('s3', 7, 'drop'), old('h2', 8, { type: 'stage_handed_in', base: 's3', hand_in: 4, review: 'fine', version: '3.0.1' })]
+    const events = [init(), gone('s1', 2, null), staged('s2', 3, 's1'), handedIn, approved, drop, staged('s3', 7, 'drop', { drillmaster_version: VERSION }), old('h2', 8, { drillmaster_version: VERSION, type: 'stage_handed_in', base: 's3', hand_in: 4, review: 'fine', version: '3.0.1' })]
     const state = foldState(convertLog(events))
     expect(state.staged!.changes.map((change) => change.change)).toEqual(['change s3'])
     expect(state).toMatchObject({ staged: { hand_in: { n: 4 } }, handIns: 4, latestStagingEvent: 'h2', stagedLost: null })

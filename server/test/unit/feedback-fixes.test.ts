@@ -17,11 +17,11 @@ describe("the session's work stages, in outline", () => {
     expect(renderSessionOutline(workflow, () => true, { stage: 1, step: 2 })).toBe(
       [
         "**This session's work stages** (each step's instruction comes when you reach it):",
-        '- Stage 1 "build"',
-        '  - 1.1 run the tests (self gate)',
-        "  - 1.2 say what the pull request changes (self gate, only when kind == 'feature') <- you are here",
-        '- Stage 2 "review"',
-        '  - 2.1 Owner approves (Owner gate, skippable (Owner decides))',
+        '- Stage "build"',
+        '  - run the tests (self gate)',
+        "  - say what the pull request changes (self gate, only when kind == 'feature') <- you are here",
+        '- Stage "review"',
+        '  - Owner approves (Owner gate, skippable (Owner decides))',
       ].join('\n'),
     )
     expect(renderSessionOutline(workflow, (stage) => stage.n === 2, { stage: 2, step: 1 })).not.toContain('Stage 1')

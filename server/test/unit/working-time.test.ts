@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { workingSecondsOf, workingTimeOf } from '../../src/core/workingTime.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { type WorkflowDocument } from '../../src/core/workflow.js'
-import { WORKFLOW_3 } from '../helpers.js'
+import { WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 /**
  * Working time per item, stage and step (round 31, D20): the clock runs only while a session holds
@@ -19,7 +18,7 @@ const [STEP_1_1, STEP_1_2] = WORKFLOW_3.stages[0]!.steps.map((step) => step.guid
 const STEP_2_1 = WORKFLOW_3.stages[1]!.steps[0]!.guid
 
 /** WORKFLOW_3 with a step put in before 1.2, which becomes 1.3 and keeps its GUID. */
-const WORKFLOW_3_1: WorkflowDocument = migrateWorkflow({
+const WORKFLOW_3_1: WorkflowDocument = testWorkflow({
   ...WORKFLOW_3,
   version: '3.1.0',
   stages: WORKFLOW_3.stages.map((stage) =>
@@ -29,7 +28,7 @@ const WORKFLOW_3_1: WorkflowDocument = migrateWorkflow({
           ...stage,
           steps: [
             stage.steps[0]!,
-            { guid: 'new-step-guid', n: 2, name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] },
+            { guid: 'new-step-guid', n: 2, name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] },
             { ...stage.steps[1]!, n: 3 },
           ],
         },
@@ -152,7 +151,7 @@ describe('working time (round 31, D20)', () => {
       started(0, 's1'),
       verdict(5, [1, 1], [1, 1], { accepted: false }),
       verdict(10, [1, 1], [1, 2]),
-      event(20, { type: 'work_item_goto', work_item_id: WI, from: { stage: 1, step: 2, step_guid: STEP_1_2 }, active_step_guid: STEP_1_2, to: { stage: 1, step: 1, step_guid: STEP_1_1, name: 'run the tests' }, direction: 'back', again: [{ step: '1.1', step_guid: STEP_1_1, name: 'run the tests' }], passed_over: [], cleared_queue: [], why: 'again', quote: 'go back', owner_words: 'ev_x' }),
+      event(20, { type: 'work_item_goto', work_item_id: WI, from: { stage: 1, step: 2, step_guid: STEP_1_2 }, active_step_guid: STEP_1_2, to: { stage: 1, step: 1, step_guid: STEP_1_1, name: 'run the tests' }, direction: 'back', again: [{ step: 'build "run the tests"', step_guid: STEP_1_1, name: 'run the tests' }], passed_over: [], cleared_queue: [], why: 'again', quote: 'go back', owner_words: 'ev_x' }),
       verdict(25, [1, 1], [1, 2]),
       delivered(30, 's1'),
     ]

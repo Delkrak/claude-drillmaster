@@ -20,7 +20,7 @@ export const FeedbackInput = z.object({ refs: z.array(z.string().min(1)), text: 
 export type FeedbackInput = z.infer<typeof FeedbackInput>
 
 export const FEEDBACK_REFS_HELP =
-  'refs name what it is about: "step 1.2", "stage 1", "rule pr 1.1", "policy pr", "label bug", "capture tests", or "tool work_item_deliver" for Drillmaster itself. Leave refs empty for the workflow as a whole.'
+  'refs name what it is about: step build \"write tests\", stage build, rule pr naming, policy pr, label bug, capture tests, or tool work_item_deliver for Drillmaster itself. Leave refs empty for the workflow as a whole.'
 
 /**
  * Resolves each entry's references in `workflow`. With `unknownRefs: 'refuse'` a reference to

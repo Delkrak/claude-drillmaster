@@ -78,7 +78,7 @@ describe('query_logs, the tool', () => {
     const all = (await call({ kinds: ['tokens'], items: [log.items.gated.id] })).records as { id: string; step?: string }[]
     const booked = all.find((record) => record.step)!
     expect(all.some((record) => !record.step)).toBe(true)
-    const atStep = (await call({ kinds: ['tokens'], steps: [booked.step!.split(' ')[0]!] })).records as { id: string }[]
+    const atStep = (await call({ kinds: ['tokens'], steps: [booked.step!] })).records as { id: string }[]
     expect(atStep.map((record) => record.id)).toEqual([booked.id])
   })
 })

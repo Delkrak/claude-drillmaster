@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { deliveryCounts, firstClosingOf } from './closing.js'
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
 import { writtenBeforeMeasuresWereJudged } from './measures.js'
-import { stepGuidAt } from './refs.js'
+import { withNames, type Versions } from './refs.js'
+import { stepNamed } from './review.js'
 import type { WorkflowDocument } from './workflow.js'
 
 /** What Drillmaster is told about the measures it judges for a delivered work item. */
@@ -10,21 +11,19 @@ export function measuresToJudge(workflow: WorkflowDocument): string[] {
   if (workflow.measures.length === 0) return []
   return [
     'The measures the workflow defines. Each counts something that should not happen. For each measure, list every occurrence on this work item that its definition counts, judged from everything recorded above, Owner\'s inputs included.',
-    'For each occurrence, name the work step that should have caught it ("3.1"), or null when no step of the workflow covers it; the ids of the recorded events it is about; and why it counts, in one sentence.',
+    'For each occurrence, name the work step that should have caught it, as the steps are named above (build "write tests"), or null when no step of the workflow covers it; the ids of the recorded events it is about; and why it counts, in one sentence.',
     'List each measure, with no occurrences when nothing counts.',
     ...workflow.measures.map((measure) => `- "${measure.name}": ${measure.definition}`),
   ]
 }
 
-export const MEASURED_ANSWER_EXAMPLE = '"measured":[{"measure":"<its name>","occurrences":[{"step":"3.1","events":["<event id>"],"why":"<one sentence>"}]}]'
+export const MEASURED_ANSWER_EXAMPLE = '"measured":[{"measure":"<its name>","occurrences":[{"step":"<the step, as it is named above, or null>","events":["<event id>"],"why":"<one sentence>"}]}]'
 
 const Occurrence = z.object({ step: z.unknown(), events: z.array(z.string()).catch([]), why: z.string().catch('') })
 const MeasuredAnswer = z.array(z.object({ measure: z.string(), occurrences: z.array(Occurrence.loose()).catch([]) }).loose())
 
-const stepGuidOfAnswer = (workflow: WorkflowDocument, step: unknown) => {
-  const stepRef = typeof step === 'string' ? /^(?:step\s+)?(\d+)\.(\d+)$/.exec(step.trim()) : null
-  return stepRef ? (stepGuidAt(workflow, Number(stepRef[1]), Number(stepRef[2])) ?? null) : null
-}
+/** The step an answer names, by its name; null when it names none: no one can fix the answer. */
+const stepGuidOfAnswer = (workflow: WorkflowDocument, step: unknown) => (typeof step === 'string' ? (stepNamed(workflow, step)?.guid ?? null) : null)
 
 /**
  * Drillmaster's judgement of every measure the workflow defines: a measure it left out counts no
@@ -46,10 +45,10 @@ export function readMeasuredAnswer(workflow: WorkflowDocument, itemEventIds: Rea
 }
 
 /** One recorded event as Drillmaster reads it, by its id: a trace in a line, anything else as JSON. */
-export const eventLine = (event: DrillmasterEvent) =>
+export const eventLine = (event: DrillmasterEvent, versions: Versions) =>
   event.type === 'work_trace'
     ? `- ${event.id} ${event.hook}${event.tool ? ` ${event.tool}` : ''}${event.input ? ` ${event.input}` : ''}${event.prompt ? ` Owner: "${event.prompt}"` : ''}`
-    : `- ${JSON.stringify(event)}`
+    : `- ${JSON.stringify(withNames(versions, event))}`
 
 /** How often Drillmaster tries to judge a delivered work item's measures before it leaves them unjudged (issue #66). */
 export const MEASURES_ATTEMPTS = 2

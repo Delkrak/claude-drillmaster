@@ -5,14 +5,16 @@ import { steppingClock, sequentialIds } from '../src/adapters/clocks.js'
 import { ScriptedReviewer } from '../src/adapters/reviewers.js'
 import { MemoryArtifactStore } from '../src/adapters/artifacts.js'
 import { MemoryStore } from '../src/adapters/stores.js'
-import { pendingOwnerQuestions, wordsKeyOf, type OwnerQuestion } from '../src/core/questions.js'
+import { pendingOwnerQuestions, shownKeyOf, type OwnerQuestion } from '../src/core/questions.js'
 import { LABELS_REVIEW_KIND, OWNER_WORDS_REVIEW_KIND } from '../src/core/review.js'
 import { MEASURES_REVIEW_KIND } from '../src/core/retro.js'
 import type { ProjectState } from '../src/core/state.js'
 import { migrateWorkflow } from '../src/core/deprecated/workflow.js'
+import { guidFromSeed, storeText } from '../src/core/refs.js'
 import { type WorkflowDocument } from '../src/core/workflow.js'
 import { FolderResolver, folderKey } from '../src/adapters/projects.js'
 import type { Ports } from '../src/ports.js'
+import { VERSION } from '../src/version.js'
 import { serverCommandFor, type StartCommand } from '../src/projectServer.js'
 
 /** Deterministic ports: memory store, fixed clock, sequential ids, scripted reviewer. */
@@ -28,7 +30,7 @@ export function testPorts(script: Record<string, unknown[]> = {}): Ports & { rev
 }
 
 /** What Owner says in a test to decide a question: `decide <key>: accepted|rejected[ value=<option>][, because <words>]`. */
-const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?: redo=(\S+))?(?:, because (.*))?$/
+const DECIDES = /^decide (.+?): (accepted|rejected)(?: value=(\S+))?(?: redo=(.+?))?(?:, because (.*))?$/
 
 /** What Owner says in a test to have a change to the workflow staged, or not: it decides every edit of the staged change. */
 export const OWNER_ASKS_TO_STAGE = 'change the workflow so'
@@ -108,8 +110,25 @@ export function workToolCall(name: string, args: Record<string, unknown>): { nam
 
 export const OBJECTIVE = { text: 'ship features without Owner stepping in', measures: ['gate_rejections_per_item'] }
 
+/**
+ * A workflow for a test, from what matters to it: missing GUIDs are made from the names, and the
+ * references in its texts, written with names, are stored as Drillmaster stores them.
+ */
+export function testWorkflow(raw: Record<string, any>, previous?: WorkflowDocument): WorkflowDocument {
+  const policies = (raw.policies ?? []).map((policy: any) => ({ ...policy, rules: policy.rules.map((rule: any) => ({ guid: guidFromSeed(`rule:${policy.name} ${rule.name}`), ...rule })) }))
+  const workflow = migrateWorkflow({ ...raw, policies }, previous)
+  const stages = workflow.stages.map((stage) => ({ ...stage, steps: stage.steps.map(({ rules: _rules, ...step }: any) => step) }))
+  const named = { ...workflow, stages } as WorkflowDocument
+  const stored = (text: string) => storeText(named, text)
+  return {
+    ...named,
+    stages: named.stages.map((stage) => ({ ...stage, purpose: stored(stage.purpose), steps: stage.steps.map((step) => ({ ...step, instruction: stored(step.instruction) })) })),
+    policies: named.policies.map((policy) => ({ ...policy, rules: policy.rules.map((rule) => ({ ...rule, rule: stored(rule.rule), verified_by: stored(rule.verified_by) })) })),
+  }
+}
+
 /** Two work stages: build (two self gates) and review (an Owner gate). */
-export const WORKFLOW_3: WorkflowDocument = migrateWorkflow({
+export const WORKFLOW_3: WorkflowDocument = testWorkflow({
   version: '3.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
@@ -118,26 +137,26 @@ export const WORKFLOW_3: WorkflowDocument = migrateWorkflow({
       name: 'build',
       purpose: 'the change works and is described',
       steps: [
-        { n: 1, name: 'run the tests', instruction: 'Run npm test and fix what is red.', gate: 'self', rules: ['test 1.1'], report: ['test result'] },
-        { n: 2, name: 'say what the pull request changes', instruction: 'Write the PR description.', gate: 'self', rules: ['pr 1.1'], report: ['what the PR changes'] },
+        { n: 1, name: 'run the tests', instruction: 'Run npm test and fix what is red. Follow {{rule test green}}.', gate: 'self', report: ['test result'] },
+        { n: 2, name: 'say what the pull request changes', instruction: 'Write the PR description. Follow {{rule pr described}}.', gate: 'self', report: ['what the PR changes'] },
       ],
     },
     {
       n: 2,
       name: 'review',
       purpose: 'Owner accepts the change',
-      steps: [{ n: 1, name: 'Owner approves', instruction: 'Ask Owner to review the PR.', gate: 'owner', rules: ['pr 1.1'], report: ['PR link'] }],
+      steps: [{ n: 1, name: 'Owner approves', instruction: 'Ask Owner to review the PR. Follow {{rule pr described}}.', gate: 'owner', report: ['PR link'] }],
     },
   ],
   policies: [
-    { name: 'test', rules: [{ id: '1.1', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
-    { name: 'pr', rules: [{ id: '1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
+    { name: 'test', rules: [{ name: 'green', rule: 'the tests run green before a PR', verified_by: 'the test output' }] },
+    { name: 'pr', rules: [{ name: 'described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] },
   ],
   inputs: [],
   experiments: [],
 })
 
-/** WORKFLOW_3 with work step 1.2 judged by Drillmaster instead of Agent. */
+/** WORKFLOW_3 with work step build "say what the pull request changes" judged by Drillmaster instead of Agent. */
 export const WORKFLOW_DM: WorkflowDocument = {
   ...WORKFLOW_3,
   version: '1.0.0',
@@ -185,17 +204,17 @@ export async function stageAndApply(
 export async function seedWorkflow(ports: Ports, dir: string, workflow: WorkflowDocument) {
   const project = folderKey(dir)
   const v0 = { version: '0.0.0', objective: workflow.objective, stages: [], policies: [], labels: [], tool_captures: [], measures: workflow.measures, experiments: [] }
-  await ports.store.append(project, { id: 'seed_0', at: '2026-11-01T00:00:00Z', type: 'project_initialized', dir, workflow: v0 })
+  await ports.store.append(project, { id: 'seed_0', at: '2026-11-01T00:00:00Z', type: 'project_initialized', drillmaster_version: VERSION, dir, workflow: v0 })
   const major = Number(workflow.version.split('.')[0])
   for (let v = 1; v <= major; v++) {
     const doc = v === major ? workflow : { ...v0, version: `${v}.0.0` }
-    await ports.store.append(project, { id: `seed_${v}`, at: '2026-11-01T00:00:00Z', type: 'workflow_changed', workflow: doc, reason: 'seeded' })
+    await ports.store.append(project, { id: `seed_${v}`, at: '2026-11-01T00:00:00Z', type: 'workflow_changed', drillmaster_version: VERSION, workflow: doc, reason: 'seeded' })
   }
 }
 
 export const EXPERIMENT_1 = {
   id: 1,
-  change: 'add pr 1.1',
+  change: 'add pr described',
   purpose: 'Owner corrected missing PR descriptions',
   hypothesis: 'A PR rule stops the corrections',
   null_hypothesis: 'The rule makes no difference',
@@ -209,7 +228,7 @@ export const EXPERIMENT_1 = {
 }
 
 /** A workflow after a few retrospectives: one work stage, one work policy, one experiment. */
-export const WORKFLOW_2: WorkflowDocument = migrateWorkflow({
+export const WORKFLOW_2: WorkflowDocument = testWorkflow({
   version: '2.0.0',
   objective: { text: OBJECTIVE.text, measures: ['owner_friction_per_item'] },
   stages: [
@@ -218,12 +237,12 @@ export const WORKFLOW_2: WorkflowDocument = migrateWorkflow({
       name: 'build',
       purpose: 'the change works and is described',
       steps: [
-        { n: 1, name: 'run the tests', instruction: 'Run npm test.', gate: 'self', rules: [], report: ['test result'] },
-        { n: 2, name: 'say what the pull request changes', instruction: 'Write the PR description.', gate: 'owner', rules: ['pr 1.1'], report: ['what the PR changes'] },
+        { n: 1, name: 'run the tests', instruction: 'Run npm test.', gate: 'self', report: ['test result'] },
+        { n: 2, name: 'say what the pull request changes', instruction: 'Write the PR description. Follow {{rule pr described}}.', gate: 'owner', report: ['what the PR changes'] },
       ],
     },
   ],
-  policies: [{ name: 'pr', rules: [{ id: '1.1', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] }],
+  policies: [{ name: 'pr', rules: [{ name: 'described', rule: 'the PR says what it changes', verified_by: 'reading the PR description' }] }],
   inputs: [],
   experiments: [EXPERIMENT_1],
 })
@@ -254,7 +273,7 @@ export async function ownerDecides(
   const wordsBySession = new Map<string, string[]>()
   for (const question of asked) {
     const session = 'work_item_id' in question ? sessionOf.get(question.work_item_id)! : sessionId
-    wordsBySession.set(session, [...(wordsBySession.get(session) ?? []), ownerWordsFor(question, answerFor(question.question)!)])
+    wordsBySession.set(session, [...(wordsBySession.get(session) ?? []), ownerWordsFor(state, question, answerFor(question.question)!)])
   }
   for (const [session, words] of wordsBySession) await app.hook(dir, 'UserPromptSubmit', { session_id: session, prompt: words.join('\n') })
   const lines: string[] = await (app as unknown as { decideFromOwnerWords(dir: string, isOfInterest: () => boolean): Promise<string[]> }).decideFromOwnerWords(dir, () => true)
@@ -262,9 +281,9 @@ export async function ownerDecides(
 }
 
 /** Owner's words for a question in the test's form, or the words as they are when they decide nothing. */
-function ownerWordsFor(question: OwnerQuestion, answer: string | { answer: string; notes: string }) {
+function ownerWordsFor(state: ProjectState, question: OwnerQuestion, answer: string | { answer: string; notes: string }) {
   const { answer: chosen, notes } = typeof answer === 'string' ? { answer, notes: '' } : answer
-  const key = wordsKeyOf(question)
+  const key = shownKeyOf(state, question)
   const because = notes ? `, because ${notes}` : ''
   if (chosen === 'Approve') return `decide ${key}: accepted${because}`
   if (chosen === 'Reject' || chosen === 'Decline') return `decide ${key}: rejected${because}`

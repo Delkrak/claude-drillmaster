@@ -44,9 +44,9 @@ async function oneLife() {
   const token = (await call('work_item_report', { action: 'start', key: '#7', title: 'the work item under test' })).agent_token
   await traceSome(5)
   await call('work_item_report', { token, action: 'report', kind: 'assumption', text: 'CSV uses ; as separator' })
-  await call('work_item_report', { token, action: 'gate', step: '1.1', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'all green' }], text: 'green' })
+  await call('work_item_report', { token, action: 'gate', step: 'build "run the tests"', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'all green' }], text: 'green' })
   await traceSome(3)
-  await call('work_item_report', { token, action: 'gate', step: '1.2', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'PR body has What' }], text: 'adds CSV export' })
+  await call('work_item_report', { token, action: 'gate', step: 'build "say what the pull request changes"', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'PR body has What' }], text: 'adds CSV export' })
   await call('work_item_report', { token, action: 'deliver', post_mortem: { keep: [], change: [] } })
   await app.idle()
   const all = await app.events(SYNTHETIC_DIR)

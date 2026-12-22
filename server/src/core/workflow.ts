@@ -3,6 +3,7 @@ import { CONDITION_KEYWORDS, InvalidCondition, LABEL_NAME, labelsOf, parseCondit
 import { keyPatternRegExp } from './issueKey.js'
 import { InvalidPipeline, parsePipeline } from './logPipeline.js'
 import { isCountedMeasure } from './measures.js'
+import { guidFromSeed, readable, stageRef, stepRef } from './refs.js'
 
 export { bumpVersion, compareVersions, isMajorChange, toSemver } from './versions.js'
 
@@ -16,13 +17,17 @@ export type { VersionLevel } from './versions.js'
 
 const Guid = z.string().min(1)
 
+/** What a stage, step, policy or rule goes by (round 35): any text on one line, without spaces at its ends. */
+export const Name = z.string().regex(/^\S(?:.*\S)?$/, 'a name is text on one line, and does not start or end with a space')
+
 export const WorkStep = z.object({
   guid: Guid,
   n: z.number().int().positive(),
-  name: z.string().min(1),
+  /** Unique in its stage. */
+  name: Name,
+  /** The rules it refers to are the ones its gate checks (`rulesOfStep`). */
   instruction: z.string(),
   gate: GateKind,
-  rules: z.array(z.string().regex(/^\S+ \S+$/, 'a rule reference is "<policy> <rule id>"')),
   report: z.array(z.string()),
   skippable: SkipDecider.optional(),
   if: z.string().min(1).optional(),
@@ -31,7 +36,7 @@ export const WorkStep = z.object({
 export const WorkStage = z.object({
   guid: Guid,
   n: z.number().int().positive(),
-  name: z.string().min(1),
+  name: Name,
   purpose: z.string(),
   if: z.string().min(1).optional(),
   steps: z.array(WorkStep),
@@ -39,14 +44,15 @@ export const WorkStage = z.object({
 
 export const PolicyRule = z.object({
   guid: Guid,
-  id: z.string().min(1),
+  /** Unique in its policy. */
+  name: Name,
   rule: z.string().min(1),
   verified_by: z.string().min(1),
 })
 
 export const WorkPolicy = z.object({
   guid: Guid,
-  name: z.string().regex(/^\S+$/, 'a work policy name has no spaces'),
+  name: Name,
   rules: z.array(PolicyRule),
 })
 
@@ -60,7 +66,7 @@ export const WorkItemLabel = z.object({
   name: z
     .string()
     .regex(LABEL_NAME, 'a label is named with letters, digits, _ and -, starting with a letter or _')
-    .refine((name) => !(CONDITION_KEYWORDS as readonly string[]).includes(name), 'and, or and not are not label names'),
+    .refine((name) => !(CONDITION_KEYWORDS as readonly string[]).includes(name), 'and, or, not and never are not label names'),
   description: z.string().min(1),
   /**
    * For a label made from an input of an earlier Drillmaster: that input, and for an option's label
@@ -146,20 +152,25 @@ export const WorkflowDocument = z
       if (stage.n !== stageIndex + 1) issue(`work stage ${stageIndex + 1} is numbered ${stage.n}`)
       stage.steps.forEach((step, stepIndex) => {
         if (step.n !== stepIndex + 1) issue(`work step ${stage.n}.${stepIndex + 1} is numbered ${stage.n}.${step.n}`)
-        for (const ruleRef of step.rules) {
-          if (!findRule(workflow, ruleRef)) issue(`work step ${stage.n}.${step.n} references unknown rule "${ruleRef}"`)
-        }
       })
     })
+    const twice = (what: string, named: readonly { name: string }[]) => {
+      const name = named.map((one) => one.name).find((candidate, index, all) => all.indexOf(candidate) !== index)
+      if (name !== undefined) issue(`${what} "${name}" is there twice`)
+    }
+    twice('stage', workflow.stages)
+    for (const stage of workflow.stages) twice(`in stage "${stage.name}", step`, stage.steps)
+    twice('policy', workflow.policies)
+    for (const policy of workflow.policies) twice(`in policy "${policy.name}", rule`, policy.rules)
     const labelNames = new Set<string>()
     for (const label of workflow.labels) {
       if (labelNames.has(label.name)) issue(`label "${label.name}" is defined twice`)
       labelNames.add(label.name)
     }
     for (const stage of workflow.stages) {
-      if (stage.if) for (const problem of conditionProblems(workflow, stage.if)) issue(`the if of work stage ${stage.n}: ${problem}`)
+      if (stage.if) for (const problem of conditionProblems(workflow, stage.if)) issue(`the if of ${stageRef(stage)}: ${problem}`)
       for (const step of stage.steps) {
-        if (step.if) for (const problem of conditionProblems(workflow, step.if)) issue(`the if of work step ${stage.n}.${step.n}: ${problem}`)
+        if (step.if) for (const problem of conditionProblems(workflow, step.if)) issue(`the if of ${stepRef(workflow, { stage: stage.n, step: step.n })}: ${problem}`)
       }
     }
     const captureNames = new Set<string>()
@@ -232,6 +243,13 @@ export type ToolCapture = z.infer<typeof ToolCapture>
 export type JudgedMeasure = z.infer<typeof JudgedMeasure>
 export type WorkflowExperiment = z.infer<typeof WorkflowExperiment>
 
+/**
+ * The last stage an upgrade adds to a workflow from before round 35, and its step (D17): a list of the
+ * old numbers, for Agent to replace and then delete. No work item does it, and no history shows it.
+ */
+export const MIGRATION_STAGE_GUID = guidFromSeed('round 35: the migration stage')
+export const MIGRATION_STEP_GUID = guidFromSeed('round 35: the migration step')
+
 export const FIRST_VERSION = '0.0.0'
 
 const emptyWorkflow = (objective: unknown, measures: unknown) => ({ version: FIRST_VERSION, objective, stages: [], policies: [], labels: [], tool_captures: [], measures, experiments: [] })
@@ -244,12 +262,8 @@ export const parseWorkflowZero = (objective: unknown, measures: unknown) => Work
 /** Whether the measure is one Drillmaster counts or one the workflow defines. */
 export const isMeasureOf = (workflow: Pick<WorkflowDocument, 'measures'>, name: string) => isCountedMeasure(name) || workflow.measures.some((measure) => measure.name === name)
 
-/** The workflow as JSON for a reader: GUIDs are Drillmaster's bookkeeping, references are what readers use. */
-export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(workflow, (key, value) => (key === 'guid' || key === 'from_input' || key === 'experiments' ? undefined : value), 2)
+/** What only Drillmaster keeps of a workflow: a reader names each part, and its order is the order it stands in. */
+const NOT_FOR_READING = new Set(['guid', 'n', 'from_input', 'experiments'])
 
-export function findRule(workflow: Pick<WorkflowDocument, 'policies'>, ruleRef: string) {
-  const [policyName, ruleId] = ruleRef.split(' ')
-  const policy = workflow.policies.find((candidate) => candidate.name === policyName)
-  const rule = policy?.rules.find((candidate) => candidate.id === ruleId)
-  return rule ? { ref: ruleRef, policy: policyName!, ...rule } : undefined
-}
+/** The workflow as JSON for a reader: its texts with names, in the order the steps use the rules. */
+export const workflowForReading = (workflow: WorkflowDocument) => JSON.stringify(readable(workflow), (key, value) => (NOT_FOR_READING.has(key) ? undefined : value), 2)

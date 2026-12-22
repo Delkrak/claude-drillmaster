@@ -232,7 +232,7 @@ describe('calls do not read or fold the whole log again (issue #59)', () => {
       }
       for (let i = 0; i < 20; i++) await tool('work_item_report', { token, action: 'report', kind: 'assumption', text: `assumption ${i}` })
       for (let i = 0; i < 15; i++) {
-        await tool('workflow_get', { stage: 1 })
+        await tool('workflow_get', { stage: 'build' })
         await tool('work_item_find', {})
       }
       await app.projectView(key)

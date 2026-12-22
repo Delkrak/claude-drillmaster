@@ -40,7 +40,7 @@ test('the work item page @screens', async ({ page }) => {
   await page.getByTestId('item-state').waitFor()
   await page.evaluate(() => document.fonts.ready)
   await page.screenshot({ path: path.join(SCREENS, 'item-0-landing.png') })
-  const failingTest = page.getByRole('button', { name: '3.1 reproduce the bug with a failing test', exact: true })
+  const failingTest = page.getByRole('button', { name: 'reproduce the bug with a failing test', exact: true })
   await failingTest.click()
   await page.mouse.move(0, 0)
   await failingTest.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
@@ -98,7 +98,7 @@ test('the measures @screens', async ({ page }) => {
   await page.getByTestId('item-state').waitFor()
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await page.screenshot({ path: path.join(SCREENS, 'measures-2-item.png') })
-  const failingTest = page.getByRole('button', { name: '3.1 reproduce the bug with a failing test', exact: true })
+  const failingTest = page.getByRole('button', { name: 'reproduce the bug with a failing test', exact: true })
   await failingTest.click()
   await page.mouse.move(0, 0)
   await failingTest.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))
@@ -137,9 +137,9 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
   }
 
   await yes()
-  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: '1', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', rules: [], report: [] } }] })
+  await stage({ action: 'add', change: 'lint first', purpose: 'Owner fixed lint by hand', ops: [{ op: 'add_step', stage: 'build', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] })
   // Not asked for yet: it waits as Agent's question, shown above the staged change.
-  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: '1.2', instruction: 'Run npm test twice.' }] }
+  const testTwice = { action: 'add', change: 'test twice', purpose: 'a flaky test slipped through', ops: [{ op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test twice.' }] }
   await stage(testTwice)
   for (const width of [1440, 800] as const) {
     await page.setViewportSize({ width, height: 900 })
@@ -185,7 +185,7 @@ test('the work item labels, label checks and handed-in files @screens', async ({
   await page.evaluate(() => document.fonts.ready)
   await page.getByRole('button', { name: /^label checks/ }).click()
   await page.screenshot({ path: path.join(SCREENS, 'labels-0-item.png') })
-  const ownerApproves = page.getByRole('button', { name: '2.1 Owner approves', exact: true })
+  const ownerApproves = page.getByRole('button', { name: 'Owner approves', exact: true })
   await ownerApproves.click()
   await page.mouse.move(0, 0)
   await ownerApproves.evaluate((element) => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 140))

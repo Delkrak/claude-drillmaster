@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { foldState } from '../../src/core/state.js'
 import { BUILT_IN_STEP, changedLabels, deliverWorkItem, handInGate, LabelsNeeded, nextPosition, patchOfLabels, recordReport, Refused, requestSkip, summaryOf, waitingForLabelsOf, withBuiltInStep } from '../../src/core/work.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
+import { OBJECTIVE, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const at = '2026-11-09T10:00:00Z'
 const w0 = workflowZero(OBJECTIVE as never)
@@ -30,7 +29,7 @@ const SIZE = {
     { value: 'large', description: 'several files' },
   ],
   guid: 'guid-input',
-  set_at: '1.1',
+  set_at: 'build "run the tests"',
   by: 'agent' as const,
   instruction: 'How big is the change?',
 }
@@ -50,15 +49,15 @@ describe('progression', () => {
 describe('work gates', () => {
   it('accepts a passing self gate and moves on', () => {
     const state = run()
-    const decision = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test 1.1')], text: 'green' })
+    const decision = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test green')], text: 'green' })
     expect(decision.events.map((e) => e.type)).toEqual(['gate_submitted', 'gate_verdict'])
     expect(decision.answer).toMatchObject({ verdict: 'accepted', by: 'agent', next: { stage: 1, step: 2 } })
   })
 
   it('rejects a failed self check and keeps the work at the same step', () => {
     const state = run()
-    const decision = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test 1.1', false)], text: 'red' })
-    expect(decision.answer).toMatchObject({ verdict: 'rejected', rule: 'test 1.1', next: { stage: 1, step: 1 } })
+    const decision = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test green', false)], text: 'red' })
+    expect(decision.answer).toMatchObject({ verdict: 'rejected', rule: W.policies[0]!.rules[0]!.guid, next: { stage: 1, step: 1 } })
     const after = foldState([...seed(W), started(W.version, 1, 1), ...asEvents(decision.events)])
     expect(after.workItems.wi_1).toMatchObject({ stage: 1, step: 1, rejections: 1 })
   })
@@ -66,33 +65,33 @@ describe('work gates', () => {
   it('needs exactly one self check per referenced rule', () => {
     const state = run()
     const item = state.workItems.wi_1!
-    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [], text: 't' })).toThrow(/Missing: test 1.1/)
-    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [check('test 1.1'), check('pr 1.1')], text: 't' })).toThrow(/Not referenced: pr 1.1/)
-    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [check('test 1.1'), check('test 1.1')], text: 't' })).toThrow(Refused)
+    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [], text: 't' })).toThrow(/Missing: test green/)
+    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [check('test green'), check('pr described')], text: 't' })).toThrow(/Not referenced: pr described/)
+    expect(() => handInGate(state, item, { stage: 1, step: 1, self_check: [check('test green'), check('test green')], text: 't' })).toThrow(Refused)
   })
 
   it('keeps work steps in order', () => {
     const state = run()
-    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 1, step: 2, self_check: [check('pr 1.1')], text: 't' })).toThrow(/at work step 1.1/)
+    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 1, step: 2, self_check: [check('pr described')], text: 't' })).toThrow(/at work step build "run the tests"/)
   })
 
   it('leaves an Owner gate pending, and blocks the next gate and delivery', () => {
     const toReview = asEvents([{ type: 'gate_verdict', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false }])
     const state = run(toReview)
-    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 2, step: 1, self_check: [check('pr 1.1')], text: 'PR #40' })).toThrow(/Owner gate: Owner judges it, against pr 1.1\. Hand it in with no self_check/)
+    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 2, step: 1, self_check: [check('pr described')], text: 'PR #40' })).toThrow(/Owner gate: Owner judges it, against pr described\. Hand it in with no self_check/)
     const decision = handInGate(state, state.workItems.wi_1!, { stage: 2, step: 1, self_check: [], text: 'PR #40' })
     expect(decision.answer).toMatchObject({ verdict: 'pending', gate: 'owner' })
     const pending = run([...toReview, ...asEvents(decision.events)])
     expect(pending.workItems.wi_1!.pending_gate).toEqual({ stage: 2, step: 1, step_guid: expect.any(String), event: expect.any(String), gate: 'owner', text: 'PR #40' })
     expect(() => handInGate(pending, pending.workItems.wi_1!, { stage: 2, step: 1, self_check: [], text: 'again' })).toThrow(/pending/)
-    expect(() => deliverWorkItem(pending.workItems.wi_1!, DELIVERY)).toThrow(/pending/)
+    expect(() => deliverWorkItem(pending.workItems.wi_1!, DELIVERY, W)).toThrow(/pending/)
   })
 
   it('reports the labels a gate gives, which count whatever its verdict', () => {
-    const withSize = migrateWorkflow({ ...W, labels: undefined, inputs: [SIZE] })
+    const withSize = testWorkflow({ ...W, labels: undefined, inputs: [SIZE] })
     const state = run([], withSize)
     const item = state.workItems.wi_1!
-    const gate = { stage: 1, step: 1, self_check: [check('test 1.1', false)], text: 'red' }
+    const gate = { stage: 1, step: 1, self_check: [check('test green', false)], text: 'red' }
     const patch = patchOfLabels([withSize], { small: true, large: false })
     const decision = handInGate(state, item, gate, [], patch)
     expect(decision.events.map((e) => e.type)).toEqual(['labels_reported', 'gate_submitted', 'gate_verdict'])
@@ -103,7 +102,7 @@ describe('work gates', () => {
 })
 
 /** Build, with a screenshot step only for what users see, and a stage of docs only for features. */
-const LABELLED = migrateWorkflow({
+const LABELLED = testWorkflow({
   version: '1.0.0',
   objective: W.objective,
   stages: [
@@ -112,12 +111,12 @@ const LABELLED = migrateWorkflow({
       name: 'build',
       purpose: 'it works',
       steps: [
-        { n: 1, name: 'write the code', instruction: 'Write it.', gate: 'self', rules: ['test 1.1'], report: [] },
-        { n: 2, name: 'take screenshots', instruction: 'Screenshot it.', gate: 'self', rules: [], report: [], if: 'ui' },
-        { n: 3, name: 'review it', instruction: 'Ask Drillmaster.', gate: 'drillmaster', rules: [], report: [], if: 'not ui' },
+        { n: 1, name: 'write the code', instruction: 'Write it. Follow {{rule test green}}.', gate: 'self', report: [] },
+        { n: 2, name: 'take screenshots', instruction: 'Screenshot it.', gate: 'self', report: [], if: 'ui' },
+        { n: 3, name: 'review it', instruction: 'Ask Drillmaster.', gate: 'drillmaster', report: [], if: 'not ui' },
       ],
     },
-    { n: 2, name: 'docs', purpose: 'it is documented', if: 'feature', steps: [{ n: 1, name: 'write the docs', instruction: 'Document it.', gate: 'self', rules: [], report: [] }] },
+    { n: 2, name: 'docs', purpose: 'it is documented', if: 'feature', steps: [{ n: 1, name: 'write the docs', instruction: 'Document it.', gate: 'self', report: [] }] },
   ],
   policies: W.policies,
   labels: [
@@ -135,7 +134,7 @@ const handIn = (stage: number, step: number) => ({ stage, step, self_check: [], 
 
 describe('labels, read by the conditions (issue #39)', () => {
   it('reads labels by name, in the item version first, else the latest, refusing a name neither lists', () => {
-    const withSize = migrateWorkflow({ ...W, labels: undefined, inputs: [SIZE] })
+    const withSize = testWorkflow({ ...W, labels: undefined, inputs: [SIZE] })
     expect(patchOfLabels([LABELLED], { ui: true })).toEqual([label('ui', true)])
     expect(patchOfLabels([W, withSize], { large: true, small: false }).map((entry) => [entry.name, entry.value])).toEqual([
       ['large', true],
@@ -161,7 +160,7 @@ describe('labels, read by the conditions (issue #39)', () => {
       }
     })() as LabelsNeeded
     expect(refusal).toBeInstanceOf(LabelsNeeded)
-    expect(refusal.message).toMatch(/Whether step 1\.2 applies depends on label `ui` \(It changes what users see\.\), which step 1\.2 "take screenshots" needs to tell whether it applies, and they are not reported\. Nothing is stored\./)
+    expect(refusal.message).toMatch(/Whether step build "take screenshots" applies depends on label `ui` \(It changes what users see\.\), which step build "take screenshots" needs to tell whether it applies, and they are not reported\. Nothing is stored\./)
     expect(refusal.event).toEqual({
       type: 'labels_needed',
       work_item_id: 'wi_1',
@@ -180,7 +179,7 @@ describe('labels, read by the conditions (issue #39)', () => {
       ['labels_reported', undefined],
       ['step_skip_decided', 'condition'],
     ])
-    expect(decision.answer).toMatchObject({ no_longer_applies: expect.stringMatching(/^Step 1\.2 "take screenshots" applies only when ui, and ui is reported false\./), next: { stage: 1, step: 3 } })
+    expect(decision.answer).toMatchObject({ no_longer_applies: expect.stringMatching(/^Step build "take screenshots" applies only when ui, and ui is reported false\./), next: { stage: 1, step: 3 } })
     expect(String(decision.answer.note)).toContain('the hand-in was not kept; the labels are.')
     const after = onLabelled([...passed(1, 1, { stage: 1, step: 2 }), ...reported(1, 1, label('feature', true)), ...asEvents(decision.events)]).workItems.wi_1!
     expect(after).toMatchObject({ stage: 1, step: 3, reports: 0, condition_skipped_step_guids: [LABELLED.stages[0]!.steps[1]!.guid] })
@@ -211,7 +210,7 @@ describe('labels, read by the conditions (issue #39)', () => {
       ]),
     ])
     const refused = () => requestSkip(state, state.workItems.wi_1!, { stage: 1, step: 3, why: 'w' })
-    expect(refused).toThrow('The drillmaster gate of work step 1.3 is pending. Send labels that make the step not apply with work_item_gate (`labels`) when you hand it in again.')
+    expect(refused).toThrow('The drillmaster gate of work step build "review it" is pending. Send labels that make the step not apply with work_item_gate (`labels`) when you hand it in again.')
   })
 
   it("refuses a false step whose walk stops at a step it can't tell, storing nothing", () => {
@@ -220,7 +219,7 @@ describe('labels, read by the conditions (issue #39)', () => {
     expect(handInGate(state, state.workItems.wi_1!, handIn(1, 3), [], [label('ui', true), label('feature', false)]).answer).toMatchObject({ no_longer_applies: expect.any(String), done: true })
     const refused = () => handInGate(state, state.workItems.wi_1!, handIn(1, 3), [], [label('ui', true)])
     expect(refused).toThrow(LabelsNeeded)
-    expect(refused).toThrow(/can't move past work step 1\.3: it needs label `feature` \(It adds something new\.\), which stage 2 "docs" needs/)
+    expect(refused).toThrow(/can't move past work step build "review it": it needs label `feature` \(It adds something new\.\), which stage docs needs/)
   })
 
   it('skips a step an earlier call left false, at its next gate', () => {
@@ -240,22 +239,22 @@ describe('labels, read by the conditions (issue #39)', () => {
   it('refuses a gate whose move reaches a stage that needs a label not reported, for every gate kind', () => {
     const state = onLabelled([...passed(1, 1, { stage: 1, step: 3 }), ...reported(1, 1, label('ui', false))])
     const refused = () => handInGate(state, state.workItems.wi_1!, handIn(1, 3))
-    expect(refused).toThrow(/stage 2 "docs" needs/)
+    expect(refused).toThrow(/stage docs needs/)
     expect(handInGate(state, state.workItems.wi_1!, handIn(1, 3), [], [label('feature', true)]).answer).toMatchObject({ verdict: 'pending', gate: 'drillmaster' })
   })
 
   it("doesn't test the move of a self gate whose self check failed", () => {
     const state = onLabelled([])
-    const failed = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test 1.1', false)], text: 'red' })
+    const failed = handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test green', false)], text: 'red' })
     expect(failed.answer).toMatchObject({ verdict: 'rejected', next: { stage: 1, step: 1 } })
-    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test 1.1')], text: 'green' })).toThrow(/step 1\.2 "take screenshots" needs/)
+    expect(() => handInGate(state, state.workItems.wi_1!, { stage: 1, step: 1, self_check: [check('test green')], text: 'green' })).toThrow(/step build "take screenshots" needs/)
   })
 
   it('lists what a work item waits for: its own step first, else the move past it', () => {
     const atTwo = onLabelled(passed(1, 1, { stage: 1, step: 2 }))
-    expect(waitingForLabelsOf(atTwo, atTwo.workItems.wi_1!).map((wait) => [wait.name, wait.needed_by.ref])).toEqual([['ui', 'step 1.2 "take screenshots"']])
+    expect(waitingForLabelsOf(atTwo, atTwo.workItems.wi_1!).map((wait) => [wait.name, wait.needed_by.ref])).toEqual([['ui', 'step build "take screenshots"']])
     const told = onLabelled([...passed(1, 1, { stage: 1, step: 2 }), ...reported(1, 1, label('ui', true))])
-    expect(waitingForLabelsOf(told, told.workItems.wi_1!).map((wait) => [wait.name, wait.needed_by.ref])).toEqual([['feature', 'stage 2 "docs"']])
+    expect(waitingForLabelsOf(told, told.workItems.wi_1!).map((wait) => [wait.name, wait.needed_by.ref])).toEqual([['feature', 'stage docs']])
     const all = onLabelled([...passed(1, 1, { stage: 1, step: 2 }), ...reported(1, 1, label('ui', true), label('feature', false))])
     expect(waitingForLabelsOf(all, all.workItems.wi_1!)).toEqual([])
   })
@@ -316,28 +315,28 @@ describe('reports, delivery and the post mortem', () => {
   it('delivers with the post mortem in one go, and only after every gate', () => {
     const zero = foldState([...seed(w0), started('0.0.0', null, null)])
     expect(zero.workItems.wi_1!.gates_done).toBe(true)
-    const delivered = deliverWorkItem(zero.workItems.wi_1!, DELIVERY)
+    const delivered = deliverWorkItem(zero.workItems.wi_1!, DELIVERY, w0)
     expect(delivered.events).toEqual([
       { type: 'work_item_delivered', work_item_id: 'wi_1', summary: 'adds the export' },
       { type: 'post_mortem_written', work_item_id: 'wi_1', author: 'agent', ...POST_MORTEM },
     ])
     expect(delivered.answer).toEqual({ delivered: 'wi_1', key: '#1', post_mortem: 'recorded', summary: 'adds the export' })
     expect(() => handInGate(zero, zero.workItems.wi_1!, { stage: 1, step: 1, self_check: [], text: 't' })).toThrow(/Deliver the work item with your post mortem/)
-    expect(() => deliverWorkItem(run().workItems.wi_1!, DELIVERY)).toThrow(/Every work gate must pass/)
+    expect(() => deliverWorkItem(run().workItems.wi_1!, DELIVERY, W)).toThrow(/Every work gate must pass/)
   })
 
   it('refuses to deliver a work item without a key, pointing to work_item_update', () => {
     const keyless = foldState([...seed(w0), { ...started('0.0.0', null, null), issue: 'CSV export' } as DrillmasterEvent])
     expect(keyless.workItems.wi_1!.key).toBeNull()
-    expect(() => deliverWorkItem(keyless.workItems.wi_1!, DELIVERY)).toThrow(/has no key, so it can't be delivered\. Set its key first: work_item_update/)
+    expect(() => deliverWorkItem(keyless.workItems.wi_1!, DELIVERY, w0)).toThrow(/has no key, so it can't be delivered\. Set its key first: work_item_update/)
   })
 
   it('writes only the post mortem of an old work item delivered without one, and refuses a second', () => {
     const old = [...seed(w0), started('0.0.0', null, null), ...asEvents([{ type: 'work_item_delivered', work_item_id: 'wi_1', pr: '#2', summary: 's' }])]
-    const written = deliverWorkItem(foldState(old).workItems.wi_1!, DELIVERY)
+    const written = deliverWorkItem(foldState(old).workItems.wi_1!, DELIVERY, w0)
     expect(written.events.map((event) => event.type)).toEqual(['post_mortem_written'])
     expect(written.answer).toMatchObject({ post_mortem: 'recorded', note: expect.stringContaining('delivered before') })
-    expect(() => deliverWorkItem(foldState([...old, ...asEvents(written.events)]).workItems.wi_1!, DELIVERY)).toThrow(/is delivered, with your post mortem: it is closed/)
+    expect(() => deliverWorkItem(foldState([...old, ...asEvents(written.events)]).workItems.wi_1!, DELIVERY, w0)).toThrow(/is delivered, with your post mortem: it is closed/)
   })
 
   it("sums the work up as the last accepted hand-in, or as nothing done when every step was skipped", () => {
@@ -355,7 +354,7 @@ describe('reports, delivery and the post mortem', () => {
       { type: 'step_skip_decided', work_item_id: 'wi_1', stage: 1, step: 1, accepted: true, by: 'agent', why: 'no code changed', next: { stage: 1, step: 2 }, done: false },
       { type: 'step_skip_decided', work_item_id: 'wi_1', stage: 1, step: 2, accepted: true, by: 'condition', why: 'ui is false', next: { stage: null, step: null }, done: true },
     ])
-    expect(summaryOf(skipped, 'wi_1')).toBe('Nothing was done: every step was skipped, as Drillmaster recorded.\n\n- step 1.1: no code changed\n- step 1.2: ui is false')
+    expect(summaryOf([...seed(W), ...skipped], 'wi_1')).toBe('Nothing was done: every step was skipped, as Drillmaster recorded.\n\n- step build "run the tests": no code changed\n- step build "say what the pull request changes": ui is false')
     expect(summaryOf([], 'wi_1')).toBeUndefined()
   })
 
@@ -381,7 +380,7 @@ describe('the built-in step of a workflow with no stages (issue #39)', () => {
   it('is step 0.1 "do the work", a self gate with no rules, and leaves a workflow with stages as it is', () => {
     const builtIn = withBuiltInStep(w0)
     expect(BUILT_IN_STEP).toEqual({ stage: 0, step: 1, name: 'do the work' })
-    expect(builtIn.stages).toEqual([{ guid: '', n: 0, name: expect.any(String), purpose: expect.any(String), steps: [expect.objectContaining({ guid: '', n: 1, name: 'do the work', gate: 'self', rules: [] })] }])
+    expect(builtIn.stages).toEqual([{ guid: '', n: 0, name: expect.any(String), purpose: expect.any(String), steps: [expect.objectContaining({ guid: '', n: 1, name: 'do the work', gate: 'self' })] }])
     expect(withBuiltInStep(W)).toBe(W)
   })
 
@@ -396,6 +395,6 @@ describe('the built-in step of a workflow with no stages (issue #39)', () => {
     expect(decision.answer).toMatchObject({ verdict: 'accepted', done: true, note: expect.stringContaining('work_item_deliver') })
     const after = foldState([...seed(w0), started('0.0.0', 0, 1), ...asEvents(decision.events)])
     expect(after.workItems.wi_1).toMatchObject({ gates_done: true, stage: null })
-    expect(deliverWorkItem(after.workItems.wi_1!, { summary: summaryOf(asEvents(decision.events), 'wi_1'), postMortem: POST_MORTEM }).answer).toMatchObject({ summary: 'did it' })
+    expect(deliverWorkItem(after.workItems.wi_1!, { summary: summaryOf(asEvents(decision.events), 'wi_1'), postMortem: POST_MORTEM }, w0).answer).toMatchObject({ summary: 'did it' })
   })
 })

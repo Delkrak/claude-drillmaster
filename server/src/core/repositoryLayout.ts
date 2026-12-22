@@ -3,6 +3,8 @@ import type { DrillmasterEvent } from './events.js'
 import { writtenBeforeMeasuresWereJudged } from './measures.js'
 import { isStagingEvent } from './state.js'
 import type { ProjectState, WorkItemState } from './state.js'
+import { stepRef } from './refs.js'
+import { workflowOfWorkItem } from './work.js'
 import type { WorkflowDocument } from './workflow.js'
 import { compareVersions, toSemver } from './versions.js'
 
@@ -207,12 +209,12 @@ export function isPublishMoment(event: DrillmasterEvent) {
   }
 }
 
-export const mergeMessage = (item: WorkItemState) =>
+export const mergeMessage = (state: ProjectState, item: WorkItemState) =>
   item.status === 'abandoned'
-    ? `${item.work_item_id} (${item.issue}): abandoned ${abandonedWhere(item)} on workflow ${item.workflow_version}: ${(item.abandoned?.why ?? '').trim().split('\n')[0]!.trim()}`
+    ? `${item.work_item_id} (${item.issue}): abandoned ${abandonedWhere(state, item)} on workflow ${item.workflow_version}: ${(item.abandoned?.why ?? '').trim().split('\n')[0]!.trim()}`
     : `${item.work_item_id} (${item.issue}): delivered ${item.pr ? `as ${item.pr} ` : ''}on workflow ${item.workflow_version}, ${item.rejections} gate rejection${item.rejections === 1 ? '' : 's'}`
 
-const abandonedWhere = (item: WorkItemState) => (item.abandoned?.stage == null ? 'past its last step' : `at step ${item.abandoned.stage}.${item.abandoned.step}`)
+const abandonedWhere = (state: ProjectState, item: WorkItemState) => (item.abandoned?.stage == null ? 'past its last step' : `at ${stepRef(workflowOfWorkItem(state, item), item.abandoned)}`)
 
 /** The artifacts of a work item that these events hold: its reports' and gate hand-ins', and an old delivery's. */
 const artifactsOf = (events: readonly DrillmasterEvent[], workItemId: string) =>

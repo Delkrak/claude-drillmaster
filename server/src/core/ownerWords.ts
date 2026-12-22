@@ -1,3 +1,4 @@
+import { stepNameOf, versionsIn } from './refs.js'
 import type { DrillmasterEvent, WorkTrace } from './events.js'
 
 /**
@@ -77,14 +78,12 @@ export function ownWordsOfTrace(trace: WorkTrace): string | undefined {
 const wordsOf = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
 
 /**
- * Whether Owner's words name a step in full: its number as a number of its own ("2.2", "2.2." at a
- * sentence's end; not "12.2", "2.21" or "2.2.1") and its whole name as whole words, case and
- * punctuation aside.
+ * Whether Owner's words name a step in full: its whole name as whole words, case and punctuation
+ * aside. `stageName`: given when another stage has a step of that name, and then named too.
  */
-export function namesStepInFull(text: string, stage: number, step: number, name: string) {
-  const number = new RegExp(`(?<![\\d.])${stage}\\.${step}(?!\\d|\\.\\d)`)
-  const words = wordsOf(name)
-  return words.trim() !== '' && number.test(text) && wordsOf(text).includes(words)
+export function namesStepInFull(text: string, name: string, stageName?: string) {
+  const said = wordsOf(text)
+  return [name, ...(stageName === undefined ? [] : [stageName])].every((part) => wordsOf(part).trim() !== '' && said.includes(wordsOf(part)))
 }
 
 /** What Agent said to Owner in a trace; undefined for any other trace. */
@@ -162,6 +161,7 @@ export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsW
   const { start, atStep } = windowBounds(events, window)
   // Used lines can be before the window: read from the start then, keeping only them before it.
   const from = Object.keys(used).length ? 0 : start
+  const versions = versionsIn(events)
   const turns: OwnerWords[][] = []
   let agentLines: OwnerWords[] = []
   for (const [offset, event] of events.slice(from).entries()) {
@@ -179,7 +179,7 @@ export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsW
         by: 'owner',
         words: owner,
         ...(usedHere ? { used: usedHere } : {}),
-        ...(event.stage !== null && event.step !== null ? { at_step: `${event.stage}.${event.step}` } : {}),
+        ...(event.stage !== null && event.step !== null ? { at_step: stepNameOf(versions, event) } : {}),
         ...(index >= start && index < atStep ? { in_advance: true as const } : {}),
         ...(own ? { own_words: own } : {}),
         ...(window.since === 'event' && window.item !== undefined && event.work_item_id === window.item ? { on_item: true as const } : {}),

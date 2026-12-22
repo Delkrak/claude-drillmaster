@@ -242,11 +242,11 @@ describe('how a stop and a hold show (issue #54)', () => {
     const events = history()
     const prompt = retroSummary(foldState(events), events, [])
     expect(prompt).toContain('## Work items stopped and still open')
-    expect(prompt).toContain(`- KEE-1: t (wi_a) at step 1.1, ${at(4)}: waiting on the API team`)
-    expect(prompt).toContain('- KEE-4: t (wi_c) at step 1.1, left without a stop')
+    expect(prompt).toContain(`- KEE-1: t (wi_a) at step build "run the tests", ${at(4)}: waiting on the API team`)
+    expect(prompt).toContain('- KEE-4: t (wi_c) at step build "run the tests", left without a stop')
     expect(prompt).toContain('- take-ups refused because the session held another open work item: 1')
-    expect(prompt).toMatch(/KEE-1: t \(wi_a\) at step 1\.1, on workflow [^ ]+ \(stopped\)/)
-    expect(prompt).toMatch(/KEE-2: t \(wi_b\) at step 1\.1, on workflow [^ ]+ \(held by a session, last active [^)]+\)/)
+    expect(prompt).toMatch(/KEE-1: t \(wi_a\) at step build "run the tests", on workflow [^ ]+ \(stopped\)/)
+    expect(prompt).toMatch(/KEE-2: t \(wi_b\) at step build "run the tests", on workflow [^ ]+ \(held by a session, last active [^)]+\)/)
   })
 })
 
@@ -264,19 +264,19 @@ describe('the pages show stops and take-overs (issue #54)', () => {
 
   it('the item page shows the stop in its header while stopped, and every stop and take-over in order', () => {
     const page = workItemPageView(history(), 'wi_a')!
-    expect(page.stopped).toEqual({ at: at(6), why: 'parked again', step: '1.1', implicit: false })
+    expect(page.stopped).toEqual({ at: at(6), why: 'parked again', step: 'build "run the tests"', implicit: false })
     expect(page.holding).toEqual([
-      { at: at(4), kind: 'stopped', step: '1.1', why: 'waiting on the API team' },
-      { at: at(6), kind: 'stopped', step: '1.1', why: 'parked again' },
+      { at: at(4), kind: 'stopped', step: 'build "run the tests"', why: 'waiting on the API team' },
+      { at: at(6), kind: 'stopped', step: 'build "run the tests"', why: 'parked again' },
     ])
     const other = workItemPageView(history(), 'wi_b')!
     expect(other.stopped).toBeNull()
-    expect(other.holding).toEqual([{ at: at(1), kind: 'taken_over', step: '1.1', why: '' }])
+    expect(other.holding).toEqual([{ at: at(1), kind: 'taken_over', step: 'build "run the tests"', why: '' }])
   })
 
   it('the list says where a stopped item stopped, and the process page marks it', () => {
     const list = workItemsListView(history())
-    expect(list.items.find((item) => item.key === 'KEE-1')).toMatchObject({ stopped_at: '1.1' })
+    expect(list.items.find((item) => item.key === 'KEE-1')).toMatchObject({ stopped_at: 'build "run the tests"' })
     expect(list.items.find((item) => item.key === 'KEE-2')).toMatchObject({ stopped_at: null })
     const refs = JSON.stringify(workflowPageView(history()))
     expect(refs).toContain('"work_item_id":"wi_a","issue":"KEE-1: t","stopped":true')

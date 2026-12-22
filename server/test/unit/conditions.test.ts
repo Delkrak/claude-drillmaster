@@ -2,9 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { conditionInWords, describeLabelsOf, evaluateCondition, InvalidCondition, parseCondition } from '../../src/core/conditions.js'
 import { labelsOfInputs, optionLabelGuid } from '../../src/core/deprecated/inputs.js'
 import { labelConditionOf } from '../../src/core/deprecated/conditionLabels.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { WorkflowDocument } from '../../src/core/workflow.js'
-import { WORKFLOW_3 } from '../helpers.js'
+import { WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const evaluate = (text: string, labels: Record<string, boolean | undefined>) => evaluateCondition(parseCondition(text), labels)
 
@@ -62,11 +61,11 @@ describe('a workflow with conditions', () => {
 
   it('refuses one that names a label it does not list', () => {
     const problems = (workflow: unknown) => WorkflowDocument.safeParse(workflow).error?.issues.map((issue) => issue.message)
-    expect(problems(withIf('large', undefined))).toEqual([`the if of work stage 2: it names label "large", which the workflow doesn't list`])
+    expect(problems(withIf('large', undefined))).toEqual([`the if of stage review: it names label "large", which the workflow doesn't list`])
   })
 
   it('reads a label written with where it was decided, dropping it', () => {
-    expect(WorkflowDocument.parse(withIf(undefined, 'bug', { ...bug, set_at: '1.2' } as typeof bug)).labels).toEqual([bug])
+    expect(WorkflowDocument.parse(withIf(undefined, 'bug', { ...bug, set_at: 'build "say what the pull request changes"' } as typeof bug)).labels).toEqual([bug])
   })
 
   it('refuses a label named like a keyword', () => {
@@ -79,7 +78,7 @@ describe('inputs written before labels', () => {
   const ui = { guid: 'guid-ui', name: 'ui', options: [{ value: 'yes', description: 'it shows' }, { value: 'no', description: "it doesn't" }], set_at: 'start', by: 'agent', instruction: 'Does it change the UI?' }
 
   it('become a label of the same GUID for a yes/no input, and one label per option otherwise', () => {
-    const migrated = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] })
+    const migrated = testWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] })
     expect(migrated.labels.map((label) => [label.name, label.guid])).toEqual([
       ['bug', optionLabelGuid('guid-kind', 'bug')],
       ['feature', optionLabelGuid('guid-kind', 'feature')],
@@ -94,14 +93,14 @@ describe('inputs written before labels', () => {
   })
 
   it('turn their conditions into conditions on labels', () => {
-    const labels = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] }).labels
+    const labels = testWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [kind, ui] }).labels
     expect(labelConditionOf("kind == 'bug' && ui == 'yes'", labels)).toBe('bug and ui')
     expect(labelConditionOf("kind != 'bug' || ui == 'no'", labels)).toBe('not bug or not ui')
     expect(labelConditionOf("kind in ['bug', 'feature']", labels)).toBe('bug or feature')
   })
 
   it('read metrics written before they were inputs, keeping their GUIDs', () => {
-    const migrated = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, metrics: [{ guid: 'guid-size', name: 'size', categories: ui.options, at_step: '1.1', by: 'agent', instruction: 'How big?' }] })
+    const migrated = testWorkflow({ ...WORKFLOW_3, labels: undefined, metrics: [{ guid: 'guid-size', name: 'size', categories: ui.options, at_step: 'build "run the tests"', by: 'agent', instruction: 'How big?' }] })
     expect(migrated.labels).toEqual([{ guid: 'guid-size', name: 'size', description: 'How big?', from_input: { guid: 'guid-size', name: 'size' } }])
     expect(migrated).not.toHaveProperty('metrics')
   })

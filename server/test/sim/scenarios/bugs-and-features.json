@@ -20,7 +20,6 @@
             "name": "write down what is wrong or wanted",
             "instruction": "Read the issue and the code it is about. Report what is wrong (for a bug) or wanted (for a feature), as an assumption where the issue leaves it open.",
             "gate": "self",
-            "rules": [],
             "report": ["what is wrong or wanted"]
           }
         ]
@@ -33,18 +32,16 @@
           {
             "n": 1,
             "name": "reproduce the bug with a failing test",
-            "instruction": "For a bug: write a test under test/ that fails because of the bug, and show it failing. A feature has no bug to reproduce: skip this step with work_item_skip.",
+            "instruction": "For a bug: write a test under test/ that fails because of the bug, and show it failing. A feature has no bug to reproduce: skip this step with work_item_skip. Follow {{rule test \"red first\"}}.",
             "gate": "self",
-            "rules": ["test 1.2"],
             "report": ["the failing test output"],
             "skippable": "self"
           },
           {
             "n": 2,
             "name": "write the code and its tests",
-            "instruction": "Make the change, with tests under test/. Run npm test until it is green.",
+            "instruction": "Make the change, with tests under test/. Run npm test until it is green. Follow {{rule test green}}.",
             "gate": "self",
-            "rules": ["test 1.1"],
             "report": ["the test output"]
           },
           {
@@ -52,7 +49,6 @@
             "name": "document it for users",
             "instruction": "When users see the change, say in README.md what they can now do. A change users don't see needs no documentation: ask to skip this step, and Drillmaster decides.",
             "gate": "self",
-            "rules": [],
             "report": ["what README.md now says"],
             "skippable": "drillmaster"
           }
@@ -63,8 +59,8 @@
       {
         "name": "test",
         "rules": [
-          { "id": "1.1", "rule": "every change has a test, and npm test is green", "verified_by": "the npm test output" },
-          { "id": "1.2", "rule": "a bug fix starts with a test that fails because of the bug", "verified_by": "the failing test output, before the fix" }
+          { "name": "green", "rule": "every change has a test, and npm test is green", "verified_by": "the npm test output" },
+          { "name": "red first", "rule": "a bug fix starts with a test that fails because of the bug", "verified_by": "the failing test output, before the fix" }
         ]
       }
     ],

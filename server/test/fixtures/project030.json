@@ -1,0 +1,2428 @@
+{
+ "about": "Two projects written by Drillmaster 0.30.0 (its own code, a scripted reviewer), frozen before round 35 changed the form of a workflow. Tokens are of the open items.",
+ "projects": {
+  "staged": {
+   "dir": "/projects/upgraded",
+   "tokens": {
+    "#2": "secret_2",
+    "#3": "secret_3",
+    "#4": "secret_4"
+   },
+   "events": [
+    {
+     "id": "init_18",
+     "at": "2026-11-01T00:00:00Z",
+     "drillmaster_version": "0.30.0",
+     "type": "project_initialized",
+     "dir": "/projects/upgraded",
+     "workflow": {
+      "version": "0.0.0",
+      "objective": {
+       "text": "ship features without Owner stepping in",
+       "measures": [
+        "policy friction",
+        "gate_rejections_per_item"
+       ]
+      },
+      "stages": [],
+      "policies": [],
+      "labels": [],
+      "tool_captures": [],
+      "measures": [
+       {
+        "name": "policy friction",
+        "short": "PF",
+        "color": "orange",
+        "definition": "Owner repeats a policy",
+        "show": true
+       }
+      ],
+      "experiments": []
+     }
+    },
+    {
+     "id": "ev_1",
+     "at": "2026-11-09T10:00:00.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "session_registered",
+     "session_id": "s1",
+     "source": "implicit"
+    },
+    {
+     "id": "ev_2",
+     "at": "2026-11-09T10:00:01.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "change the workflow so"
+    },
+    {
+     "id": "ev_3",
+     "at": "2026-11-09T10:00:02.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_4",
+     "at": "2026-11-09T10:00:03.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "change_staged",
+     "base": null,
+     "edit": "add",
+     "change": "the first workflow",
+     "purpose": "p",
+     "ops": [
+      {
+       "op": "add_policy",
+       "name": "test",
+       "rules": [
+        {
+         "id": "1.1",
+         "rule": "the tests run green, see step 1.1",
+         "verified_by": "the test output"
+        },
+        {
+         "id": "1.2",
+         "rule": "nobody uses this rule",
+         "verified_by": "reading"
+        }
+       ]
+      },
+      {
+       "op": "add_policy",
+       "name": "pr",
+       "rules": [
+        {
+         "id": "1.1",
+         "rule": "the PR says what it changes",
+         "verified_by": "reading the PR"
+        },
+        {
+         "id": "2",
+         "rule": "CI reads ${{ github.ref }}",
+         "verified_by": "`${{ secrets.TOKEN }}` is not printed"
+        }
+       ]
+      },
+      {
+       "op": "add_label",
+       "label": {
+        "name": "never",
+        "description": "the change never reaches a user"
+       }
+      },
+      {
+       "op": "add_label",
+       "label": {
+        "name": "never_",
+        "description": "a label with the name the upgrade would take first"
+       }
+      },
+      {
+       "op": "add_stage",
+       "name": "build",
+       "purpose": "the change works, in {{ braces }}",
+       "steps": [
+        {
+         "name": "write tests ",
+         "instruction": "Do write tests .",
+         "gate": "self",
+         "rules": [
+          "test 1.1"
+         ],
+         "report": [
+          "what was done"
+         ]
+        },
+        {
+         "name": "check",
+         "instruction": "Run ${{ matrix.os }} and look.\nThen say so.",
+         "gate": "self",
+         "rules": [
+          "test 1.1",
+          "pr 2"
+         ],
+         "report": [
+          "what was done"
+         ]
+        },
+        {
+         "name": "check",
+         "instruction": "Do check.",
+         "gate": "drillmaster",
+         "rules": [
+          "pr 1.1"
+         ],
+         "report": [
+          "what was done"
+         ]
+        },
+        {
+         "name": "tell users",
+         "instruction": "Do tell users.",
+         "gate": "self",
+         "rules": [],
+         "report": [
+          "what was done"
+         ],
+         "if": "not never"
+        }
+       ]
+      },
+      {
+       "op": "add_stage",
+       "name": "build",
+       "purpose": "a second stage with the same name",
+       "if": "never_ or not never_",
+       "steps": [
+        {
+         "name": "describe \"it\"",
+         "instruction": "Do describe \"it\".",
+         "gate": "self",
+         "rules": [
+          "pr 1.1",
+          "pr 2"
+         ],
+         "report": [
+          "what was done"
+         ]
+        }
+       ]
+      },
+      {
+       "op": "add_stage",
+       "name": "review",
+       "purpose": "Owner accepts it",
+       "steps": [
+        {
+         "name": "Owner approves",
+         "instruction": "Do Owner approves.",
+         "gate": "owner",
+         "rules": [
+          "pr 1.1"
+         ],
+         "report": [
+          "what was done"
+         ]
+        }
+       ]
+      }
+     ],
+     "on_version": "0.0.0",
+     "owner_words": "ev_2",
+     "quote": "change the workflow so",
+     "key": "add-2ed62117",
+     "quote_at": 0,
+     "words_used": [
+      "ev_2"
+     ],
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_5",
+     "at": "2026-11-09T10:00:04.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_edit add-2ed62117",
+       "last_words": "ev_2"
+      }
+     ]
+    },
+    {
+     "id": "ev_6",
+     "at": "2026-11-09T10:00:05.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "stage_review",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_7",
+     "at": "2026-11-09T10:00:06.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_handed_in",
+     "base": "ev_4",
+     "hand_in": 1,
+     "review": "Nothing to add.",
+     "version": "1.0.0"
+    },
+    {
+     "id": "ev_8",
+     "at": "2026-11-09T10:00:07.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "decide staged_change hand-in 1: accepted"
+    },
+    {
+     "id": "ev_9",
+     "at": "2026-11-09T10:00:08.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_10",
+     "at": "2026-11-09T10:00:09.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_decided",
+     "base": "ev_7",
+     "hand_in": 1,
+     "approved": true,
+     "by": "owner",
+     "via": "chat",
+     "quote": "decide staged_change hand-in 1: accepted",
+     "owner_words": "ev_8",
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_11",
+     "at": "2026-11-09T10:00:10.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_change hand-in 1",
+       "last_words": "ev_8"
+      }
+     ]
+    },
+    {
+     "id": "ev_12",
+     "at": "2026-11-09T10:00:11.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "workflow_changed",
+     "workflow": {
+      "version": "1.0.0",
+      "objective": {
+       "text": "ship features without Owner stepping in",
+       "measures": [
+        "policy friction",
+        "gate_rejections_per_item"
+       ]
+      },
+      "stages": [
+       {
+        "guid": "eeb49a57-580a-52bb-a35e-067e063c5df6",
+        "n": 1,
+        "name": "build",
+        "purpose": "the change works, in {{ braces }}",
+        "steps": [
+         {
+          "guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+          "n": 1,
+          "name": "write tests ",
+          "instruction": "Do write tests .",
+          "gate": "self",
+          "rules": [
+           "test 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+          "n": 2,
+          "name": "check",
+          "instruction": "Run ${{ matrix.os }} and look.\nThen say so.",
+          "gate": "self",
+          "rules": [
+           "test 1.1",
+           "pr 2"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+          "n": 3,
+          "name": "check",
+          "instruction": "Do check.",
+          "gate": "drillmaster",
+          "rules": [
+           "pr 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+          "n": 4,
+          "name": "tell users",
+          "instruction": "Do tell users.",
+          "gate": "self",
+          "rules": [],
+          "report": [
+           "what was done"
+          ],
+          "if": "not never"
+         }
+        ]
+       },
+       {
+        "guid": "a5cb1e45-595d-5a25-99fd-7811289e518d",
+        "n": 2,
+        "name": "build",
+        "purpose": "a second stage with the same name",
+        "if": "never_ or not never_",
+        "steps": [
+         {
+          "guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+          "n": 1,
+          "name": "describe \"it\"",
+          "instruction": "Do describe \"it\".",
+          "gate": "self",
+          "rules": [
+           "pr 1.1",
+           "pr 2"
+          ],
+          "report": [
+           "what was done"
+          ]
+         }
+        ]
+       },
+       {
+        "guid": "a3730306-8a42-52a9-9952-2a075e7ebb0b",
+        "n": 3,
+        "name": "review",
+        "purpose": "Owner accepts it",
+        "steps": [
+         {
+          "guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+          "n": 1,
+          "name": "Owner approves",
+          "instruction": "Do Owner approves.",
+          "gate": "owner",
+          "rules": [
+           "pr 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         }
+        ]
+       }
+      ],
+      "policies": [
+       {
+        "guid": "4565827b-ed76-5a1e-aab3-3324aab686a8",
+        "name": "test",
+        "rules": [
+         {
+          "guid": "e693b3f1-7642-554e-8e84-2340de20230d",
+          "id": "1.1",
+          "rule": "the tests run green, see step 1.1",
+          "verified_by": "the test output"
+         },
+         {
+          "guid": "763db94e-584e-53bf-a753-ae3cb6c8f5bb",
+          "id": "1.2",
+          "rule": "nobody uses this rule",
+          "verified_by": "reading"
+         }
+        ]
+       },
+       {
+        "guid": "f69b089d-80b7-5b1d-a294-e2db303672c6",
+        "name": "pr",
+        "rules": [
+         {
+          "guid": "9bb7df38-5a3a-5473-bab6-8c953fa16744",
+          "id": "1.1",
+          "rule": "the PR says what it changes",
+          "verified_by": "reading the PR"
+         },
+         {
+          "guid": "91474d6f-619e-53b0-a767-bdfd4f0349b5",
+          "id": "2",
+          "rule": "CI reads ${{ github.ref }}",
+          "verified_by": "`${{ secrets.TOKEN }}` is not printed"
+         }
+        ]
+       }
+      ],
+      "labels": [
+       {
+        "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+        "name": "never",
+        "description": "the change never reaches a user"
+       },
+       {
+        "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+        "name": "never_",
+        "description": "a label with the name the upgrade would take first"
+       }
+      ],
+      "tool_captures": [],
+      "measures": [
+       {
+        "name": "policy friction",
+        "short": "PF",
+        "color": "orange",
+        "definition": "Owner repeats a policy",
+        "show": true
+       }
+      ],
+      "experiments": []
+     },
+     "reason": "the first workflow",
+     "level": "major",
+     "staged": {
+      "hand_in": 1,
+      "retro_ids": [],
+      "changes": [
+       {
+        "change": "the first workflow",
+        "purpose": "p"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ev_13",
+     "at": "2026-11-09T10:00:12.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "labels",
+     "work_item_ids": [],
+     "key": "#1",
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_14",
+     "at": "2026-11-09T10:00:13.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_checked",
+     "key": "#1",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": true
+      }
+     ],
+     "accepted": true,
+     "why": ""
+    },
+    {
+     "id": "ev_15",
+     "at": "2026-11-09T10:00:14.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_started",
+     "work_item_id": "wi_1",
+     "issue": "#1: item #1",
+     "key": "#1",
+     "title": "item #1",
+     "description": "d",
+     "token_hash": "a0034865b803397943cc0d98b805c7db9d51e00cac2c18ce9aab2084421a21a3",
+     "stage": 1,
+     "step": 1
+    },
+    {
+     "id": "ev_16",
+     "at": "2026-11-09T10:00:15.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_reported",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": "ev_17",
+     "at": "2026-11-09T10:00:16.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.1"
+    },
+    {
+     "id": "ev_18",
+     "at": "2026-11-09T10:00:17.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 2
+     },
+     "done": false,
+     "submitted_event": "ev_17"
+    },
+    {
+     "id": "ev_19",
+     "at": "2026-11-09T10:00:18.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      },
+      {
+       "rule": "pr 2",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.2"
+    },
+    {
+     "id": "ev_20",
+     "at": "2026-11-09T10:00:19.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 3
+     },
+     "done": false,
+     "submitted_event": "ev_19"
+    },
+    {
+     "id": "ev_21",
+     "at": "2026-11-09T10:00:20.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "gate": "drillmaster",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.3"
+    },
+    {
+     "id": "ev_22",
+     "at": "2026-11-09T10:00:21.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "gate",
+     "work_item_ids": [
+      "wi_1"
+     ],
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_23",
+     "at": "2026-11-09T10:00:22.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "by": "drillmaster",
+     "accepted": false,
+     "why": "it says nothing",
+     "rule": "pr 1.1",
+     "next": {
+      "stage": 1,
+      "step": 3
+     },
+     "done": false,
+     "submitted_event": "ev_21"
+    },
+    {
+     "id": "ev_24",
+     "at": "2026-11-09T10:00:23.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "gate": "drillmaster",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.3"
+    },
+    {
+     "id": "ev_25",
+     "at": "2026-11-09T10:00:24.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "gate",
+     "work_item_ids": [
+      "wi_1"
+     ],
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_26",
+     "at": "2026-11-09T10:00:25.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "by": "drillmaster",
+     "accepted": true,
+     "why": "fine",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 4
+     },
+     "done": false,
+     "submitted_event": "ev_24"
+    },
+    {
+     "id": "ev_27",
+     "at": "2026-11-09T10:00:26.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 4,
+     "step_guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+     "gate": "self",
+     "self_check": [],
+     "text": "done 1.4"
+    },
+    {
+     "id": "ev_28",
+     "at": "2026-11-09T10:00:27.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 1,
+     "step": 4,
+     "step_guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 2,
+      "step": 1
+     },
+     "done": false,
+     "submitted_event": "ev_27"
+    },
+    {
+     "id": "ev_29",
+     "at": "2026-11-09T10:00:28.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 2,
+     "step": 1,
+     "step_guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      },
+      {
+       "rule": "pr 2",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 2.1"
+    },
+    {
+     "id": "ev_30",
+     "at": "2026-11-09T10:00:29.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 2,
+     "step": 1,
+     "step_guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 3,
+      "step": 1
+     },
+     "done": false,
+     "submitted_event": "ev_29"
+    },
+    {
+     "id": "ev_31",
+     "at": "2026-11-09T10:00:30.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_1",
+     "stage": 3,
+     "step": 1,
+     "step_guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+     "gate": "owner",
+     "self_check": [],
+     "text": "done 3.1"
+    },
+    {
+     "id": "ev_32",
+     "at": "2026-11-09T10:00:31.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "session_registered",
+     "session_id": "s1-wi_1",
+     "source": "implicit"
+    },
+    {
+     "id": "ev_33",
+     "at": "2026-11-09T10:00:32.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "session_bound",
+     "session_id": "s1-wi_1",
+     "work_item_id": "wi_1"
+    },
+    {
+     "id": "ev_34",
+     "at": "2026-11-09T10:00:33.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1-wi_1",
+     "work_item_id": "wi_1",
+     "stage": 3,
+     "step": 1,
+     "step_guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+     "hook": "PostToolUse",
+     "tool": "mcp__drillmaster__work_item_resume",
+     "input": "{}",
+     "error": false,
+     "output": "{\"work_item_id\":\"wi_1\"}"
+    },
+    {
+     "id": "ev_35",
+     "at": "2026-11-09T10:00:34.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1-wi_1",
+     "work_item_id": "wi_1",
+     "stage": 3,
+     "step": 1,
+     "step_guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+     "hook": "UserPromptSubmit",
+     "prompt": "decide owner_gate wi_1 290a0354-feaf-5b2c-9941-fdda3f6cc584: accepted"
+    },
+    {
+     "id": "ev_36",
+     "at": "2026-11-09T10:00:35.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [
+      "wi_1"
+     ],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_37",
+     "at": "2026-11-09T10:00:36.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_1",
+     "stage": 3,
+     "step": 1,
+     "step_guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+     "accepted": true,
+     "by": "owner",
+     "via": "chat",
+     "owner_words": "ev_35",
+     "why": "Owner accepted in chat: \"decide owner_gate wi_1 290a0354-feaf-5b2c-9941-fdda3f6cc584: accepted\"",
+     "rule": "pr 1.1",
+     "next": {
+      "stage": null,
+      "step": null
+     },
+     "done": true,
+     "submitted_event": "ev_31",
+     "owner_session_id": "s1-wi_1"
+    },
+    {
+     "id": "ev_38",
+     "at": "2026-11-09T10:00:37.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "owner_gate wi_1 290a0354-feaf-5b2c-9941-fdda3f6cc584",
+       "last_words": "ev_35"
+      }
+     ]
+    },
+    {
+     "id": "ev_39",
+     "at": "2026-11-09T10:00:38.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_delivered",
+     "work_item_id": "wi_1",
+     "summary": "done 3.1"
+    },
+    {
+     "id": "ev_40",
+     "at": "2026-11-09T10:00:39.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "post_mortem_written",
+     "work_item_id": "wi_1",
+     "author": "agent",
+     "keep": [
+      {
+       "text": "the step helped",
+       "refs": [
+        {
+         "ref": "step 1.1",
+         "guid": "779f9d79-6709-5418-9b07-5e6f983903a6"
+        }
+       ]
+      }
+     ],
+     "change": [
+      {
+       "text": "the rule is unclear",
+       "refs": [
+        {
+         "ref": "rule pr 1.1",
+         "guid": "9bb7df38-5a3a-5473-bab6-8c953fa16744"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "ev_41",
+     "at": "2026-11-09T10:00:40.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "measures",
+     "work_item_ids": [
+      "wi_1"
+     ],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_42",
+     "at": "2026-11-09T10:00:41.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "measures_judged",
+     "work_item_id": "wi_1",
+     "measured": [
+      {
+       "measure": "policy friction",
+       "occurrences": [
+        {
+         "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+         "events": [],
+         "why": "Owner repeated it"
+        }
+       ]
+      }
+     ],
+     "judged_through": "ev_40"
+    },
+    {
+     "id": "ev_43",
+     "at": "2026-11-09T10:00:42.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "change the workflow so"
+    },
+    {
+     "id": "ev_44",
+     "at": "2026-11-09T10:00:43.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_45",
+     "at": "2026-11-09T10:00:44.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "change_staged",
+     "base": "ev_12",
+     "edit": "add",
+     "change": "a clearer rule",
+     "purpose": "p",
+     "ops": [
+      {
+       "op": "change_rule",
+       "rule": "pr 1.1",
+       "text": "the PR says what it changes and why"
+      }
+     ],
+     "on_version": "1.0.0",
+     "owner_words": "ev_43",
+     "quote": "change the workflow so",
+     "key": "add-cc5e23b0",
+     "quote_at": 0,
+     "words_used": [
+      "ev_35",
+      "ev_43"
+     ],
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_46",
+     "at": "2026-11-09T10:00:45.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_edit add-cc5e23b0",
+       "last_words": "ev_43"
+      }
+     ]
+    },
+    {
+     "id": "ev_47",
+     "at": "2026-11-09T10:00:46.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "stage_review",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_48",
+     "at": "2026-11-09T10:00:47.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_handed_in",
+     "base": "ev_45",
+     "hand_in": 2,
+     "review": "Nothing to add.",
+     "version": "1.1.0"
+    },
+    {
+     "id": "ev_49",
+     "at": "2026-11-09T10:00:48.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "decide staged_change hand-in 2: accepted"
+    },
+    {
+     "id": "ev_50",
+     "at": "2026-11-09T10:00:49.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_51",
+     "at": "2026-11-09T10:00:50.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_decided",
+     "base": "ev_48",
+     "hand_in": 2,
+     "approved": true,
+     "by": "owner",
+     "via": "chat",
+     "quote": "decide staged_change hand-in 2: accepted",
+     "owner_words": "ev_49",
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_52",
+     "at": "2026-11-09T10:00:51.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_change hand-in 2",
+       "last_words": "ev_49"
+      }
+     ]
+    },
+    {
+     "id": "ev_53",
+     "at": "2026-11-09T10:00:52.000Z",
+     "workflow_version": "1.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "workflow_changed",
+     "workflow": {
+      "version": "1.1.0",
+      "objective": {
+       "text": "ship features without Owner stepping in",
+       "measures": [
+        "policy friction",
+        "gate_rejections_per_item"
+       ]
+      },
+      "stages": [
+       {
+        "guid": "eeb49a57-580a-52bb-a35e-067e063c5df6",
+        "n": 1,
+        "name": "build",
+        "purpose": "the change works, in {{ braces }}",
+        "steps": [
+         {
+          "guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+          "n": 1,
+          "name": "write tests ",
+          "instruction": "Do write tests .",
+          "gate": "self",
+          "rules": [
+           "test 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+          "n": 2,
+          "name": "check",
+          "instruction": "Run ${{ matrix.os }} and look.\nThen say so.",
+          "gate": "self",
+          "rules": [
+           "test 1.1",
+           "pr 2"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+          "n": 3,
+          "name": "check",
+          "instruction": "Do check.",
+          "gate": "drillmaster",
+          "rules": [
+           "pr 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         },
+         {
+          "guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+          "n": 4,
+          "name": "tell users",
+          "instruction": "Do tell users.",
+          "gate": "self",
+          "rules": [],
+          "report": [
+           "what was done"
+          ],
+          "if": "not never"
+         }
+        ]
+       },
+       {
+        "guid": "a5cb1e45-595d-5a25-99fd-7811289e518d",
+        "n": 2,
+        "name": "build",
+        "purpose": "a second stage with the same name",
+        "if": "never_ or not never_",
+        "steps": [
+         {
+          "guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+          "n": 1,
+          "name": "describe \"it\"",
+          "instruction": "Do describe \"it\".",
+          "gate": "self",
+          "rules": [
+           "pr 1.1",
+           "pr 2"
+          ],
+          "report": [
+           "what was done"
+          ]
+         }
+        ]
+       },
+       {
+        "guid": "a3730306-8a42-52a9-9952-2a075e7ebb0b",
+        "n": 3,
+        "name": "review",
+        "purpose": "Owner accepts it",
+        "steps": [
+         {
+          "guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+          "n": 1,
+          "name": "Owner approves",
+          "instruction": "Do Owner approves.",
+          "gate": "owner",
+          "rules": [
+           "pr 1.1"
+          ],
+          "report": [
+           "what was done"
+          ]
+         }
+        ]
+       }
+      ],
+      "policies": [
+       {
+        "guid": "4565827b-ed76-5a1e-aab3-3324aab686a8",
+        "name": "test",
+        "rules": [
+         {
+          "guid": "e693b3f1-7642-554e-8e84-2340de20230d",
+          "id": "1.1",
+          "rule": "the tests run green, see step 1.1",
+          "verified_by": "the test output"
+         },
+         {
+          "guid": "763db94e-584e-53bf-a753-ae3cb6c8f5bb",
+          "id": "1.2",
+          "rule": "nobody uses this rule",
+          "verified_by": "reading"
+         }
+        ]
+       },
+       {
+        "guid": "f69b089d-80b7-5b1d-a294-e2db303672c6",
+        "name": "pr",
+        "rules": [
+         {
+          "guid": "9bb7df38-5a3a-5473-bab6-8c953fa16744",
+          "id": "1.1",
+          "rule": "the PR says what it changes and why",
+          "verified_by": "reading the PR"
+         },
+         {
+          "guid": "91474d6f-619e-53b0-a767-bdfd4f0349b5",
+          "id": "2",
+          "rule": "CI reads ${{ github.ref }}",
+          "verified_by": "`${{ secrets.TOKEN }}` is not printed"
+         }
+        ]
+       }
+      ],
+      "labels": [
+       {
+        "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+        "name": "never",
+        "description": "the change never reaches a user"
+       },
+       {
+        "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+        "name": "never_",
+        "description": "a label with the name the upgrade would take first"
+       }
+      ],
+      "tool_captures": [],
+      "measures": [
+       {
+        "name": "policy friction",
+        "short": "PF",
+        "color": "orange",
+        "definition": "Owner repeats a policy",
+        "show": true
+       }
+      ],
+      "experiments": []
+     },
+     "reason": "a clearer rule",
+     "level": "minor",
+     "staged": {
+      "hand_in": 2,
+      "retro_ids": [],
+      "changes": [
+       {
+        "change": "a clearer rule",
+        "purpose": "p"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ev_54",
+     "at": "2026-11-09T10:00:53.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "labels",
+     "work_item_ids": [],
+     "key": "#2",
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_55",
+     "at": "2026-11-09T10:00:54.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_checked",
+     "key": "#2",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": true
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": false
+      }
+     ],
+     "accepted": true,
+     "why": ""
+    },
+    {
+     "id": "ev_56",
+     "at": "2026-11-09T10:00:55.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_started",
+     "work_item_id": "wi_2",
+     "issue": "#2: item #2",
+     "key": "#2",
+     "title": "item #2",
+     "description": "d",
+     "token_hash": "391b6ebdcac1048e2893b4ebb38bdd4e396ab74c9fc1ee7dd444868209630518",
+     "stage": 1,
+     "step": 1
+    },
+    {
+     "id": "ev_57",
+     "at": "2026-11-09T10:00:56.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_reported",
+     "work_item_id": "wi_2",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": true
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": false
+      }
+     ]
+    },
+    {
+     "id": "ev_58",
+     "at": "2026-11-09T10:00:57.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_2",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.1"
+    },
+    {
+     "id": "ev_59",
+     "at": "2026-11-09T10:00:58.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_2",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 2
+     },
+     "done": false,
+     "submitted_event": "ev_58"
+    },
+    {
+     "id": "ev_60",
+     "at": "2026-11-09T10:00:59.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "labels",
+     "work_item_ids": [],
+     "key": "#3",
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_61",
+     "at": "2026-11-09T10:01:00.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_checked",
+     "key": "#3",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": false
+      }
+     ],
+     "accepted": true,
+     "why": ""
+    },
+    {
+     "id": "ev_62",
+     "at": "2026-11-09T10:01:01.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_started",
+     "work_item_id": "wi_3",
+     "issue": "#3: item #3",
+     "key": "#3",
+     "title": "item #3",
+     "description": "d",
+     "token_hash": "8acc7007789521822180d0af09dc1f3ed86d9d263e4f5c4fef7437145aaf4026",
+     "stage": 1,
+     "step": 1
+    },
+    {
+     "id": "ev_63",
+     "at": "2026-11-09T10:01:02.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_reported",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": false
+      }
+     ]
+    },
+    {
+     "id": "ev_64",
+     "at": "2026-11-09T10:01:03.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.1"
+    },
+    {
+     "id": "ev_65",
+     "at": "2026-11-09T10:01:04.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 2
+     },
+     "done": false,
+     "submitted_event": "ev_64"
+    },
+    {
+     "id": "ev_66",
+     "at": "2026-11-09T10:01:05.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      },
+      {
+       "rule": "pr 2",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.2"
+    },
+    {
+     "id": "ev_67",
+     "at": "2026-11-09T10:01:06.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 3
+     },
+     "done": false,
+     "submitted_event": "ev_66"
+    },
+    {
+     "id": "ev_68",
+     "at": "2026-11-09T10:01:07.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "labels",
+     "work_item_ids": [],
+     "key": "#4",
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_69",
+     "at": "2026-11-09T10:01:08.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_checked",
+     "key": "#4",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": true
+      }
+     ],
+     "accepted": true,
+     "why": ""
+    },
+    {
+     "id": "ev_70",
+     "at": "2026-11-09T10:01:09.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_started",
+     "work_item_id": "wi_4",
+     "issue": "#4: item #4",
+     "key": "#4",
+     "title": "item #4",
+     "description": "d",
+     "token_hash": "bcbdea3770cd7c2b61470bf467bac50da904ec95b1fc68e9ba7d7ed8b992aeb0",
+     "stage": 1,
+     "step": 1
+    },
+    {
+     "id": "ev_71",
+     "at": "2026-11-09T10:01:10.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "labels_reported",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "labels": [
+      {
+       "guid": "44c657c0-ef46-5257-a25e-40a5e14ce696",
+       "name": "never",
+       "value": false
+      },
+      {
+       "guid": "a2aa6900-0d75-5edb-a60b-9af4c3301466",
+       "name": "never_",
+       "value": true
+      }
+     ]
+    },
+    {
+     "id": "ev_72",
+     "at": "2026-11-09T10:01:11.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.1"
+    },
+    {
+     "id": "ev_73",
+     "at": "2026-11-09T10:01:12.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 1,
+     "step_guid": "779f9d79-6709-5418-9b07-5e6f983903a6",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 2
+     },
+     "done": false,
+     "submitted_event": "ev_72"
+    },
+    {
+     "id": "ev_74",
+     "at": "2026-11-09T10:01:13.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "test 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      },
+      {
+       "rule": "pr 2",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.2"
+    },
+    {
+     "id": "ev_75",
+     "at": "2026-11-09T10:01:14.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 2,
+     "step_guid": "036e3c8a-9083-5111-9a0c-5ecc4a890701",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 1,
+      "step": 3
+     },
+     "done": false,
+     "submitted_event": "ev_74"
+    },
+    {
+     "id": "ev_76",
+     "at": "2026-11-09T10:01:15.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "gate": "drillmaster",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.3"
+    },
+    {
+     "id": "ev_77",
+     "at": "2026-11-09T10:01:16.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "gate",
+     "work_item_ids": [
+      "wi_4"
+     ],
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_78",
+     "at": "2026-11-09T10:01:17.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "by": "drillmaster",
+     "accepted": true,
+     "why": "fine",
+     "rule": "pr 1.1",
+     "next": {
+      "stage": 1,
+      "step": 4
+     },
+     "done": false,
+     "submitted_event": "ev_76"
+    },
+    {
+     "id": "ev_79",
+     "at": "2026-11-09T10:01:18.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 4,
+     "step_guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+     "gate": "self",
+     "self_check": [],
+     "text": "done 1.4"
+    },
+    {
+     "id": "ev_80",
+     "at": "2026-11-09T10:01:19.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_4",
+     "stage": 1,
+     "step": 4,
+     "step_guid": "91a3bb87-ab78-5e49-8156-d57c448c98cf",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 2,
+      "step": 1
+     },
+     "done": false,
+     "submitted_event": "ev_79"
+    },
+    {
+     "id": "ev_81",
+     "at": "2026-11-09T10:01:20.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 2,
+     "step": 1,
+     "step_guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+     "gate": "self",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      },
+      {
+       "rule": "pr 2",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 2.1"
+    },
+    {
+     "id": "ev_82",
+     "at": "2026-11-09T10:01:21.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_verdict",
+     "work_item_id": "wi_4",
+     "stage": 2,
+     "step": 1,
+     "step_guid": "66075d14-a9e6-577d-85fc-b0f651287b0f",
+     "accepted": true,
+     "by": "agent",
+     "why": "Self check passed.",
+     "rule": null,
+     "next": {
+      "stage": 3,
+      "step": 1
+     },
+     "done": false,
+     "submitted_event": "ev_81"
+    },
+    {
+     "id": "ev_83",
+     "at": "2026-11-09T10:01:22.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_4",
+     "stage": 3,
+     "step": 1,
+     "step_guid": "290a0354-feaf-5b2c-9941-fdda3f6cc584",
+     "gate": "owner",
+     "self_check": [],
+     "text": "done 3.1"
+    },
+    {
+     "id": "ev_84",
+     "at": "2026-11-09T10:01:23.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "gate_submitted",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "gate": "drillmaster",
+     "self_check": [
+      {
+       "rule": "pr 1.1",
+       "accepted": true,
+       "evidence": "checked"
+      }
+     ],
+     "text": "done 1.3"
+    },
+    {
+     "id": "ev_85",
+     "at": "2026-11-09T10:01:24.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "gate",
+     "work_item_ids": [
+      "wi_3"
+     ],
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "usage": [],
+     "unknown_attempts": 1,
+     "failed": true
+    },
+    {
+     "id": "ev_86",
+     "at": "2026-11-09T10:01:25.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "review_failed",
+     "work_item_id": "wi_3",
+     "stage": 1,
+     "step": 3,
+     "step_guid": "b4a04b08-cd85-5380-90fb-d8bc67cd9005",
+     "error": "the server stopped"
+    },
+    {
+     "id": "ev_87",
+     "at": "2026-11-09T10:01:26.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "change the workflow so"
+    },
+    {
+     "id": "ev_88",
+     "at": "2026-11-09T10:01:27.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_89",
+     "at": "2026-11-09T10:01:28.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "change_staged",
+     "base": "ev_53",
+     "edit": "add",
+     "change": "a new step",
+     "purpose": "p",
+     "ops": [
+      {
+       "op": "add_step",
+       "stage": "1",
+       "after": "1.1",
+       "step": {
+        "name": "lint",
+        "instruction": "Do lint.",
+        "gate": "self",
+        "rules": [
+         "pr 2"
+        ],
+        "report": [
+         "what was done"
+        ]
+       }
+      }
+     ],
+     "on_version": "1.1.0",
+     "owner_words": "ev_87",
+     "quote": "change the workflow so",
+     "key": "add-07058060",
+     "quote_at": 0,
+     "words_used": [
+      "ev_87"
+     ],
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_90",
+     "at": "2026-11-09T10:01:29.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_edit add-07058060",
+       "last_words": "ev_87"
+      }
+     ]
+    },
+    {
+     "id": "ev_91",
+     "at": "2026-11-09T10:01:30.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "stage_review",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_92",
+     "at": "2026-11-09T10:01:31.000Z",
+     "workflow_version": "1.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_handed_in",
+     "base": "ev_89",
+     "hand_in": 3,
+     "review": "Nothing to add.",
+     "version": "2.0.0"
+    }
+   ]
+  },
+  "no_stages": {
+   "dir": "/projects/without-stages",
+   "tokens": {
+    "#9": "secret_5"
+   },
+   "events": [
+    {
+     "id": "init_24",
+     "at": "2026-11-01T00:00:00Z",
+     "drillmaster_version": "0.30.0",
+     "type": "project_initialized",
+     "dir": "/projects/without-stages",
+     "workflow": {
+      "version": "0.0.0",
+      "objective": {
+       "text": "ship features without Owner stepping in",
+       "measures": [
+        "policy friction",
+        "gate_rejections_per_item"
+       ]
+      },
+      "stages": [],
+      "policies": [],
+      "labels": [],
+      "tool_captures": [],
+      "measures": [
+       {
+        "name": "policy friction",
+        "short": "PF",
+        "color": "orange",
+        "definition": "Owner repeats a policy",
+        "show": true
+       }
+      ],
+      "experiments": []
+     }
+    },
+    {
+     "id": "ev_93",
+     "at": "2026-11-09T10:01:32.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "session_registered",
+     "session_id": "s1",
+     "source": "implicit"
+    },
+    {
+     "id": "ev_94",
+     "at": "2026-11-09T10:01:33.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "change the workflow so"
+    },
+    {
+     "id": "ev_95",
+     "at": "2026-11-09T10:01:34.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_96",
+     "at": "2026-11-09T10:01:35.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "change_staged",
+     "base": null,
+     "edit": "add",
+     "change": "a policy",
+     "purpose": "p",
+     "ops": [
+      {
+       "op": "add_policy",
+       "name": "pr",
+       "rules": [
+        {
+         "id": "1.1",
+         "rule": "use {{ braces }}",
+         "verified_by": "reading"
+        }
+       ]
+      }
+     ],
+     "on_version": "0.0.0",
+     "owner_words": "ev_94",
+     "quote": "change the workflow so",
+     "key": "add-26941c88",
+     "quote_at": 0,
+     "words_used": [
+      "ev_94"
+     ],
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_97",
+     "at": "2026-11-09T10:01:36.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_edit add-26941c88",
+       "last_words": "ev_94"
+      }
+     ]
+    },
+    {
+     "id": "ev_98",
+     "at": "2026-11-09T10:01:37.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "stage_review",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_99",
+     "at": "2026-11-09T10:01:38.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_handed_in",
+     "base": "ev_96",
+     "hand_in": 1,
+     "review": "Nothing to add.",
+     "version": "0.1.0"
+    },
+    {
+     "id": "ev_100",
+     "at": "2026-11-09T10:01:39.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_trace",
+     "session_id": "s1",
+     "work_item_id": null,
+     "stage": null,
+     "step": null,
+     "hook": "UserPromptSubmit",
+     "prompt": "decide staged_change hand-in 1: accepted"
+    },
+    {
+     "id": "ev_101",
+     "at": "2026-11-09T10:01:40.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "reviewer_used",
+     "kind": "owner_words",
+     "work_item_ids": [],
+     "step_guid": null,
+     "usage": [],
+     "unknown_attempts": 0,
+     "failed": false
+    },
+    {
+     "id": "ev_102",
+     "at": "2026-11-09T10:01:41.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "stage_decided",
+     "base": "ev_99",
+     "hand_in": 1,
+     "approved": true,
+     "by": "owner",
+     "via": "chat",
+     "quote": "decide staged_change hand-in 1: accepted",
+     "owner_words": "ev_100",
+     "owner_session_id": "s1"
+    },
+    {
+     "id": "ev_103",
+     "at": "2026-11-09T10:01:42.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "owner_words_judged",
+     "judged": [
+      {
+       "question": "staged_change hand-in 1",
+       "last_words": "ev_100"
+      }
+     ]
+    },
+    {
+     "id": "ev_104",
+     "at": "2026-11-09T10:01:43.000Z",
+     "workflow_version": "0.0.0",
+     "drillmaster_version": "0.30.0",
+     "type": "workflow_changed",
+     "workflow": {
+      "version": "0.1.0",
+      "objective": {
+       "text": "ship features without Owner stepping in",
+       "measures": [
+        "policy friction",
+        "gate_rejections_per_item"
+       ]
+      },
+      "stages": [],
+      "policies": [
+       {
+        "guid": "1f244a67-5810-5e45-bc26-6ca84ef734ef",
+        "name": "pr",
+        "rules": [
+         {
+          "guid": "149acd63-4206-5745-a057-7e73d6cde982",
+          "id": "1.1",
+          "rule": "use {{ braces }}",
+          "verified_by": "reading"
+         }
+        ]
+       }
+      ],
+      "labels": [],
+      "tool_captures": [],
+      "measures": [
+       {
+        "name": "policy friction",
+        "short": "PF",
+        "color": "orange",
+        "definition": "Owner repeats a policy",
+        "show": true
+       }
+      ],
+      "experiments": []
+     },
+     "reason": "a policy",
+     "level": "minor",
+     "staged": {
+      "hand_in": 1,
+      "retro_ids": [],
+      "changes": [
+       {
+        "change": "a policy",
+        "purpose": "p"
+       }
+      ]
+     }
+    },
+    {
+     "id": "ev_105",
+     "at": "2026-11-09T10:01:44.000Z",
+     "workflow_version": "0.1.0",
+     "drillmaster_version": "0.30.0",
+     "type": "work_item_started",
+     "work_item_id": "wi_5",
+     "issue": "#9: item #9",
+     "key": "#9",
+     "title": "item #9",
+     "description": "d",
+     "token_hash": "8487bd5af42c889e4d2fd996e1be7f13bb25a4086f94e6c71d32346de11ffba4",
+     "stage": 0,
+     "step": 1
+    }
+   ]
+  }
+ }
+}

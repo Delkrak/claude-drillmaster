@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { renderDelivered, renderGateOutcome, renderStarted, renderStep } from '../../src/core/render.js'
 import { withBuiltInStep } from '../../src/core/work.js'
-import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { OBJECTIVE, WORKFLOW_2, WORKFLOW_3 } from '../helpers.js'
+import { OBJECTIVE, WORKFLOW_2, WORKFLOW_3, testWorkflow } from '../helpers.js'
 
 const SIZE = {
   name: 'size',
@@ -12,18 +11,18 @@ const SIZE = {
     { value: 'large', description: 'several files' },
   ],
   guid: 'guid-input',
-  set_at: '1.1',
+  set_at: 'build "run the tests"',
   by: 'agent' as const,
   instruction: 'How big is the change?',
 }
 
 describe('rendering the next work step', () => {
   it('gives the step in full: purpose, instruction, gate, rules, report and the gate call, and no labels: none is due at a step', () => {
-    const step = renderStep(migrateWorkflow({ ...WORKFLOW_2, labels: undefined, inputs: [SIZE] }), 1, 1)
+    const step = renderStep(testWorkflow({ ...WORKFLOW_2, labels: undefined, inputs: [SIZE] }), 1, 1)
     expect(step).toMatchInlineSnapshot(`
-      "## Work step 1.1: run the tests
+      "## Work step run the tests
 
-      Stage 1 "build": the change works and is described
+      Stage "build": the change works and is described
 
       **Do this:**
       > Run npm test.
@@ -39,7 +38,7 @@ describe('rendering the next work step', () => {
       \`\`\`json
       {
         "token": "<your agent_token>",
-        "step": "1.1",
+        "step": "build \\"run the tests\\"",
         "self_check_report": [],
         "text": "<test result>"
       }
@@ -50,9 +49,9 @@ describe('rendering the next work step', () => {
   it('names each rule with how it is verified, and says who judges the gate', () => {
     const step = renderStep(WORKFLOW_3, 2, 1)
     expect(step).toContain("**Gate:** owner (Owner judges it, in Owner's own words, on your report and the assumptions you reported; no self check).")
-    expect(step).toContain('- `pr 1.1`: the PR says what it changes. Verified by: reading the PR description.')
+    expect(step).toContain('- `pr described`: the PR says what it changes. Verified by: reading the PR description.')
     expect(step).not.toContain('"self_check"')
-    expect(renderStep(WORKFLOW_3, 1, 2)).toContain('"rule": "pr 1.1"')
+    expect(renderStep(WORKFLOW_3, 1, 2)).toContain('"rule": "pr described"')
   })
 
   it('says when a step has no instruction yet', () => {
@@ -68,7 +67,7 @@ describe('rendering results', () => {
     expect(started).toContain('# Work item wi_1 started: #7: CSV export')
     expect(started).toContain('work_item_id: wi_1')
     expect(started).toContain('agent_token: tok')
-    expect(started).toContain('## Work step 1.1: run the tests')
+    expect(started).toContain('## Work step run the tests')
   })
 
   it('starts at the built-in step on a workflow with no stages', () => {
@@ -83,12 +82,12 @@ describe('rendering results', () => {
 
   it('follows an accepted gate with the next step, and a rejection with what to do', () => {
     expect(renderGateOutcome(WORKFLOW_3, { verdict: 'accepted', by: 'agent', stage: 1, step: 1, next: { stage: 1, step: 2 }, done: false })).toContain(
-      '## Work step 1.2: say what the pull request changes',
+      '## Work step say what the pull request changes',
     )
     expect(renderGateOutcome(WORKFLOW_3, { verdict: 'accepted', by: 'owner', stage: 2, step: 1, next: { stage: null, step: null }, done: true })).toContain('Deliver the work item with your post mortem: work_item_deliver(')
-    const rejected = renderGateOutcome(WORKFLOW_3, { verdict: 'rejected', by: 'drillmaster', rule: 'pr 1.1', why: 'no What', stage: 1, step: 2, next: { stage: 1, step: 1 } })
-    expect(rejected).toContain('citing `pr 1.1`: no What')
-    expect(rejected).toContain('## Work step 1.1')
+    const rejected = renderGateOutcome(WORKFLOW_3, { verdict: 'rejected', by: 'drillmaster', rule: 'pr described', why: 'no What', stage: 1, step: 2, next: { stage: 1, step: 1 } })
+    expect(rejected).toContain('citing `pr described`: no What')
+    expect(rejected).toContain('## Work step run the tests')
   })
 
   it('says a delivery closes the work item, with its summary', () => {

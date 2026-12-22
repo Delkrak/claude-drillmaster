@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
-import { bumpVersion, compareVersions, findRule, WorkflowDocument, workflowZero } from '../../src/core/workflow.js'
+import { bumpVersion, compareVersions, WorkflowDocument, workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_2 } from '../helpers.js'
 
 describe('workflow document', () => {
@@ -50,12 +50,6 @@ describe('workflow document', () => {
     expect(() => WorkflowDocument.parse(bad)).toThrow(/work step 1.2 is numbered 1.3/)
   })
 
-  it('rejects a work gate referencing a rule that does not exist', () => {
-    const bad = structuredClone(WORKFLOW_2)
-    bad.stages[0]!.steps[0]!.rules = ['pr 9.9']
-    expect(() => WorkflowDocument.parse(bad)).toThrow(/unknown rule \\"pr 9.9\\"/)
-  })
-
   it('rejects a label defined twice, or named like a keyword, and drops where an old one was decided', () => {
     const label = { guid: 'guid-large', name: 'large', description: 'It touches several files.' }
     expect(WorkflowDocument.parse({ ...WORKFLOW_2, labels: [label] }).labels).toEqual([label])
@@ -79,8 +73,8 @@ describe('workflow document', () => {
 
   it('gives an old document GUIDs that follow its components through the versions, by name', () => {
     const stage = (steps: string[]) => ({ n: 1, name: 'build', steps: steps.map((name, index) => ({ n: index + 1, name, gate: 'self', rules: [], report: [] })) })
-    const first = migrateWorkflow({ version: 1, objective: OBJECTIVE, stages: [stage(['test', 'describe'])], policies: [{ name: 'pr', rules: [{ id: '1.1', rule: 'r', verified_by: 'v' }] }] })
-    const second = migrateWorkflow({ version: 2, objective: OBJECTIVE, stages: [stage(['read', 'test', 'describe'])], policies: [{ name: 'pr', rules: [{ id: '1.1', rule: 'r', verified_by: 'v' }] }] }, first)
+    const first = migrateWorkflow({ version: 1, objective: OBJECTIVE, stages: [stage(['test', 'describe'])], policies: [{ name: 'pr', rules: [{ name: 'described', rule: 'r', verified_by: 'v' }] }] })
+    const second = migrateWorkflow({ version: 2, objective: OBJECTIVE, stages: [stage(['read', 'test', 'describe'])], policies: [{ name: 'pr', rules: [{ name: 'described', rule: 'r', verified_by: 'v' }] }] }, first)
     expect(second.stages[0]!.steps[1]!.guid).toBe(first.stages[0]!.steps[0]!.guid)
     expect(second.stages[0]!.steps[2]!.guid).toBe(first.stages[0]!.steps[1]!.guid)
     expect(second.policies[0]!.rules[0]!.guid).toBe(first.policies[0]!.rules[0]!.guid)
@@ -95,11 +89,6 @@ describe('workflow document', () => {
     expect(bumpVersion('1.2.3', 'patch')).toBe('1.2.4')
     expect(compareVersions('1.10.0', '1.9.9')).toBeGreaterThan(0)
     expect(compareVersions('2.0.0', '2.0.0')).toBe(0)
-  })
-
-  it('resolves a rule reference', () => {
-    expect(findRule(WORKFLOW_2, 'pr 1.1')).toMatchObject({ policy: 'pr', id: '1.1', rule: 'the PR says what it changes' })
-    expect(findRule(WORKFLOW_2, 'pr 2.1')).toBeUndefined()
   })
 })
 

@@ -138,7 +138,7 @@ describe("Agent's tokens, read from the session's transcripts (issue #69)", () =
 })
 
 describe('tokens per step (round 31, D21)', () => {
-  /** WORKFLOW_DM, whose step 1.1 Drillmaster may let Agent skip: a skip review at 1.1, a gate review at 1.2, an Owner gate at 2.1. */
+  /** WORKFLOW_DM, whose step build "run the tests" Drillmaster may let Agent skip: a skip review at 1.1, a gate review at 1.2, an Owner gate at 2.1. */
   const WORKFLOW: WorkflowDocument = { ...WORKFLOW_DM, stages: WORKFLOW_DM.stages.map((stage) => (stage.n === 1 ? { ...stage, steps: stage.steps.map((step) => (step.n === 1 ? { ...step, skippable: 'drillmaster' as const } : step)) } : stage)) }
   const [STEP_1_1, STEP_1_2] = WORKFLOW.stages[0]!.steps.map((step) => step.guid)
   const STEP_2_1 = WORKFLOW.stages[1]!.steps[0]!.guid
@@ -166,15 +166,15 @@ describe('tokens per step (round 31, D21)', () => {
     await hook('PostToolUse', { tool_name: START, tool_response: started.content })
     const { agent_token: token } = started.structuredContent as { agent_token: string }
     await say('msg_11', 1)
-    await app.callTool(DIR, 'work_item_skip', { token, step: '1.1', why: 'small change' })
-    await app.callTool(DIR, 'work_item_gate', { token, step: '1.1', self_check_report: [{ rule: 'test 1.1', accepted: true, evidence: 'green' }], text: 'green' })
+    await app.callTool(DIR, 'work_item_skip', { token, step: 'build "run the tests"', why: 'small change' })
+    await app.callTool(DIR, 'work_item_gate', { token, step: 'build "run the tests"', self_check_report: [{ rule: 'test green', accepted: true, evidence: 'green' }], text: 'green' })
     await say('msg_12', 2)
     const subagents = path.join(temp.dir, SESSION, 'subagents')
     await mkdir(subagents, { recursive: true })
     await writeFile(path.join(subagents, 'agent-a1.jsonl'), replyLines('msg_sub', later(await lastAt()), 4, { isSidechain: true }))
     await hook('Stop')
-    await app.callTool(DIR, 'work_item_gate', { token, step: '1.2', self_check_report: [{ rule: 'pr 1.1', accepted: true, evidence: 'PR body' }], text: 'adds CSV export' })
-    await app.callTool(DIR, 'work_item_gate', { token, step: '2.1', text: 'PR #40' })
+    await app.callTool(DIR, 'work_item_gate', { token, step: 'build "say what the pull request changes"', self_check_report: [{ rule: 'pr described', accepted: true, evidence: 'PR body' }], text: 'adds CSV export' })
+    await app.callTool(DIR, 'work_item_gate', { token, step: 'review "Owner approves"', text: 'PR #40' })
     await ownerDecides(app, DIR, () => 'Approve', SESSION)
     await say('msg_past', 8)
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
@@ -208,9 +208,9 @@ describe('tokens per step (round 31, D21)', () => {
     expect(page.stages.every((stage) => stage.cost !== null && stage.steps.every((step) => step.cost !== null))).toBe(true)
     const status = (await app.callTool(DIR, 'work_item_status', { work_item_id: 'wi_1' })).structuredContent as { steps: { step?: string; tokens: number }[] }
     expect(status.steps.filter((entry) => entry.step).map((entry) => [entry.step, entry.tokens])).toEqual([
-      ['1.1', tokensOf(1, 1)],
-      ['1.2', tokensOf(1, 2)],
-      ['2.1', tokensOf(2, 1)],
+      ['build "run the tests"', tokensOf(1, 1)],
+      ['build "say what the pull request changes"', tokensOf(1, 2)],
+      ['review "Owner approves"', tokensOf(2, 1)],
     ])
     expect(STEP_2_1).toBeTruthy()
   })

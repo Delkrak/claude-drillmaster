@@ -77,9 +77,8 @@ does its best, Owner steps in where it falls short, and the workflow grows from 
 >
 > Each time Owner steps in, that can become a workflow change: a retrospective proposes it, and Owner
 > stages and commits it.
-> `workflow_1` adds work stage **1** with work step **1.1**, *run the tests*. `workflow_2` adds work
-> step **1.2**, *say what the pull request changes*. `workflow_3` is `workflow_2`: Owner didn't need
-> to step in.
+> `workflow_1` adds work stage **build** with work step *run the tests*. `workflow_2` adds work step
+> *say what the pull request changes*. `workflow_3` is `workflow_2`: Owner didn't need to step in.
 
 ### 1. Owner's objective
 
@@ -120,18 +119,19 @@ and any session resumes it. Stopping is Agent's call; abandoning is Owner's, and
 #### Work stage
 
 A work stage is made of work steps, and serves a measure in Owner's objective. It adheres to work
-policies. The work stages are numbered and carried out in order.
+policies. Each has its own name, and they are carried out in order.
 
 > *Example:* a team might run the work stages **capture → refine → build → review**. **Build**
 > moves a work-ready issue to a pull request. If the issue doesn't say when it's done, the gate of
-> work step **3.2** rejects it, citing "issue work policy 2.3". Agent can't build what it can't
-> finish.
+> its first work step rejects it, citing the rule *criteria are provable* of the *issue* work policy.
+> Agent can't build what it can't finish.
 
 #### Work step
 
-A work step is one numbered step of a work stage, so it can be referenced. For each work stage, the
-work steps are carried out in order: work step 3.2 is the second work step of work stage 3. It ends
-with a work gate, and names what Agent must report at it. Only work steps have work gates.
+A work step is one named step of a work stage, so it can be referenced: `step build "run the tests"`
+is the work step *run the tests* of work stage *build*. For each work stage, the work steps are
+carried out in order. A work step ends with a work gate, and names what Agent must report at it. Only
+work steps have work gates.
 
 #### Work item label
 
@@ -140,24 +140,26 @@ work stage or work step can apply only to work items whose labels meet it, and i
 others; one that can't be told without a label waits for it. Agent reports each label with the
 work that moves the work item on, and argues it. Drillmaster checks it; Owner is never asked.
 
-> *Example:* work step **3.1**, *write a failing test first*, applies only when *bug*. Agent reports
+> *Example:* work step *write a failing test first* applies only when *bug*. Agent reports
 > *bug* as true at the start, because the ticket says the login fails, and Drillmaster agrees.
 
 #### Work policy
 
-A work policy is a verifiable contract: a set of numbered rules, each saying how it is verified. It
-may span many areas, and apply to many work stages.
+A work policy is a verifiable contract: a set of named rules, each saying how it is verified. It may
+span many areas, and apply to many work stages. A rule says what must be true; the order of work is in
+the work steps. A work step's text references the rules it follows, and that is what makes its gate
+check them.
 
-> *Example:* rule **2.3** of the **issue work policy** says *every acceptance criterion names how it
-> is proven*, verified by reading each criterion. The gate of Refine's last work step references it
-> before the issue moves on, and so does the gate of Build's work step **3.2**, before any code is
-> written.
+> *Example:* rule *criteria are provable* of the *issue* work policy says *every acceptance criterion
+> names how it is proven*, verified by reading each criterion. Refine's last work step references it
+> (`{{rule issue "criteria are provable"}}`), so its gate checks it before the issue moves on, and so
+> does Build's first work step, before any code is written.
 
 #### Work gate
 
 A work gate decides whether a work step is done, and the work moves on only when it passes. It
-references the specific work policy rules it evaluates, never a work policy as a whole. There are
-three kinds, one for each level of the chain of command:
+evaluates the work policy rules that the work step's text references: single rules, or a work policy
+for each of its rules. There are three kinds, one for each level of the chain of command:
 
 - *Self gate*: Agent performs a self check, sends a work report to Drillmaster and progresses.
 - *Drillmaster gate*: Agent performs a self check and sends a work report to Drillmaster, who has
@@ -178,14 +180,15 @@ A *redo* does earlier work steps again, while the work item stays at its own ste
 the work item's *redo queue*, in the order of the workflow. Each one has its own gate. The work
 item can not leave its step before the queue is empty. Agent queues a redo when the work needs it,
 or Owner asks for it; a gate queues one when it rejects with a redo. A step text can require a
-redo ("If Owner asks for a change, redo step 1.1"). A redo is planned work: a redo Agent queues is
+redo ("If Owner asks for a change, redo {{step build "run the tests"}}"). A redo is planned work: a redo Agent queues is
 no rejection. Its time, cost, hand-ins and rejections count on the step that called it.
 
 A *goto* moves the work item to another step, back or forward. Only Owner decides it, in Owner's
 own words. It is for extreme cases.
 
-> *Example:* Build work step **3.7** has a Drillmaster gate referencing *"code style work policy
-> 2.1: a function does one thing"*. Drillmaster rejects it, citing the rule. Agent splits the
+> *Example:* Build's work step *review the code* has a Drillmaster gate, and its text references the
+> rule *one thing* of the *code style* work policy: *a function does one thing*. Drillmaster rejects
+> it, citing the rule. Agent splits the
 > function, and the second round passes. The work traces show two rounds and one impediment, and
 > the review-rounds measure is counted from them.
 

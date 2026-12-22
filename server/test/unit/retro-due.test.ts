@@ -22,7 +22,7 @@ const retro: DrillmasterEvent = {
   work_items: [],
   findings: { should: '', did: '', why: '', keep: [], improve: [] },
   proposals: [
-    { id: 1, change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions', hypothesis: 'A PR rule stops the corrections', measure: 'owner_friction_per_item', ops: [] },
+    { id: 1, change: 'add pr described', purpose: 'Owner corrected PR descriptions', hypothesis: 'A PR rule stops the corrections', measure: 'owner_friction_per_item', ops: [] },
     { id: 2, change: 'time it', purpose: 'see speed', measure: 'minutes_per_item', ops: [] },
   ],
 }
@@ -58,7 +58,7 @@ describe("what a retrospective's summary holds (issue #66)", () => {
     ]
     const events = [init, grown, ...open]
     const prompt = retroSummary(foldState(events), events, [])
-    expect(prompt).toContain('## Open work items (1)\n- #9 (wi_open) at step 1.1, on workflow 2.0.0')
+    expect(prompt).toContain('## Open work items (1)\n- #9 (wi_open) at step build "run the tests", on workflow 2.0.0')
     expect(prompt).toContain('- #9 (wi_open): 1 inputs from Owner, 0 answers to your questions')
   })
 
@@ -133,8 +133,8 @@ describe("a retrospective's summary of the workflow versions (issue #66)", () =>
       at: at(2),
       type: 'workflow_changed',
       workflow: WORKFLOW_2,
-      reason: 'add pr 1.1',
-      staged: { hand_in: 2, retro_ids: [], changes: [{ change: 'add pr 1.1', purpose: 'Owner corrected PR descriptions' }], note: 'fewer PR corrections' },
+      reason: 'add pr described',
+      staged: { hand_in: 2, retro_ids: [], changes: [{ change: 'add pr described', purpose: 'Owner corrected PR descriptions' }], note: 'fewer PR corrections' },
     } as DrillmasterEvent
     const events = [init, retro, applied, ...delivered(3)]
     const summary = retroSummary(foldState(events), events, [])

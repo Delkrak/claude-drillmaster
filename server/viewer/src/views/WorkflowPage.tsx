@@ -1,3 +1,4 @@
+import { RefLinks, refHrefOf } from '../ui/refs'
 import { useCallback, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
@@ -80,6 +81,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
     return map
   }, [loaded])
   return (
+    <RefLinks.Provider value={refHrefOf(projectId, at, loaded.status === 'ready' ? loaded.data : null)}>
     <Shell title="Overview" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.workflow(projectId)} currentPage="workflow" staged={staged} />}>
       <Loading loaded={loaded}>
         {(page) => {
@@ -177,8 +179,8 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
             stage={openStageModal}
             processHref={href.process(projectId, at)}
             stepHref={(guid) => href.process(projectId, at, guid)}
-            prev={prevStage ? { label: `${String(prevStage.n).padStart(2, '0')} ${prevStage.name}`, onClick: () => setOpenStageModal(prevStage) } : null}
-            next={nextStage ? { label: `${String(nextStage.n).padStart(2, '0')} ${nextStage.name}`, onClick: () => setOpenStageModal(nextStage) } : null}
+            prev={prevStage ? { label: prevStage.name, onClick: () => setOpenStageModal(prevStage) } : null}
+            next={nextStage ? { label: nextStage.name, onClick: () => setOpenStageModal(nextStage) } : null}
             onClose={closeStageModal}
           />
         )
@@ -193,8 +195,8 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
             stage={openStep.stage}
             step={openStep.step}
             processHref={href.process(projectId, at, openStep.step.guid)}
-            prev={prevEntry ? { label: `${prevEntry.stage.n}.${prevEntry.step.n} ${prevEntry.step.name}`, onClick: () => setOpenStep(prevEntry) } : null}
-            next={nextEntry ? { label: `${nextEntry.stage.n}.${nextEntry.step.n} ${nextEntry.step.name}`, onClick: () => setOpenStep(nextEntry) } : null}
+            prev={prevEntry ? { label: prevEntry.step.name, onClick: () => setOpenStep(prevEntry) } : null}
+            next={nextEntry ? { label: nextEntry.step.name, onClick: () => setOpenStep(nextEntry) } : null}
             onClose={closeStep}
           />
         )
@@ -210,5 +212,6 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
         />
       )}
     </Shell>
+    </RefLinks.Provider>
   )
 }

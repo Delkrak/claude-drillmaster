@@ -38,4 +38,4 @@ phase's commit when the phase is done, and the status below follows.
 | 32 | [round-32.md](round-32.md): the Windows CI jobs take 2 to 3 minutes, not 6 to 8, with every test kept | approved, being built, draft PR against main | |
 | 33 | [round-33.md](round-33.md): redo, goto and forced workflow upgrade for work items (issue #93) | built (0.29.0), PR against main | b781436..0f1c6fa |
 | 34 | [round-34.md](round-34.md): one mechanism for upgrades: old data is converted when it is read, and the pin keeps older plugins out (issue #96) | built (0.30.0), PR #102 against main | |
-| 35 | [round-35.md](round-35.md): everything has a name, and a reference in the text attaches a rule (issue #94) | approved, being built, PR stacked on #102 | |
+| 35 | [round-35.md](round-35.md): everything has a name, and a reference in the text attaches a rule (issue #94) | built (0.31.0), PR against main | |

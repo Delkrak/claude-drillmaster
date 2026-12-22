@@ -103,7 +103,7 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument, repor
       guid: guidFor(policy.guid, earlierPolicy(policy.name)?.guid, `policy:${policy.name}`),
       rules: parts(policy.rules, `policy ${policy.name}, rule`, (rule) => ({
         ...rule,
-        guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => candidate.id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`),
+        guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => (candidate as unknown as { id: string }).id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`),
       })),
     })),
     labels: labels.all,

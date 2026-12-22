@@ -84,7 +84,7 @@ describe("a work item's labels", () => {
     type: 'labels_checked',
     at: '2026-12-01T10:00:00.000Z',
     at_start: false,
-    step: '1.2',
+    step: 'build describe',
     labels: [
       { name: 'ui', value: true },
       { name: 'build', value: false },
@@ -96,15 +96,15 @@ describe("a work item's labels", () => {
   })
 
   it("says what Drillmaster's label check found, and where", () => {
-    expect(labelRecordWords(checked({}))).toEqual({ head: 'Drillmaster agreed · at 1.2', labels: '#ui true, #build false', text: null, refused: false })
-    expect(labelRecordWords(checked({ accepted: false, why: 'Nothing in the UI changes.' }))).toEqual({ head: 'Drillmaster disagreed · at 1.2', labels: '#ui true, #build false', text: 'Nothing in the UI changes.', refused: true })
+    expect(labelRecordWords(checked({}))).toEqual({ head: 'Drillmaster agreed · at build describe', labels: '#ui true, #build false', text: null, refused: false })
+    expect(labelRecordWords(checked({ accepted: false, why: 'Nothing in the UI changes.' }))).toEqual({ head: 'Drillmaster disagreed · at build describe', labels: '#ui true, #build false', text: 'Nothing in the UI changes.', refused: true })
     expect(labelRecordWords(checked({ at_start: true, accepted: false, why: 'timed out', error: 'timed out' }))).toEqual({ head: 'label check failed · at start', labels: '#ui true, #build false', text: 'timed out', refused: true })
     expect(labelRecordWords(checked({ step: null })).head).toBe('Drillmaster agreed · after the gates')
   })
 
   it('says which labels a refused call had not reported, and what needs them', () => {
-    const needed: ItemLabelRecord = { type: 'labels_needed', at: '2026-12-01T10:00:00.000Z', at_start: false, step: '1.2', labels: [{ name: 'docs' }, { name: 'ui' }], needed_by: { kind: 'step', name: 'Owner approves' } }
-    expect(labelRecordWords(needed)).toEqual({ head: 'refused: labels not reported · at 1.2', labels: '#docs, #ui', text: 'Step "Owner approves" needs them to tell whether it applies.', refused: true })
+    const needed: ItemLabelRecord = { type: 'labels_needed', at: '2026-12-01T10:00:00.000Z', at_start: false, step: 'build describe', labels: [{ name: 'docs' }, { name: 'ui' }], needed_by: { kind: 'step', name: 'Owner approves' } }
+    expect(labelRecordWords(needed)).toEqual({ head: 'refused: labels not reported · at build describe', labels: '#docs, #ui', text: 'Step "Owner approves" needs them to tell whether it applies.', refused: true })
     expect(labelRecordWords({ ...needed, at_start: true, labels: [{ name: 'ui' }], needed_by: { kind: 'stage', name: 'review' } })).toEqual({
       head: 'start refused: label not reported · at start',
       labels: '#ui',
@@ -116,8 +116,8 @@ describe("a work item's labels", () => {
 
 describe("a workflow change's edits", () => {
   it('names a step or rule by its ref, and what it was', () => {
-    expect(editWords({ what: 'changed', kind: 'step', ref: 'step 3.1', name: 'reproduce the bug', was: 'step 2.1' })).toEqual({ what: 'changed', ref: 'step 3.1 (was 2.1)', name: 'reproduce the bug', code: false })
-    expect(editWords({ what: 'new', kind: 'rule', ref: 'rule test 1.2', name: 'Every fix has a test.', was: null })).toEqual({ what: 'new', ref: 'rule test 1.2', name: 'Every fix has a test.', code: false })
+    expect(editWords({ what: 'changed', kind: 'step', ref: 'step build "reproduce the bug"', name: 'reproduce the bug', was: 'step refine reproduce' })).toEqual({ what: 'changed', ref: 'step build "reproduce the bug" (was refine reproduce)', name: 'reproduce the bug', code: false })
+    expect(editWords({ what: 'new', kind: 'rule', ref: 'rule test kept', name: 'Every fix has a test.', was: null })).toEqual({ what: 'new', ref: 'rule test kept', name: 'Every fix has a test.', code: false })
   })
 
   it('shows the key pattern as code, and the pattern it replaced', () => {

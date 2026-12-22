@@ -107,7 +107,7 @@ describe.skipIf(!enabled)('the plugin in real Claude Code', () => {
     const ownerGated = {
       version: '1.0.0',
       objective: { text: 'ship features without Owner stepping in', measures: ['owner_friction_per_item'] },
-      stages: [{ n: 1, name: 'review', purpose: 'Owner accepts the change', steps: [{ n: 1, name: 'Owner approves', instruction: 'Show the file with cat, then ask Owner for approval.', gate: 'owner', rules: [], report: ['what to look at'] }] }],
+      stages: [{ n: 1, name: 'review', purpose: 'Owner accepts the change', steps: [{ n: 1, name: 'Owner approves', instruction: 'Show the file with cat, then ask Owner for approval.', gate: 'owner', report: ['what to look at'] }] }],
       policies: [],
       labels: [],
       tool_captures: [{ name: 'file', command: 'cat bye', keep: '| line_format `content: {{__line__}}`' }],
