@@ -73,8 +73,14 @@ describe('/drillmaster:upgrade beside other sessions', { timeout: 150_000 }, () 
     expect(pinOf(w.remote)).toBe(VERSION)
     expect((await a.call('work_item_status', { token })).isError).toBe(false)
     expect(servedBy(on)).toBe(VERSION)
-    // 0.31.0 has no bridge: its first call finds its server gone, and the next says why.
+    // 0.31.0 has no bridge: its first call finds its server gone, and the next says why. But when its own
+    // start of a server lost to the new one, it was given that one's address, and its calls run there.
     await old.call('work_item_find')
-    expect((await old.call('work_item_start', { key: '#2', title: 't', description: 'd' })).text).toMatch(/newer than/)
+    const late = await old.call('work_item_start', { key: '#2', title: 't', description: 'd' })
+    // Either way the old version does no work: only the new server answers for the project.
+    expect(servedBy(on)).toBe(VERSION)
+    const stored = (await eventsOf(on)).filter((event) => event.type === 'work_item_started').length
+    if (late.isError) expect(late.text).toMatch(/newer than/)
+    expect(stored).toBe(late.isError ? 1 : 2)
   })
 })
