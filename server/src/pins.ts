@@ -16,22 +16,30 @@ export function pinStanding(pinnedVersion: string): PinStanding {
   return majorOf(pinnedVersion) === majorOf(VERSION) ? 'behind' : 'other major'
 }
 
-/** What Owner and Agent are told at session start when the project's pin is not this build's version. */
-export function pinNotice(pinnedVersion: string) {
-  if (pinStanding(pinnedVersion) !== 'behind') return `Drillmaster writes nothing to the Drillmaster repository: ${heldBecause(pinnedVersion)}.`
-  return [
-    `Drillmaster ${VERSION} serves this project, which is pinned to Drillmaster ${pinnedVersion}. Until the pin moves, Drillmaster keeps its events on this machine and writes nothing to the Drillmaster repository, and workflow changes wait.`,
-    `To move it: first update the plugin in every worktree and on every machine that works on this project, and close sessions still on an older plugin (Drillmaster README, "Upgrading"). Then Owner types ${UPGRADE_SKILL}.`,
-  ].join(' ')
+/** The tools that answer whatever the pin: they only read (round 34, D6). */
+export const TOOLS_FOR_ANY_PIN: ReadonlySet<string> = new Set(['workflow_get', 'workflow_find', 'work_item_find', 'query_logs'])
+const READS_THAT_WORK = `Until then only the reads work (${[...TOOLS_FOR_ANY_PIN].join(', ')}, and the viewer).`
+
+/** What Owner does so that Drillmaster works again under this pin. */
+function wayForward(pinnedVersion: string) {
+  if (pinStanding(pinnedVersion) === 'newer') return 'Update the plugin as the Drillmaster README says ("Upgrading"), then start a new session.'
+  return `Owner types ${UPGRADE_SKILL} in this session. It needs a network connection. Then update the plugin on each other machine (Drillmaster README, "Upgrading").`
 }
 
-/** Why a server of this build holds its writes to the Drillmaster repository under this pin. */
+/** Why a server of this build does no work under this pin (round 34, D5 and D6); undefined when the pin is its own version. */
 export function heldBecause(pinnedVersion: string) {
   const standing = pinStanding(pinnedVersion)
   if (standing === 'current') return undefined
-  if (standing === 'newer') return `the project is pinned to Drillmaster ${pinnedVersion}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`
-  return `the project is pinned to Drillmaster ${pinnedVersion}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`
+  if (standing === 'newer') return `the project is pinned to Drillmaster ${pinnedVersion}, newer than this ${VERSION}`
+  return `the project is pinned to Drillmaster ${pinnedVersion}, and this server is ${VERSION}`
 }
+
+/** The refusal of a call that does work, while the pin is not this build's version. */
+export const refusalUnderPin = (pinnedVersion: string) => `Drillmaster takes no work now: ${heldBecause(pinnedVersion)}. ${wayForward(pinnedVersion)} ${READS_THAT_WORK}`
+
+/** What Owner and Agent are told at session start when the project's pin is not this build's version. */
+export const pinNotice = (pinnedVersion: string) =>
+  `${refusalUnderPin(pinnedVersion)} Drillmaster still records this session, on this machine, and writes nothing to the Drillmaster repository.`
 
 export { refusesPinMove } from './core/versions.js'
 

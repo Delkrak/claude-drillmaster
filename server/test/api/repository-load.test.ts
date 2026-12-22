@@ -96,11 +96,11 @@ describe('the load from the clone', () => {
   it('refuses a layout newer than it knows', async () => {
     const p = await project('newer')
     const pin = path.join(p.other, 'shop', 'drillmaster.json')
-    await writeFile(pin, JSON.stringify({ ...JSON.parse(await readFile(pin, 'utf8')), layout: 3 }) + '\n')
-    commit(p.other, 'layout 3')
+    await writeFile(pin, JSON.stringify({ ...JSON.parse(await readFile(pin, 'utf8')), layout: 4 }) + '\n')
+    commit(p.other, 'layout 4')
     const publisher = p.publisher()
     await publisher.importKeyedEvents().catch(() => {})
-    await expect(publisher.localEvents()).rejects.toThrow(/layout 3/)
+    await expect(publisher.localEvents()).rejects.toThrow(/layout 4/)
   })
 })
 

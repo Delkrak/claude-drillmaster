@@ -137,7 +137,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
 
 ### Old plugins
 
-- 🟧 **D5. The pin is a fence.** After each fetch, a server compares the pin with its own version. If
+- 🟩 **D5. The pin is a fence.** After each fetch, a server compares the pin with its own version. If
   the pin is newer, it does not publish, import or push a workflow. The message says: update the
   plugin.
   - One check after each fetch replaces the separate checks of today. It uses the pin file that was
@@ -152,7 +152,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     and converted.
   - One publish that fetched before the pin moved can still arrive. Its events are old events, and
     are converted.
-- 🟧 **D6. A server works only when the pin is its own version** (Q1).
+- 🟩 **D6. A server works only when the pin is its own version** (Q1).
   - For a different pin, only these calls work: `workflow_get`, `workflow_find`, `work_item_find`,
     `query_logs`, the viewer and the upgrade. All other calls are refused, `work_item_status` and
     `workflow_stage` included, because they can store decisions. The refusal tells what to do:
@@ -165,7 +165,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     tell Agent to start work.
   - Offline, the pin from the last fetch applies. A project without a repository has no pin, and is
     never refused.
-- 🟧 **D7. The upgrade is one commit.** `pushPin` writes the new pin and `layout` together.
+- 🟩 **D7. The upgrade is one commit.** `pushPin` writes the new pin and `layout` together.
   - The pin never moves back. `pushPin` checks this again on the pin that it just fetched, in each
     attempt. Today it checks one time, before the attempts, so two upgrades at the same time can move
     the pin back.
@@ -176,7 +176,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
 
 ### Texts
 
-- 🟧 **D8. The README tells Owner how to upgrade safely.** The section "Upgrading" becomes:
+- 🟩 **D8. The README tells Owner how to upgrade safely.** The section "Upgrading" becomes:
   1. Update the plugin in the project folder, and in each worktree that has its own install.
   2. Start a new session there, and type `/drillmaster:upgrade`.
   3. Update the plugin on each other machine. Until then, that machine cannot use the repository.
@@ -187,7 +187,7 @@ These facts come from the code of 0.29.0. We read the code. We did not run it.
     work item, the rules of round 33 (D4) decide.
   - The upgrade needs a network connection. After a plugin update without one, no work is possible.
   - The `upgrade` skill and the pin notice say the same.
-- 🟥 **D9. The rule for the next plans** goes into `CLAUDE.md` and the README of the folder: "The
+- 🟩 **D9. The rule for the next plans** goes into `CLAUDE.md` and the README of the folder: "The
   upgrade transition handles old data and old plugins. Build for the current form only. Old data
   that has no simple conversion becomes deprecated. The current workflow and open work items must
   continue to work. A trace, token or session event may only get new fields (D6). Only the
@@ -235,15 +235,15 @@ We write each test before the code that it checks.
   left out, and the problem is shown.
 - 🟩 **T9. Retrievable.** Each event of the old logs that became deprecated is found with
   `query_logs`, by work item and by a word from its text.
-- 🟥 **T4. Late old events.** Machine A moves the pin. Machine B has the older version and hands in a
+- 🟩 **T4. Late old events.** Machine A moves the pin. Machine B has the older version and hands in a
   gate offline. B updates its plugin. The hand-in arrives, and both machines have the same state.
-- 🟧 **T5. Fence.** A running server with an old pin in memory: after the pin moves, it does not
+- 🟩 **T5. Fence.** A running server with an old pin in memory: after the pin moves, it does not
   publish, import or push a workflow, and it refuses work. A tool call after an import does no fetch.
   (V3 tests the real 0.29.0.)
-- 🟥 **T6. Before the pin moves.** Only the calls of D6 work, also when Owner's answer to a gate
+- 🟩 **T6. Before the pin moves.** Only the calls of D6 work, also when Owner's answer to a gate
   waits. Only the allowed event types are stored. After the upgrade, the refused call works. Offline,
   and without a repository.
-- 🟧 **T7. Interrupted upgrade.** A stop before the push: the command again moves the pin. A stop
+- 🟩 **T7. Interrupted upgrade.** A stop before the push: the command again moves the pin. A stop
   after the push: the next server start publishes the events that wait. Two upgrades at
   the same time: the higher version stays.
 - 🟩 **T8. A rehearsal of #94.** A test conversion on the recorded log changes the name of a rule, moves
@@ -265,8 +265,8 @@ We write each test before the code that it checks.
 1. 🟩 The deprecated class, the conversions and the written events: D1, D2, D3, D10, with T2, T3,
    T9, T10 and T11. First, save the results of 0.29.0 for T1.
 2. 🟩 Remove the legacy folder and the old behavior: D4, with T1 and T8.
-3. 🟥 The fence and the upgrade: D5, D6, D7, with T4 to T7.
-4. 🟥 Texts: D8 and D9.
+3. 🟩 The fence and the upgrade: D5, D6, D7, with T4 to T7.
+4. 🟩 Texts: D8 and D9.
 5. 🟥 The next free minor version, the bundle, and the PR that closes #96.
 
 ## Verification

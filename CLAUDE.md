@@ -33,6 +33,14 @@ Every item of a plan (each decision, build step and verification) starts with a 
 The legend sits at the top of the plan, and the squares follow the work. Plan files are ASCII with
 LF line endings, except for the squares.
 
+The upgrade transition handles old data and old plugins, so a plan for a feature needs no rules for
+them. Build for the current form only:
+
+- Old data that has no simple conversion becomes deprecated (`server/src/core/deprecated/README.md`).
+- The current workflow and open work items must continue to work after the upgrade.
+- A trace, token or session event may only get new fields.
+- Only the conversions compare `drillmaster_version`.
+
 ## Building and shipping
 
 - Tests first. Before every push: `npm run typecheck`, `npm test`, the viewer tests when the viewer

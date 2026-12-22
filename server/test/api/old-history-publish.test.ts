@@ -77,7 +77,7 @@ async function pushOldRepository() {
   }
   const { main, ...items } = Object.fromEntries([...oldFiles()].map(([branch, files]) => [branch, Object.fromEntries(files)]))
   await commit('main', {
-    [`${FOLDER}/drillmaster.json`]: JSON.stringify({ drillmaster_version: VERSION, layout: 2 }, null, 2) + '\n',
+    [`${FOLDER}/drillmaster.json`]: JSON.stringify({ drillmaster_version: VERSION, layout: 3 }, null, 2) + '\n',
     [`${FOLDER}/${VERSION_FILE}`]: workflowJson(OLD_WORKFLOW),
     ...main,
   })

@@ -30,7 +30,9 @@ test('lands on the overview collapsed; clicking a stage or expand all opens step
   await expect(page.getByTestId('stage-expanded')).toHaveCount(5)
 })
 
-test("shows the recorded run at the mock's moment: #5 at Drillmaster's review, 4 delivered, the measures where they happened", async ({ page }) => {
+// The recorded run is from before labels, so #5 has no label from its inputs: it is not known to be
+// no bug, and stands at 4.3 where the run stood at 4.4 (round 34, D4).
+test("shows the recorded run at the mock's moment: #5 at work step 4.3, 4 delivered, the measures where they happened", async ({ page }) => {
   const project = await servedProject(page, RUN_VIEWER)
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
   const overview = page.getByTestId('workflow-overview')
@@ -43,7 +45,7 @@ test("shows the recorded run at the mock's moment: #5 at Drillmaster's review, 4
   await overview.getByTestId('stage-row').nth(3).click()
   const review = walkStepRow(page, 'have the change reviewed')
   await expect(review.getByTestId('stop')).toHaveAttribute('data-kind', 'review')
-  await expect(review.getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #5')
+  await expect(walkStepRow(page, 'show the bug is fixed').getByTestId('item-box')).toHaveAttribute('data-tip', '1 work item here now: #5')
   await expect(review.getByTestId('reviews-passed')).toHaveText('4')
 })
 
@@ -170,12 +172,11 @@ test('drills into a step in the unified step modal: what happened, then the evid
 test('shows a work item in flight at a past moment: where it is, and what it does there', async ({ page }) => {
   const { project, id } = await workItemId(page, '#5')
   await page.goto(`${RUN_VIEWER}/#/p/${project}/items/${id}?at=${MOCK_MOMENT}`)
-  await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
+  await expect(page.getByTestId('item-state')).toHaveText('in progress at show the bug is fixed')
   await expect(page.getByTestId('moment')).toHaveText('20 Nov, 19:10 UTC · workflow 2.1.0')
   await expect(page.getByTestId('here')).toHaveAttribute('data-tip', '#5 is here now')
   await expect(routeStepRow(page, '4.3 show the bug is fixed').getByTestId('step-note')).toHaveText('#bug')
-  await expect(routeStepRow(page, '4.3 show the bug is fixed')).toContainText('skipped')
-  await routeStep(page, '4.4 have the change reviewed').click()
+  await routeStep(page, '4.3 show the bug is fixed').click()
   await expect(page.getByTestId('step-popup')).toContainText('Agent is working on this step')
 })
 
@@ -209,7 +210,7 @@ test('opens work items from the Workflow page: one goes straight to it, several 
   const project = await servedProject(page, RUN_VIEWER)
   await page.goto(`${RUN_VIEWER}/#/p/${project}/workflow?at=${MOCK_MOMENT}`)
   await page.getByTestId('workflow-overview').getByTestId('item-box').click()
-  await expect(page.getByTestId('item-state')).toHaveText('in progress at have the change reviewed')
+  await expect(page.getByTestId('item-state')).toHaveText('in progress at show the bug is fixed')
   await page.keyboard.press('Escape')
   await page.getByTestId('workflow-overview').getByTestId('measure-pill').first().click()
   const picker = page.getByTestId('picker')

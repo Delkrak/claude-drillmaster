@@ -14,9 +14,13 @@ import { compareVersions, toSemver } from './versions.js'
  */
 
 /** The layout this Drillmaster writes. A repository says its own in the pin file; none means 1. */
-export const LAYOUT = 2
-/** The first Drillmaster version that writes layout 2: a pin may not go back before it. */
-export const FIRST_VERSION_OF_LAYOUT = '0.10.0'
+export const LAYOUT = 3
+/**
+ * The first Drillmaster version that writes layout 3: a pin may not go back before it. Layout 3 has
+ * the files of layout 2. The number moved one time, to stop servers of 0.29.0 and older, which
+ * compare only the layout and not the pin (round 34, D5).
+ */
+export const FIRST_VERSION_OF_LAYOUT = '0.30.0'
 
 export const itemBranch = (workItemId: string) => `drillmaster/${workItemId}`
 export const pinFile = (folder: string) => `${folder}/drillmaster.json`

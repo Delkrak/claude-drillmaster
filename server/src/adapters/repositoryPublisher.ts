@@ -26,6 +26,8 @@ import { foldState, type ProjectState } from '../core/state.js'
 import { compareVersions, refusesPinMove, toSemver } from '../core/versions.js'
 import type { WorkflowDocument } from '../core/workflow.js'
 import type { DrillmasterRepositoryPlace } from '../ports.js'
+import { heldBecause, pinStanding } from '../pins.js'
+import { VERSION } from '../version.js'
 import { GitError, GitRepository, type GitRepositoryOptions } from './gitRepository.js'
 
 const MAIN = 'main'
@@ -38,6 +40,16 @@ export class RepositoryConflict extends Error {}
 
 /** The repository is in a layout this Drillmaster doesn't know: it writes nothing there, and reads nothing. */
 export class RepositoryLayoutTooNew extends RepositoryConflict {}
+
+/**
+ * The pin, as just fetched, is not this build's version (round 34, D5): nothing is written there, and
+ * with a newer pin nothing is imported either. No failure: the events wait on this machine.
+ */
+export class PinnedToAnotherVersion extends RepositoryConflict {
+  constructor(readonly pin: string) {
+    super(`Drillmaster leaves the Drillmaster repository as it is: ${heldBecause(pin) ?? `the project is pinned to Drillmaster ${pin}`}.`)
+  }
+}
 
 /** The project has no clone on this machine yet. */
 export class NoClone extends Error {}
@@ -55,6 +67,8 @@ export interface RepositoryRead {
   waitingFor: string[]
   /** The version files events in this writer's own files wait for: a load with any is not whole. */
   ownWaitingFor: string[]
+  /** The pin on main, as this read found it; none when main has none. */
+  pin?: string
 }
 
 /** What the remote has of some events and artifacts, read after a fetch (issue #68). */
@@ -69,21 +83,25 @@ export interface RemoteCheck {
 
 type Pin = Record<string, unknown>
 const pinJson = (pin: Pin) => JSON.stringify(pin, null, 2) + '\n'
+const versionOf = (pin: Pin | undefined) => (typeof pin?.drillmaster_version === 'string' ? pin.drillmaster_version : undefined)
 
 /**
  * Keeps a project in its Drillmaster repository: one writer's event files, the version files it
- * adds, and the pin on main. It writes only to a repository whose layout it knows (LAYOUT), and
- * moves one in an older layout to its own.
+ * adds, and the pin on main. The pin is a fence (round 34, D5): after each fetch it is compared with
+ * this build's version, and with another one nothing is written but the move of the pin itself. It
+ * reads only a repository whose layout it knows (LAYOUT), and moves one in an older layout to its own.
  */
 export class RepositoryPublisher {
   private readonly git: GitRepository
+  private readonly version: string
 
   constructor(
     cloneDir: string,
     private readonly place: DrillmasterRepositoryPlace,
     private readonly writer: string,
-    gitOptions: GitRepositoryOptions = {},
+    { version = VERSION, ...gitOptions }: GitRepositoryOptions & { version?: string } = {},
   ) {
+    this.version = version
     this.git = new GitRepository(cloneDir, place.url, gitOptions)
   }
 
@@ -120,15 +138,40 @@ export class RepositoryPublisher {
     }
   }
 
+  /** Refuses to write under a pin of another version. A repository with no pin holds nothing back. */
+  private refuseOtherPin(pin: Pin | undefined) {
+    const pinned = versionOf(pin)
+    if (pinned !== undefined && compareVersions(pinned, this.version) !== 0) throw new PinnedToAnotherVersion(pinned)
+  }
+
+  /** The one check before a write, on the pin as just fetched (round 34, D5); returns that pin. */
+  private async fence(): Promise<Pin | undefined> {
+    const pin = await this.remotePin()
+    this.refuseOtherPin(pin)
+    this.refuseNewer(layoutOfPin(pin && pinJson(pin)))
+    return pin
+  }
+
+  private readonly afterFetch = async () => void (await this.fence())
+
+  /** The check before a read: a newer pin's data may be in a form this build doesn't know. Returns the pin. */
+  private refuseToReadNewer(pinText: string | undefined): string | undefined {
+    const pinned = pinText ? versionOf(JSON.parse(pinText) as Pin) : undefined
+    if (pinned !== undefined && compareVersions(pinned, this.version) > 0) throw new PinnedToAnotherVersion(pinned)
+    this.refuseNewer(layoutOfPin(pinText))
+    return pinned
+  }
+
   /**
-   * Changes the pin file by setting only this change's fields in the file main has. When another
-   * machine pushed first, its pin stands and the change is made again on top of it.
+   * Changes the pin file by setting only this change's fields in the file main has. `check` refuses
+   * the pin each attempt fetched. When another machine pushed first, its pin stands, and the change
+   * is checked and made again on top of it.
    */
-  private async changePin(change: (pin: Pin) => Pin, message: string) {
+  private async changePin(check: (pin: Pin) => void, change: (pin: Pin) => Pin, message: string) {
     for (let attempt = 1; attempt <= PIN_ATTEMPTS; attempt++) {
       await this.mainAsTheRemoteHasIt()
       const pin = (await this.remotePin()) ?? {}
-      this.refuseNewer(layoutOfPin(pinJson(pin)))
+      check(pin)
       const next = change(pin)
       if (pinJson(next) === pinJson(pin)) return
       const onLocalMain = await this.git.readFile(`refs/heads/${MAIN}`, pinFile(this.place.folder))
@@ -136,21 +179,21 @@ export class RepositoryPublisher {
       await this.git.writeFiles(MAIN, { [pinFile(this.place.folder)]: pinJson(next) }, message)
       if (await this.git.tryPush(MAIN)) return
       // Another machine pushed first: its main, with this writer's own files on top, but not this pin.
-      await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile })
+      // Nothing is pushed here: only the next attempt knows whether it may.
+      await this.git.fetch()
+      await this.git.layOnTop(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile })
     }
     throw new RepositoryConflict(`The pin of folder "${this.place.folder}" kept changing on another machine; try again.`)
   }
 
   /**
-   * Refuses a repository in a newer layout and moves one in an older layout to this one's mark,
-   * before anything else is written. Returns false when main has no pin yet (no setup).
+   * Checks the fence and moves a repository in an older layout to this one's mark, before anything
+   * else is written. Returns false when main has no pin yet (no setup).
    */
   private async layoutKnown() {
-    const pin = await this.remotePin()
+    const pin = await this.fence()
     if (!pin) return false
-    const layout = layoutOfPin(pinJson(pin))!
-    this.refuseNewer(layout)
-    if (layout < LAYOUT) await this.changePin((current) => ({ ...current, layout: LAYOUT }), `${this.place.folder}: layout ${LAYOUT}`)
+    if (layoutOfPin(pinJson(pin))! < LAYOUT) await this.changePin((current) => this.refuseOtherPin(current), (current) => ({ ...current, layout: LAYOUT }), `${this.place.folder}: layout ${LAYOUT}`)
     return true
   }
 
@@ -198,44 +241,47 @@ export class RepositoryPublisher {
       }
       await this.git.writeFiles(MAIN, { [nextFile]: workflowJson(next) }, message)
       if (await this.git.tryPush(MAIN)) return
-      // Another machine pushed first: its main, with this writer's own files on top, but not this version, which is checked again.
-      await this.git.push(MAIN, this.ownsEventFile, { addOnly: (filePath) => this.isVersionFile(filePath) && filePath !== nextFile })
+      // Another machine pushed first: its main, with this writer's own files on top, but not this version. The next attempt checks it all again.
+      await this.git.fetch()
+      await this.git.layOnTop(MAIN, this.ownsEventFile, { addOnly: (filePath) => this.isVersionFile(filePath) && filePath !== nextFile })
     }
     throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`)
   }
 
-  /**
-   * Refuses a pin that moves back, one too old to know the repository's layout, or a repository this
-   * Drillmaster doesn't know, writing nothing.
-   */
-  /** Checks the pin may move to this version, from a fetch that worked; returns the pin it saw. */
+  /** Refuses a move of `pin` that goes back, one to a version too old for the layout, and a repository in a newer layout. */
+  private refuseMove(pin: Pin, to: string) {
+    const layout = layoutOfPin(pinJson(pin))!
+    this.refuseNewer(layout)
+    if (compareVersions(to, FIRST_VERSION_OF_LAYOUT) < 0) {
+      throw new RepositoryConflict(`Drillmaster ${to} doesn't know layout ${LAYOUT} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`)
+    }
+    const back = refusesPinMove(versionOf(pin), to)
+    if (back) throw new RepositoryConflict(back)
+  }
+
+  /** Checks the pin may move to this version, from a fetch that worked, writing nothing; returns the pin it saw. */
   async checkPin(drillmasterVersion: string): Promise<string | undefined> {
     // Only reads: the project's server may still be writing to the clone's main.
     await this.git.ensureClone()
     await this.git.fetch()
     const pin = (await this.remotePin()) ?? {}
-    const layout = layoutOfPin(pinJson(pin))!
-    this.refuseNewer(layout)
-    if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
-      throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`)
-    }
-    const back = refusesPinMove(typeof pin.drillmaster_version === 'string' ? pin.drillmaster_version : undefined, drillmasterVersion)
-    if (back) throw new RepositoryConflict(back)
-    return typeof pin.drillmaster_version === 'string' ? pin.drillmaster_version : undefined
+    this.refuseMove(pin, drillmasterVersion)
+    return versionOf(pin)
   }
 
-  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
+  /**
+   * The upgrade (round 34, D7): pins a Drillmaster version and marks its layout, in one commit. The
+   * move is checked on the pin each attempt fetched, so of two at the same time the higher one stays.
+   */
   async pushPin(drillmasterVersion: string) {
-    await this.checkPin(drillmasterVersion)
-    await this.changePin((pin) => ({ ...pin, drillmaster_version: drillmasterVersion }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`)
+    await this.changePin((pin) => this.refuseMove(pin, drillmasterVersion), (pin) => ({ ...pin, drillmaster_version: drillmasterVersion, layout: LAYOUT }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`)
   }
 
   /** The pin on the remote's main: fetched now, or as last fetched when the remote can't be reached. */
   async readPin(): Promise<string | undefined> {
     await this.git.ensureClone()
     await this.git.fetch().catch(() => {})
-    const version = (await this.remotePin())?.drillmaster_version
-    return typeof version === 'string' ? version : undefined
+    return versionOf(await this.remotePin())
   }
 
   /**
@@ -255,8 +301,7 @@ export class RepositoryPublisher {
     }
     if (!commit && strict) throw new GitError(`A fetch of main from ${this.place.url} worked, but named no commit of main, twice.`)
     const text = await this.git.readFile(commit ?? REMOTE_MAIN, pinFile(this.place.folder))
-    const version = text ? (JSON.parse(text) as Pin).drillmaster_version : undefined
-    return typeof version === 'string' ? version : undefined
+    return text ? versionOf(JSON.parse(text) as Pin) : undefined
   }
 
   /**
@@ -316,7 +361,7 @@ export class RepositoryPublisher {
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : 'Drillmaster: project events'
     await this.git.writeFiles(MAIN, onMain, message, { under: folder, stale: staleOnMain })
     // Whatever main has that the remote lacks is pushed, also a commit an earlier push failed to take (issue #68).
-    if (await this.isAhead(MAIN)) await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain })
+    if (await this.isAhead(MAIN)) await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain, afterFetch: this.afterFetch })
     // A complete item whose merge reached main only now: its branch goes.
     for (const entry of merged) if (entry.complete && (await this.git.tip(`refs/heads/${entry.branch}`))) await this.git.deleteBranch(entry.branch)
     for (const entry of files.items) {
@@ -329,7 +374,7 @@ export class RepositoryPublisher {
       if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale })
       if (!entry.complete) continue
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item))
-      await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile })
+      await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, afterFetch: this.afterFetch })
       await this.git.deleteBranch(entry.branch)
     }
   }
@@ -348,29 +393,31 @@ export class RepositoryPublisher {
    * event of the same writer wait for the next import, so each writer's events still come in order.
    */
   async importEvents(): Promise<DrillmasterEvent[]> {
-    return (await this.importKeyedEvents()).map((keyed) => keyed.event)
+    return (await this.importKeyedEvents()).events.map((keyed) => keyed.event)
   }
 
-  /** The import, with where each event sits in the repository. */
-  async importKeyedEvents(): Promise<KeyedEvent[]> {
+  /** The import, with where each event sits in the repository, and the pin the fetch brought. A newer pin throws. */
+  async importKeyedEvents(): Promise<RepositoryRead> {
     await this.git.ensureClone()
     await this.git.fetch()
-    this.refuseNewer(layoutOfPin(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))))
+    const pin = this.refuseToReadNewer(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder)))
     const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder))
     this.waitingFor = read.waitingFor
-    return read.events
+    return { ...read, pin }
   }
 
   /**
    * Every event of the clone as it is, without network: local branches and fetched ones (issue
    * #68). Any git error throws, as does a clone that isn't there or a layout this Drillmaster
-   * doesn't know. Events of this writer's own files that wait for a version file are reported.
+   * doesn't know. A newer pin doesn't: what was fetched before it moved still loads, for the reads
+   * that work under any pin. Events of this writer's own files that wait for a version file are reported.
    */
   async localEvents(): Promise<RepositoryRead> {
     if (!this.git.hasClone()) throw new NoClone(`There is no clone of ${this.place.url} on this machine yet.`)
     const pinText = (await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))) ?? (await this.git.readFile(`refs/heads/${MAIN}`, pinFile(this.place.folder)))
     this.refuseNewer(layoutOfPin(pinText))
-    return this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }))
+    const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }))
+    return { ...read, pin: pinText ? versionOf(JSON.parse(pinText) as Pin) : undefined }
   }
 
   /** Clones the repository when this machine has no clone of it yet. */
@@ -432,7 +479,7 @@ export class RepositoryPublisher {
     await this.git.fetch()
     const folder = this.place.folder
     const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder))
-    const pinVersion = pinText ? (JSON.parse(pinText) as Pin).drillmaster_version : undefined
+    const pin = pinText ? versionOf(JSON.parse(pinText) as Pin) : undefined
     const refsOf = (workItemId: string | undefined) => [REMOTE_MAIN, ...(workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : [])]
     // One listing of the fetched refs, so a ref that isn't there costs no git process.
     const commits = new Map((await this.git.refs({ remoteOnly: true })).map(({ ref, commit }) => [ref, commit]))
@@ -472,7 +519,7 @@ export class RepositoryPublisher {
       }
       artifactBlobs.set(`${workItemId}/${name}`, found)
     }
-    return { pin: typeof pinVersion === 'string' ? pinVersion : undefined, ids, artifactBlobs }
+    return { pin, ids, artifactBlobs }
   }
 
   /** An artifact's bytes from the clone: main, then the remote's, then the item's branch, local and fetched. */

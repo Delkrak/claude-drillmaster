@@ -8,18 +8,17 @@ import { drillmasterRepository, filesOnMain, git, machine, MAJOR, MINOR, newProj
 useRepositoryTimeout()
 
 describe('a server whose pin is behind its build', () => {
-  it('records locally, pushes no events and no workflow, and says to run the skill', async () => {
+  it('records the session locally, takes no work, pushes no events and no workflow, and says to run the skill', async () => {
     await newProject('behind')
     await pin('0.4.0')
     const behind = machine('w_b')
     const session = await behind.hook(work, 'SessionStart', { session_id: 's_b', source: 'startup' })
     await behind.idle()
-    const applied = await stageAndApply(behind, scripted, work, timeIt(1), { sessionId: 's_b' })
+    await expect(stageAndApply(behind, scripted, work, timeIt(1), { sessionId: 's_b' })).rejects.toThrow(/takes no work now: the project is pinned to Drillmaster 0\.4\.0.*\/drillmaster:upgrade/s)
     await behind.idle()
-    expect(applied.isError).toBe(true)
-    expect(textOf(applied)).toMatch(/writes nothing to the Drillmaster repository while the project is pinned to Drillmaster 0\.4\.0.*\/drillmaster:upgrade.*apply again/s)
     expect(filesOnMain().filter((file) => file.includes('w_b'))).toEqual([])
-    expect((await behind.events(work)).some((event) => event.type === 'change_staged')).toBe(true)
+    expect((await behind.events(work)).filter((event) => event.type === 'work_trace').length).toBeGreaterThan(0)
+    expect((await behind.events(work)).some((event) => event.type === 'change_staged')).toBe(false)
     // A hold is no failure of the repository: the next session isn't told it couldn't be updated.
     const next = await behind.hook(work, 'SessionStart', { session_id: 's_b2', source: 'startup' })
     expect(JSON.stringify(next.output ?? session.output)).not.toMatch(/could not be updated/)
@@ -34,14 +33,13 @@ describe('a server whose pin is behind its build', () => {
     const behind = machine('w_l')
     await behind.hook(work, 'SessionStart', { session_id: 's_l', source: 'startup' })
     await behind.idle()
-    const held = await stageAndApply(behind, scripted, work, timeIt(6), { sessionId: 's_l' })
+    await expect(stageAndApply(behind, scripted, work, timeIt(6), { sessionId: 's_l' })).rejects.toThrow(/takes no work now/)
     await behind.idle()
-    expect(held.isError).toBe(true)
     expect(pinOnMain()).toEqual({ drillmaster_version: '0.4.0' })
     expect(filesOnMain().filter((file) => file.includes('w_l'))).toEqual([])
     await behind.hook(work, 'UserPromptSubmit', { session_id: 's_l', prompt: '/drillmaster:upgrade' })
     expect(await behind.movePin(work)).toMatchObject({ from: '0.4.0', to: VERSION, moved: true, published: true })
-    expect(pinOnMain()).toEqual({ drillmaster_version: VERSION, layout: 2 })
+    expect(pinOnMain()).toEqual({ drillmaster_version: VERSION, layout: 3 })
     expect(filesOnMain().some((file) => file.includes('w_l'))).toBe(true)
   })
 
@@ -69,8 +67,7 @@ describe('a server whose pin is behind its build', () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
     await current.hook(work, 'SessionStart', { session_id: 's_d2', source: 'startup' })
     await current.idle()
-    const applied = await stageAndApply(current, scripted, work, timeIt(3), { sessionId: 's_d2' })
-    expect(textOf(applied)).toMatch(/newer than this .*update the plugin/)
+    await expect(stageAndApply(current, scripted, work, timeIt(3), { sessionId: 's_d2' })).rejects.toThrow(/newer than this .*Update the plugin/)
   })
 
   it('counts a repository with no pin file as current, as before', async () => {
