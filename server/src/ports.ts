@@ -1,5 +1,6 @@
 import type { Artifact, DrillmasterEvent } from './core/events.js'
 import type { UsageBucket } from './core/tokens.js'
+import type { WaitingHookFiles } from './adapters/waitingHooks.js'
 
 export interface EventStore {
   append(projectId: string, event: DrillmasterEvent): Promise<void>
@@ -83,6 +84,8 @@ export interface Ports {
   projects: ProjectResolver
   /** Claude Code's transcripts on this machine (issue #69); by default the files themselves. */
   transcripts?: TranscriptFiles
+  /** Hook events that found no server, which this one stores (round 36, D8); none by default. */
+  waitingHooks?: WaitingHookFiles
 }
 
 /** Claude Code's transcripts of a session, as files on this machine (issue #69). */

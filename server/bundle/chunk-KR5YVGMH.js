@@ -1,6 +1,7 @@
 import { createRequire as __drillmasterRequire } from 'node:module'; const require = __drillmasterRequire(import.meta.url);
 import {
   DotDrillmasterResolver,
+  NodeWaitingHooks,
   VERSION,
   __export,
   drillmasterHome,
@@ -9,7 +10,7 @@ import {
   projectToServe,
   readProjectServerInfo,
   runningProjectServerOf
-} from "./chunk-4UQBVINC.js";
+} from "./chunk-YSQTUX3R.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -25557,7 +25558,8 @@ function portsFromEnv(env = process.env) {
       timeoutPerAttemptMs: secondsToMs(env.DRILLMASTER_REVIEW_TIMEOUT),
       attempts: env.DRILLMASTER_REVIEW_ATTEMPTS ? Number(env.DRILLMASTER_REVIEW_ATTEMPTS) : void 0
     }) : new UnavailableReviewer(),
-    projects: new DotDrillmasterResolver()
+    projects: new DotDrillmasterResolver(),
+    waitingHooks: new NodeWaitingHooks(path6.join(drillmasterHome(env), "projects"))
   };
 }
 

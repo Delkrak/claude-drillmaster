@@ -1063,11 +1063,37 @@ export class Drillmaster {
     const previousRun = this.lockByProject.get(project.key) ?? Promise.resolve()
     // Each turn of the lock starts with every open work item on the newest workflow version (round 33, D1).
     const thisRun = previousRun.then(async () => {
+      await this.storeWaitingHooks(project)
       await this.bringUpToDate(project)
       return criticalSection(project.key, project)
     })
     this.lockByProject.set(project.key, thisRun.catch(() => {}))
     return thisRun
+  }
+
+  /**
+   * Stores the hook events that found no server (round 36, D8), oldest first, each at its own time.
+   * Inside the project lock, at the start of each turn: one written late is in before the next hook or
+   * call. Each event's id comes from its file and its type, as one hook makes at most one of each type,
+   * so a file a stopped server stored half of adds only the rest. Only the server that holds the
+   * project does it: one that is stopping leaves them to the next.
+   */
+  private async storeWaitingHooks(project: ProjectRef) {
+    const files = this.ports.waitingHooks
+    const log = this.logOf(project.key)
+    if (!files || !log.loaded || this.options.mayTrim?.() === false) return
+    for (const { name, at, hookEvent, payload } of files.list(project.key).waiting) {
+      const { events, state } = await log.snapshot()
+      const known = new Set(events.map((event) => event.id))
+      const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false)
+      for (const [index, event] of outcome.events.entries()) {
+        const id = `ev_${name}-${event.type}`
+        if (!known.has(id)) await this.appendEvent(project, event, { id, at: new Date(Date.parse(at) + index).toISOString() })
+      }
+      files.remove(project.key, name)
+      const sessionId = payload.session_id
+      if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project, sessionId))
+    }
   }
 
   /**
@@ -1115,16 +1141,17 @@ export class Drillmaster {
   }
 
   /**
-   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `publish`
+   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `at`: when
+   * it happened, for one that waited for a server; by default now. `publish`
    * false: the caller publishes once the whole call is stored, as a start does.
    */
-  private async appendEvent(project: ProjectRef, newEvent: NewEvent, options: { id?: string; publish?: boolean } = {}): Promise<DrillmasterEvent> {
+  private async appendEvent(project: ProjectRef, newEvent: NewEvent, options: { id?: string; at?: string; publish?: boolean } = {}): Promise<DrillmasterEvent> {
     const known = await this.versionsOf(project.key)
     const workItemId = 'work_item_id' in newEvent && typeof newEvent.work_item_id === 'string' ? newEvent.work_item_id : undefined
     const madeUnder = (workItemId ? known.items.get(workItemId) : undefined) ?? known.workflow
     const storedEvent = {
       id: options.id ?? this.ports.ids.next('ev'),
-      at: this.now(),
+      at: options.at ?? this.now(),
       ...(madeUnder ? { workflow_version: madeUnder } : {}),
       drillmaster_version: VERSION,
       ...(this.options.repositories ? { writer: this.options.repositories.writer } : {}),
@@ -1366,6 +1393,8 @@ export class Drillmaster {
     if (log.conversionProblems.length) {
       notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join('; ')}. The log keeps it as it was written.`)
     }
+    const unknownHooks = this.ports.waitingHooks?.list(project.key).unknown
+    if (unknownHooks) notes.push(`${unknownHooks} hook event${unknownHooks === 1 ? '' : 's'} on this machine ${unknownHooks === 1 ? 'waits' : 'wait'} in a form Drillmaster ${VERSION} can't read, such as one of a newer version: kept as they are, in the project's waiting-hooks folder.`)
     const kept = this.keptOnMachineByProject.get(project.key)
     if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)
     if (this.options.repositories && this.publisherFor(project)) {

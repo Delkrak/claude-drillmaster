@@ -257,7 +257,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-D3BBSAFD.js";
+} from "./chunk-KR5YVGMH.js";
 import {
   VERSION,
   __commonJS,
@@ -267,10 +267,12 @@ import {
   projectServerInfoFile,
   projectToServe,
   readArtifactsAllowed,
+  redactSecretText,
+  redactTokens,
   requestJson,
   runningProjectServer,
   runningProjectServerOf
-} from "./chunk-4UQBVINC.js";
+} from "./chunk-YSQTUX3R.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -11842,29 +11844,6 @@ var MAX_TRANSCRIPT_PATH_LENGTH = 1e3;
 var MAX_TRACED_INPUT_LENGTH = 2e3;
 var MAX_TRACED_OUTPUT_LINES = 20;
 var MAX_TRACED_OUTPUT_LENGTH = 2e3;
-var SECRET_KEY_NAME = /token/i;
-var SECRET_IN_JSON_TEXT = /(\\?"(?:agent_)?token\\?"\s*:\s*\\?")[^"\\]+/g;
-var WELL_KNOWN_SECRETS = [
-  [/(agent_token:\s*)[A-Za-z0-9_-]+/g, "$1[redacted]"],
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]"],
-  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "[redacted]"],
-  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted]"],
-  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
-  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]"],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[redacted]"],
-  [/\b(\w*(?:password|passwd|pwd|secret|api[_-]?key))(\s*[=:]\s*)("?)[^\s"',;]+/gi, "$1$2$3[redacted]"]
-];
-var redactSecretText = (text) => WELL_KNOWN_SECRETS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text.replace(SECRET_IN_JSON_TEXT, "$1[redacted]"));
-function redactTokens(value) {
-  if (typeof value === "string") return redactSecretText(value);
-  if (Array.isArray(value)) return value.map(redactTokens);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, field]) => [key, SECRET_KEY_NAME.test(key) && typeof field === "string" ? "[redacted]" : redactTokens(field)])
-    );
-  }
-  return value;
-}
 function truncateForTrace(value) {
   if (value === void 0) return void 0;
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -13896,12 +13875,37 @@ var Drillmaster = class {
   withLockOn(project2, criticalSection) {
     const previousRun = this.lockByProject.get(project2.key) ?? Promise.resolve();
     const thisRun = previousRun.then(async () => {
+      await this.storeWaitingHooks(project2);
       await this.bringUpToDate(project2);
       return criticalSection(project2.key, project2);
     });
     this.lockByProject.set(project2.key, thisRun.catch(() => {
     }));
     return thisRun;
+  }
+  /**
+   * Stores the hook events that found no server (round 36, D8), oldest first, each at its own time.
+   * Inside the project lock, at the start of each turn: one written late is in before the next hook or
+   * call. Each event's id comes from its file and its type, as one hook makes at most one of each type,
+   * so a file a stopped server stored half of adds only the rest. Only the server that holds the
+   * project does it: one that is stopping leaves them to the next.
+   */
+  async storeWaitingHooks(project2) {
+    const files = this.ports.waitingHooks;
+    const log = this.logOf(project2.key);
+    if (!files || !log.loaded || this.options.mayTrim?.() === false) return;
+    for (const { name, at, hookEvent, payload } of files.list(project2.key).waiting) {
+      const { events, state } = await log.snapshot();
+      const known = new Set(events.map((event) => event.id));
+      const outcome = handleHook(state, hookEvent, payload, this.options.recordRawHookPayloads ?? false);
+      for (const [index, event] of outcome.events.entries()) {
+        const id = `ev_${name}-${event.type}`;
+        if (!known.has(id)) await this.appendEvent(project2, event, { id, at: new Date(Date.parse(at) + index).toISOString() });
+      }
+      files.remove(project2.key, name);
+      const sessionId = payload.session_id;
+      if (typeof sessionId === "string" && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project2, sessionId));
+    }
   }
   /**
    * Moves each open work item on an older workflow version to the newest (round 33, D1): one
@@ -13941,7 +13945,8 @@ var Drillmaster = class {
     for (const listener of this.storedListeners) listener(projectKey2);
   }
   /**
-   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `publish`
+   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `at`: when
+   * it happened, for one that waited for a server; by default now. `publish`
    * false: the caller publishes once the whole call is stored, as a start does.
    */
   async appendEvent(project2, newEvent, options = {}) {
@@ -13950,7 +13955,7 @@ var Drillmaster = class {
     const madeUnder = (workItemId ? known.items.get(workItemId) : void 0) ?? known.workflow;
     const storedEvent = {
       id: options.id ?? this.ports.ids.next("ev"),
-      at: this.now(),
+      at: options.at ?? this.now(),
       ...madeUnder ? { workflow_version: madeUnder } : {},
       drillmaster_version: VERSION,
       ...this.options.repositories ? { writer: this.options.repositories.writer } : {},
@@ -14175,6 +14180,8 @@ var Drillmaster = class {
     if (log.conversionProblems.length) {
       notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join("; ")}. The log keeps it as it was written.`);
     }
+    const unknownHooks = this.ports.waitingHooks?.list(project2.key).unknown;
+    if (unknownHooks) notes.push(`${unknownHooks} hook event${unknownHooks === 1 ? "" : "s"} on this machine ${unknownHooks === 1 ? "waits" : "wait"} in a form Drillmaster ${VERSION} can't read, such as one of a newer version: kept as they are, in the project's waiting-hooks folder.`);
     const kept = this.keptOnMachineByProject.get(project2.key);
     if (kept) notes.push(`${kept} event${kept === 1 ? "" : "s"} that the Drillmaster repository doesn't have ${kept === 1 ? "is" : "are"} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`);
     if (this.options.repositories && this.publisherFor(project2)) {

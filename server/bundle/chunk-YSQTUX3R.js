@@ -36,7 +36,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 // src/projectLocator.ts
 import { readFile } from "node:fs/promises";
 import os from "node:os";
-import path3 from "node:path";
+import path4 from "node:path";
 
 // src/adapters/projects.ts
 import { execFileSync } from "node:child_process";
@@ -223,9 +223,87 @@ function warning({ key, file }, installed) {
   ].join(" ");
 }
 
+// src/adapters/waitingHooks.ts
+import { mkdirSync, readdirSync, readFileSync as readFileSync3, renameSync, rmSync, writeFileSync } from "node:fs";
+import path3 from "node:path";
+import { randomBytes } from "node:crypto";
+
+// src/core/redact.ts
+var SECRET_KEY_NAME = /token/i;
+var SECRET_IN_JSON_TEXT = /(\\?"(?:agent_)?token\\?"\s*:\s*\\?")[^"\\]+/g;
+var WELL_KNOWN_SECRETS = [
+  [/(agent_token:\s*)[A-Za-z0-9_-]+/g, "$1[redacted]"],
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "[redacted private key]"],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "[redacted]"],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted]"],
+  [/\bsk-[A-Za-z0-9_-]{16,}/g, "[redacted]"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]"],
+  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[redacted]"],
+  [/\b(\w*(?:password|passwd|pwd|secret|api[_-]?key))(\s*[=:]\s*)("?)[^\s"',;]+/gi, "$1$2$3[redacted]"]
+];
+var redactSecretText = (text) => WELL_KNOWN_SECRETS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text.replace(SECRET_IN_JSON_TEXT, "$1[redacted]"));
+function redactTokens(value) {
+  if (typeof value === "string") return redactSecretText(value);
+  if (Array.isArray(value)) return value.map(redactTokens);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [key, SECRET_KEY_NAME.test(key) && typeof field === "string" ? "[redacted]" : redactTokens(field)])
+    );
+  }
+  return value;
+}
+
+// src/adapters/waitingHooks.ts
+var WAITING_HOOK_FORMAT = 1;
+var FOLDER = "waiting-hooks";
+var waitingHooksFolder = (projectsRoot, projectKey2) => path3.join(projectsRoot, projectKey2, FOLDER);
+function keepHookWaiting(projectsRoot, projectKey2, hookEvent, payload, at = /* @__PURE__ */ new Date()) {
+  const folder = waitingHooksFolder(projectsRoot, projectKey2);
+  mkdirSync(folder, { recursive: true });
+  const name = `${String(at.getTime()).padStart(15, "0")}-${process.pid}-${randomBytes(4).toString("hex")}`;
+  const unfinished = path3.join(folder, `${name}.tmp`);
+  writeFileSync(unfinished, JSON.stringify({ format: WAITING_HOOK_FORMAT, at: at.toISOString(), hook_event: hookEvent, payload: redactTokens(payload) }), { mode: 384 });
+  renameSync(unfinished, path3.join(folder, `${name}.json`));
+}
+var NodeWaitingHooks = class {
+  constructor(projectsRoot) {
+    this.projectsRoot = projectsRoot;
+  }
+  projectsRoot;
+  list(projectKey2) {
+    const folder = waitingHooksFolder(this.projectsRoot, projectKey2);
+    let names;
+    try {
+      names = readdirSync(folder).filter((name) => name.endsWith(".json")).sort();
+    } catch {
+      return { waiting: [], unknown: 0 };
+    }
+    const waiting = [];
+    let unknown = 0;
+    for (const file of names) {
+      const read = readWaitingHook(path3.join(folder, file));
+      if (read) waiting.push({ name: file.slice(0, -".json".length), ...read });
+      else unknown++;
+    }
+    return { waiting, unknown };
+  }
+  remove(projectKey2, name) {
+    rmSync(path3.join(waitingHooksFolder(this.projectsRoot, projectKey2), `${name}.json`), { force: true });
+  }
+};
+function readWaitingHook(file) {
+  try {
+    const { format, at, hook_event, payload } = JSON.parse(readFileSync3(file, "utf8"));
+    if (format !== WAITING_HOOK_FORMAT || typeof at !== "string" || Number.isNaN(Date.parse(at)) || typeof hook_event !== "string" || typeof payload !== "object" || payload === null) return void 0;
+    return { at, hookEvent: hook_event, payload };
+  } catch {
+    return void 0;
+  }
+}
+
 // src/projectLocator.ts
-var drillmasterHome = (env = process.env) => path3.resolve(env.DRILLMASTER_HOME ?? path3.join(os.homedir(), ".drillmaster"));
-var projectServerInfoFile = (projectKeyOfServer, env = process.env) => path3.join(drillmasterHome(env), "projects", projectKeyOfServer, "daemon.json");
+var drillmasterHome = (env = process.env) => path4.resolve(env.DRILLMASTER_HOME ?? path4.join(os.homedir(), ".drillmaster"));
+var projectServerInfoFile = (projectKeyOfServer, env = process.env) => path4.join(drillmasterHome(env), "projects", projectKeyOfServer, "daemon.json");
 async function readProjectServerInfo(projectKeyOfServer, env = process.env) {
   try {
     return JSON.parse(await readFile(projectServerInfoFile(projectKeyOfServer, env), "utf8"));
@@ -257,6 +335,10 @@ export {
   drillmasterServerAt,
   requestJson,
   VERSION,
+  redactSecretText,
+  redactTokens,
+  keepHookWaiting,
+  NodeWaitingHooks,
   oldPluginRuns,
   drillmasterHome,
   projectServerInfoFile,

@@ -30,16 +30,25 @@ const postHookEvent = async (serverUrl, hookEvent, body) => {
   return response.json()
 }
 
+class NoServer extends Error {}
+
+/** Whether a hook's request certainly reached no server: none is announced, or its port refused the connection. */
+const reachedNoServer = (error) => error instanceof NoServer || error?.cause?.code === 'ECONNREFUSED'
+
 const forwardHook = async () => {
   const hookEvent = process.argv[2]
   if (!hookEvent) return
   const payload = readHookPayload()
   const projectDir = process.env.CLAUDE_PROJECT_DIR ?? payload.cwd ?? process.cwd()
-  const { projectToServe, readProjectServerInfo, VERSION, oldPluginRuns } = await buildModule('projectLocator.js')
+  const { projectToServe, readProjectServerInfo, VERSION, oldPluginRuns, keepHookWaiting, drillmasterHome } = await buildModule('projectLocator.js')
   // A folder without .drillmaster isn't traced.
   const project = projectToServe(projectDir)
   if (!project) return
   const body = { project: projectDir, payload }
+  // An event that reached no server waits for the next one (round 36, D8). After a timeout it may have been stored.
+  const keepIfNotSent = (error) => {
+    if (reachedNoServer(error)) keepHookWaiting(path.join(drillmasterHome(), 'projects'), project.key, hookEvent, payload)
+  }
   // Session start warns while the plugin of before the rename runs here too. Checked here, in the
   // session's own environment, not in the shared project server's. It never throws; a throw here
   // would still lose the whole session-start output, so it is caught as well.
@@ -58,17 +67,20 @@ const forwardHook = async () => {
   try {
     // The fast path: the server named in daemon.json, which refuses a folder of another project.
     const announced = await readProjectServerInfo(project.key)
-    if (!announced) throw new Error('no server')
+    if (!announced) throw new NoServer('no server')
     // A server of another version, left by an earlier plugin, is checked at the session's start.
     if (hookEvent === 'SessionStart' && announced.version !== VERSION) throw new Error('another version')
     serverAnswer = await postHookEvent(announced.url, hookEvent, body)
-  } catch {
+  } catch (error) {
     // Only the session's first hook starts the project's server; later hooks must stay fast.
-    if (hookEvent !== 'SessionStart') return
+    if (hookEvent !== 'SessionStart') return keepIfNotSent(error)
     const { findOrStartProjectServer } = await buildModule('projectServer.js')
+    let serverUrl
     try {
-      serverAnswer = await postHookEvent(await findOrStartProjectServer(project), hookEvent, body)
+      serverUrl = await findOrStartProjectServer(project)
+      serverAnswer = await postHookEvent(serverUrl, hookEvent, body)
     } catch (error) {
+      keepIfNotSent(serverUrl ? error : new NoServer(error?.message))
       // Not silent: a server that can't start says why, and what to do.
       pinNotice = `Drillmaster can't serve this project: ${error instanceof Error ? error.message : String(error)}`
     }
