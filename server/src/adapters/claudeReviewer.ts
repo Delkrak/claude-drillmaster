@@ -56,7 +56,10 @@ export class ClaudeReviewer implements Reviewer {
       ...(model ? ['--model', model] : []),
     ]
     return new Promise<{ answer: unknown; usage: UsageBucket[] }>((resolve, reject) => {
-      const child = spawn(command, args, { cwd: os.tmpdir(), windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: os.tmpdir() } })
+      // Caching off (issue #91): every prompt is different, so a cached one is paid for and never read.
+      // The title off too: Claude Code has another model read the whole prompt to name a session nobody sees.
+      const env = { ...process.env, CLAUDE_PROJECT_DIR: os.tmpdir(), DISABLE_PROMPT_CACHING: '1', CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1' }
+      const child = spawn(command, args, { cwd: os.tmpdir(), windowsHide: true, env })
       let stdout = ''
       let stderr = ''
       const timer = setTimeout(() => {

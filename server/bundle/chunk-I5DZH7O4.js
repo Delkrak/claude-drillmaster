@@ -9,7 +9,7 @@ import {
   projectToServe,
   readProjectServerInfo,
   runningProjectServerOf
-} from "./chunk-QKVAJD4J.js";
+} from "./chunk-V4MWHRZ7.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -155,6 +155,9 @@ function costOf(buckets) {
   }
   return { cost, unknownModels: [...unknownModels] };
 }
+
+// src/core/review.ts
+import { isDeepStrictEqual } from "node:util";
 
 // src/core/ownerWords.ts
 var MAX_OWNER_WORDS = 40;
@@ -22361,7 +22364,40 @@ var MAX_TRACES_IN_PROMPT = 120;
 var MAX_ANSWER_IN_ERROR = 300;
 var formatCaptures = (trace) => (trace.captures ?? []).map((capture) => `
   captured ${capture.name} (by the workflow's tool capture): ${capture.lines.slice(0, 10).join(" | ")}`).join("");
-var formatTraceLine = (trace) => `- ${trace.id} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ""}${trace.input ? ` ${trace.input}` : ""}${trace.error ? " (error)" : ""}${trace.exit_code !== void 0 ? ` exit ${trace.exit_code}` : ""}${formatCaptures(trace)}${trace.output ? `
+var callOf = (trace) => trace.tool_use_id ? `${trace.session_id} ${trace.tool_use_id}` : void 0;
+var objectIn = (text) => {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" ? value : void 0;
+  } catch {
+    return void 0;
+  }
+};
+function holdsInput(result, start) {
+  if (start === void 0 || result === start) return true;
+  if (result === void 0) return false;
+  const [began, ended] = [objectIn(start), objectIn(result)];
+  if (began && ended) return Object.entries(began).every(([key, value]) => isDeepStrictEqual(ended[key], value));
+  return began !== void 0 && result.startsWith(start.slice(0, -1));
+}
+function withoutFinishedCalls(traces) {
+  const results = new Map(traces.filter((trace) => trace.hook === "PostToolUse" || trace.hook === "PostToolUseFailure").map((trace) => [callOf(trace), trace]));
+  return traces.filter((trace) => {
+    const result = trace.hook === "PreToolUse" && callOf(trace) !== void 0 ? results.get(callOf(trace)) : void 0;
+    return !result || !holdsInput(result.input, trace.input);
+  });
+}
+function shownTraces(traces) {
+  const shown = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT));
+  const beganAs = new Map(traces.filter((trace) => trace.hook === "PreToolUse").map((trace) => [callOf(trace), trace.id]));
+  return {
+    shown: shown.length,
+    total: withoutFinishedCalls(traces).length,
+    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, trace.hook === "PreToolUse" || !callOf(trace) ? void 0 : beganAs.get(callOf(trace)))) : ["- none"]
+  };
+}
+var TRACE_LINES_NOTE = "A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here (denied, or still running), or one whose result, on a line of its own, does not repeat its input.";
+var formatTraceLine = (trace, callId) => `- ${trace.id}${callId ? ` (call ${callId})` : ""} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ""}${trace.input ? ` ${trace.input}` : ""}${trace.agent_answers?.length ? " (Agent filled in the answers, not Owner)" : ""}${trace.error ? " (error)" : ""}${trace.exit_code !== void 0 ? ` exit ${trace.exit_code}` : ""}${formatCaptures(trace)}${trace.output ? `
   output (tail): ${trace.output.split("\n").slice(-5).join("\n  ")}` : ""}${trace.prompt ? ` Owner: "${trace.prompt}"` : ""}`;
 function buildGatePrompt(workflow, item, submission, events) {
   const step = stepAt(workflow, submission.stage, submission.step);
@@ -22371,8 +22407,7 @@ function buildGatePrompt(workflow, item, submission, events) {
   });
   const itemEvents = events.filter((event) => "work_item_id" in event && event.work_item_id === item.work_item_id);
   const earlierReportLines = itemEvents.filter((event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "gate_verdict") && event.id !== submission.id).map((event) => `- ${JSON.stringify(event)}`);
-  const traces = itemEvents.filter((event) => event.type === "work_trace");
-  const shownTraces = traces.slice(-MAX_TRACES_IN_PROMPT);
+  const traces = shownTraces(itemEvents.filter((event) => event.type === "work_trace"));
   const redone = redoneSince(item, submission.step_guid ?? null).map((guid3) => {
     const at = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid3);
     return at ? `- ${at.stage.n}.${at.step.n} "${at.step.name}"` : `- ${guid3}`;
@@ -22400,8 +22435,8 @@ function buildGatePrompt(workflow, item, submission, events) {
     "Steps the work item redid since it last got to this step:",
     ...redone.length ? redone : ["- none"],
     "",
-    `Work traces (${shownTraces.length} of ${traces.length}, most recent last):`,
-    ...shownTraces.length ? shownTraces.map(formatTraceLine) : ["- none"],
+    `Work traces (${traces.shown} of ${traces.total}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     "",
     "Answer with JSON only, no prose around it:",
     '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr 1.1, or null>", "why": "<one or two sentences>", "redo": ["<an earlier step to do again, e.g. 1.2>"], "missing_redo": ["<an earlier step the text required to redo, e.g. 1.2>"]}',
@@ -22414,7 +22449,7 @@ var stageOfStep = (workflow, guid3) => workflow.stages.find((stage) => stage.ste
 var SKIP_REVIEW_KIND = "skip";
 function buildSkipPrompt(workflow, item, request, events) {
   const step = stepAt(workflow, request.stage, request.step);
-  const traces = events.filter((event) => event.type === "work_trace" && event.work_item_id === item.work_item_id).slice(-MAX_TRACES_IN_PROMPT);
+  const traces = shownTraces(events.filter((event) => event.type === "work_trace" && event.work_item_id === item.work_item_id));
   if (request.redo) {
     const verdict = events.findLast((event) => event.type === "gate_verdict" && event.work_item_id === item.work_item_id && event.redo_steps?.some((redone) => redone.step_guid === request.step_guid));
     return [
@@ -22428,8 +22463,8 @@ function buildSkipPrompt(workflow, item, request, events) {
       "",
       `Agent's reason: ${request.why}`,
       "",
-      `Work traces (${traces.length}, most recent last):`,
-      ...traces.length ? traces.map(formatTraceLine) : ["- none"],
+      `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+      ...traces.lines,
       "",
       "Answer with JSON only:",
       '{"accepted": true|false, "why": "<one or two sentences>"}'
@@ -22450,8 +22485,8 @@ function buildSkipPrompt(workflow, item, request, events) {
     "",
     `Agent's reason: ${request.why}`,
     "",
-    `Work traces (${traces.length}, most recent last):`,
-    ...traces.length ? traces.map(formatTraceLine) : ["- none"],
+    `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     "",
     "Answer with JSON only:",
     '{"accepted": true|false, "why": "<one or two sentences>"}'
@@ -22655,7 +22690,7 @@ function buildLabelsPrompt(check2) {
   const disagreements = check2.records.flatMap(
     (event) => event.type === "labels_checked" && !event.accepted && !event.error ? [`- ${event.at}: ${event.labels.map((label) => `${nameIn(check2.workflows, label)} ${label.value}`).join(", ")}; Drillmaster disagreed: ${event.why}`] : []
   );
-  const traces = check2.itemEvents.filter((event) => event.type === "work_trace").slice(-MAX_TRACES_IN_PROMPT);
+  const traces = shownTraces(check2.itemEvents.filter((event) => event.type === "work_trace"));
   const definition = (guid3) => check2.workflows.map((workflow) => workflow.labels.find((label) => label.guid === guid3)).find((label) => label !== void 0);
   const position = check2.at.stage === null ? "past its last work step" : `at work step ${check2.at.stage}.${check2.at.step}`;
   return [
@@ -22671,8 +22706,8 @@ function buildLabelsPrompt(check2) {
     "Earlier disagreements on its labels:",
     ...disagreements.length ? disagreements : ["- none"],
     "",
-    `Work traces (${traces.length}, most recent last):`,
-    ...traces.length ? traces.map(formatTraceLine) : ["- none"],
+    `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     "",
     "Answer with JSON only; accepted is true only when you agree with every label above, and why says, when you do not, which and why:",
     '{"accepted": true|false, "why": "<one or two sentences>"}'
@@ -25491,7 +25526,8 @@ var ClaudeReviewer = class {
       ...model ? ["--model", model] : []
     ];
     return new Promise((resolve, reject) => {
-      const child = spawn2(command, args, { cwd: os2.tmpdir(), windowsHide: true, env: { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir() } });
+      const env = { ...process.env, CLAUDE_PROJECT_DIR: os2.tmpdir(), DISABLE_PROMPT_CACHING: "1", CLAUDE_CODE_DISABLE_TERMINAL_TITLE: "1" };
+      const child = spawn2(command, args, { cwd: os2.tmpdir(), windowsHide: true, env });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {
