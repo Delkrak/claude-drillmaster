@@ -6,6 +6,7 @@ import { DotDrillmasterResolver } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, reviewOf, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
 // and records, but writes nothing to the Drillmaster repository: older builds can't read what it
@@ -43,6 +44,9 @@ export async function newProject(name: string) {
   await setUp.idle()
 }
 
+// Here too, not only in the test file: the hooks below are registered when this file is imported,
+// before the test file's own call, and a hook keeps the timeout set at that moment.
+useRepositoryTimeout()
 beforeAll(async () => {
   root = await tempDir('pin-hold')
   drillmasterRepository = path.join(root.dir, 'drillmaster.git')
