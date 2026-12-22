@@ -265,7 +265,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 
 ## Verification
 
-- 🟥 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and the viewer tests if it changed. CI is
+- 🟩 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and the viewer tests if it changed. CI is
   green.
 - 🟩 **V2.** The two-session test of "Facts" again, with the real build and Claude Code: 0.32.0 to a
   made-up 0.33.0, with a gate review that runs in the second session and a third session that works. Then
@@ -274,7 +274,9 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 - 🟩 **V3.** The step from the real 0.31.0 to this release: what an open 0.31.0 session says, and that a new
   session goes on with its work item. Done with the real 0.31.0 build, in the tests: its first call after
   the move says "fetch failed", the next one that the pin is newer.
-- 🟥 **V4.** A sandbox and a short guide for Owner: an upgrade from an older build with a second session
+- 🟩 **V4.** A sandbox and a short guide for Owner: an upgrade from an older build with a second session
   open and working, in a terminal. The PR stays a draft until Owner has tested it.
+  Done: Owner upgraded in one session while the other started its work item. That call waited, and ran on
+  the new version.
 - 🟥 **V5.** The same inside the desktop app, also before the PR is ready: the issue asks for it, and we have
   not tested there. It needs a real plugin install, so Owner decides when and where.
