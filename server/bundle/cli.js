@@ -239,7 +239,7 @@ import {
   workflowOfWorkItem,
   workingStepOf,
   zeroTokens
-} from "./chunk-BQEJWNRU.js";
+} from "./chunk-FL7ZCHCS.js";
 import {
   VERSION,
   __commonJS,
@@ -12061,7 +12061,7 @@ var ProjectLog = class {
           this.fromRepository.set(one.id, one);
           return one;
         });
-        if (kept.some(isWorkflowEvent)) this.rebuild([...this.held, ...kept]);
+        if (kept.some((event) => this.converter.changesOthers(event))) this.rebuild([...this.held, ...kept]);
         else for (const event of this.sortedByKey([...kept])) this.take(event);
         const added = new Set(kept.map((event) => event.id));
         return this.held.filter((event) => added.has(event.id));
@@ -12889,8 +12889,8 @@ var Drillmaster = class {
   repositoryProblemByProject = /* @__PURE__ */ new Map();
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   pinByProject = /* @__PURE__ */ new Map();
-  /** How many times this server moved a project's pin: a read that began before a move never puts the old pin back. */
-  pinMovesByProject = /* @__PURE__ */ new Map();
+  /** How many times a project's pin was kept: a read that began before another ended never puts an older pin back. */
+  pinsKeptByProject = /* @__PURE__ */ new Map();
   /**
    * By project, the sessions whose start had no answer from the pin's read in time, each with
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
@@ -13109,6 +13109,7 @@ var Drillmaster = class {
   }
   keepPin(projectKey2, pin) {
     this.pinByProject.set(projectKey2, pin);
+    this.pinsKeptByProject.set(projectKey2, (this.pinsKeptByProject.get(projectKey2) ?? 0) + 1);
   }
   /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
   otherPinOf(project2) {
@@ -13329,7 +13330,6 @@ var Drillmaster = class {
       };
       const from = await publisher.checkPin(VERSION).catch(nothingMoved) ?? null;
       if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved);
-      this.pinMovesByProject.set(project2.key, (this.pinMovesByProject.get(project2.key) ?? 0) + 1);
       this.keepPin(project2.key, VERSION);
       const published = await this.publishNow(project2, publisher);
       return { from, to: VERSION, moved: from !== VERSION, published };
@@ -13355,9 +13355,11 @@ var Drillmaster = class {
     const publisher = project2 && this.publisherFor(project2);
     if (!project2 || !publisher) return;
     let imported;
-    const movesBefore = this.pinMovesByProject.get(project2.key);
+    const keptBefore = this.pinsKeptByProject.get(project2.key);
     const keepFetched = (pin) => {
-      if (this.pinMovesByProject.get(project2.key) === movesBefore) this.keepPin(project2.key, pin ?? null);
+      const now = this.pinByProject.get(project2.key);
+      if (this.pinsKeptByProject.get(project2.key) !== keptBefore && now && (!pin || compareVersions(pin, now) < 0)) return;
+      this.keepPin(project2.key, pin ?? null);
     };
     try {
       const read = await publisher.importKeyedEvents();

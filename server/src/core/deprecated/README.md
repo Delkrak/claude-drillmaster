@@ -34,6 +34,10 @@ from 0.28.0 goes through the conversion of 0.29.0, and then through each later o
   workflow versions as they were before and after the conversion, not the state, so each machine
   gets the same result. It must also accept an event that is already in the new form.
 
+A staged change of which one part has no current form is dropped as a whole: `LogConverter` also
+deprecates what an older version made on that part, its hand-in and Owner's yes included. `since` is
+the first version with the conversion, when that is later than `release`.
+
 To stop the support of an old form, delete its conversion. Its events then become `deprecated`.
 
 ## The files

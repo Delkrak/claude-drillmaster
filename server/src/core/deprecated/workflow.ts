@@ -19,6 +19,9 @@ const shortNameOf = (name: string) =>
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 3) || 'M'
 
+/** A list of names as a list of objects; anything else as it is, for `parts` to report. */
+const namesOf = (list: unknown) => (Array.isArray(list) ? list.map((name: unknown) => ({ name })) : list)
+
 /**
  * Reads a workflow document written by any earlier Drillmaster, also from before labels, when work
  * items had inputs (`labelsOfInputs`, issue #39), and before inputs were called metrics (with
@@ -62,11 +65,17 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument, repor
   const earlierStep = (stageName: string, name: string) =>
     earlierStage(stageName)?.steps.find((step) => step.name === name) ?? previous?.stages.flatMap((stage) => stage.steps).find((step) => step.name === name)
   const earlierPolicy = (name: string) => previous?.policies.find((policy) => policy.name === name)
-  const objectiveMeasures: string[] = (document.objective?.measures ?? []).map(currentMeasureName)
-  const measures: Record<string, any>[] = parts(document.measures, 'measure', (measure) => measure)
+  const named = (name: unknown) => {
+    if (typeof name !== 'string') throw new Error('it has no name')
+    return name
+  }
+  // Names, not parts of their own: each is wrapped for `parts`.
+  const objectiveMeasures = parts(namesOf(document.objective?.measures), 'measure of the objective', ({ name }) => currentMeasureName(named(name)))
+  const measures: Record<string, any>[] = parts(document.measures, 'measure', (measure) => ({ ...measure, name: named(measure.name) }))
+  const experiments: Record<string, any>[] = parts(document.experiments, 'experiment', (experiment) => ({ ...experiment, measure: currentMeasureName(named(experiment.measure)), ...(isOldMeasureName(experiment.measure) ? { rebaseline: true } : {}) }))
   const labels = labelsOfDocument(document, oldInputs ?? oldMetrics, previous, guidFor, parts)
   const labelCondition = (text: unknown) => (typeof text === 'string' && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text)
-  const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment: Record<string, any>) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name)
+  const namesOwnerFriction = [...objectiveMeasures, ...experiments.map((experiment) => experiment.measure)].includes(OWNER_FRICTION.name)
   return {
     ...document,
     version,
@@ -102,17 +111,7 @@ export function migrateWorkflow(raw: unknown, previous?: WorkflowDocument, repor
       ...capture,
       guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`),
     })),
-    experiments: parts(document.experiments, 'experiment', (experiment) => ({
-      hypothesis: '',
-      null_hypothesis: '',
-      baseline_sd: 0,
-      target: null,
-      judge_after: 3,
-      version,
-      ...experiment,
-      measure: currentMeasureName(experiment.measure),
-      ...(isOldMeasureName(experiment.measure) ? { rebaseline: true } : {}),
-    })),
+    experiments: experiments.map((experiment) => ({ hypothesis: '', null_hypothesis: '', baseline_sd: 0, target: null, judge_after: 3, version, ...experiment })),
   } as WorkflowDocument
 }
 

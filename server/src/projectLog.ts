@@ -341,8 +341,8 @@ export class ProjectLog {
           this.fromRepository.set(one.id, one)
           return one
         })
-        // A workflow version changes what the events around it convert to: the whole log is converted once.
-        if (kept.some(isWorkflowEvent)) this.rebuild([...this.held, ...kept])
+        // Such as a workflow version, which changes what the events around it convert to: the whole log is converted once.
+        if (kept.some((event) => this.converter.changesOthers(event))) this.rebuild([...this.held, ...kept])
         else for (const event of this.sortedByKey([...kept])) this.take(event)
         const added = new Set(kept.map((event) => event.id))
         return this.held.filter((event) => added.has(event.id))

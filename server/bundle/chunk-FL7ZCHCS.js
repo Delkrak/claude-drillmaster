@@ -23936,6 +23936,7 @@ var labelConditionOf = (text, labels) => conditionText(convert(parseOldCondition
 
 // src/core/deprecated/workflow.ts
 var shortNameOf = (name) => name.split(/[\s_]+/).filter((word) => word && word !== "per").map((word) => word[0].toUpperCase()).join("").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "M";
+var namesOf = (list) => Array.isArray(list) ? list.map((name) => ({ name })) : list;
 function migrateWorkflow(raw, previous, report) {
   const parts = (list, what, convert2) => {
     if (list === void 0 || list === null) return [];
@@ -23967,11 +23968,16 @@ function migrateWorkflow(raw, previous, report) {
   const earlierStage = (name) => previous?.stages.find((stage) => stage.name === name);
   const earlierStep = (stageName, name) => earlierStage(stageName)?.steps.find((step) => step.name === name) ?? previous?.stages.flatMap((stage) => stage.steps).find((step) => step.name === name);
   const earlierPolicy = (name) => previous?.policies.find((policy) => policy.name === name);
-  const objectiveMeasures = (document.objective?.measures ?? []).map(currentMeasureName);
-  const measures = parts(document.measures, "measure", (measure) => measure);
+  const named = (name) => {
+    if (typeof name !== "string") throw new Error("it has no name");
+    return name;
+  };
+  const objectiveMeasures = parts(namesOf(document.objective?.measures), "measure of the objective", ({ name }) => currentMeasureName(named(name)));
+  const measures = parts(document.measures, "measure", (measure) => ({ ...measure, name: named(measure.name) }));
+  const experiments = parts(document.experiments, "experiment", (experiment) => ({ ...experiment, measure: currentMeasureName(named(experiment.measure)), ...isOldMeasureName(experiment.measure) ? { rebaseline: true } : {} }));
   const labels = labelsOfDocument(document, oldInputs ?? oldMetrics, previous, guidFor, parts);
   const labelCondition = (text) => typeof text === "string" && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text;
-  const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name);
+  const namesOwnerFriction = [...objectiveMeasures, ...experiments.map((experiment) => experiment.measure)].includes(OWNER_FRICTION.name);
   return {
     ...document,
     version: version2,
@@ -24007,17 +24013,7 @@ function migrateWorkflow(raw, previous, report) {
       ...capture,
       guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`)
     })),
-    experiments: parts(document.experiments, "experiment", (experiment) => ({
-      hypothesis: "",
-      null_hypothesis: "",
-      baseline_sd: 0,
-      target: null,
-      judge_after: 3,
-      version: version2,
-      ...experiment,
-      measure: currentMeasureName(experiment.measure),
-      ...isOldMeasureName(experiment.measure) ? { rebaseline: true } : {}
-    }))
+    experiments: experiments.map((experiment) => ({ hypothesis: "", null_hypothesis: "", baseline_sd: 0, target: null, judge_after: 3, version: version2, ...experiment }))
   };
 }
 function labelsOfDocument(document, oldInputs, previous, guidFor, parts) {
@@ -24053,6 +24049,7 @@ function optionOriginOf(label, earlier) {
 // src/core/deprecated/before029.ts
 var before029 = {
   release: "0.29.0",
+  since: "0.30.0",
   workflow: migrateWorkflow,
   event(event) {
     switch (event.type) {
@@ -24173,12 +24170,15 @@ var LogConverter = class {
     this.conversions = conversions;
   }
   conversions;
+  /** The staging events with no form now, and those made on them, each with the version whose conversion ended it. */
+  endedStaging = /* @__PURE__ */ new Map();
   versionsOf = [];
   /** The parts of workflow documents that no conversion could read, for Owner. */
   problems = [];
   all(written) {
     this.versionsOf = [/* @__PURE__ */ new Map(), ...this.conversions.map(() => /* @__PURE__ */ new Map())];
     this.problems = [];
+    this.endedStaging.clear();
     const latest = this.conversions.map(() => void 0);
     const documents = /* @__PURE__ */ new Map();
     for (const event of written) {
@@ -24190,16 +24190,31 @@ var LogConverter = class {
       };
       keep(0);
       this.conversions.forEach((conversion, index) => {
-        if (conversion.workflow && writtenBefore(event, conversion.release)) document = this.converted(conversion, document, latest[index]);
-        latest[index] = document;
+        let readable = true;
+        if (conversion.workflow && writtenBefore(event, conversion.release)) {
+          const converted = this.converted(conversion, document, latest[index]);
+          readable = converted !== void 0;
+          document = converted ?? document;
+        }
+        if (readable) latest[index] = document;
         keep(index + 1);
       });
       if (document !== event.workflow) documents.set(event.id, document);
     }
-    return written.map((event) => documents.has(event.id) ? { ...event, workflow: documents.get(event.id) } : this.next(event));
+    const convertAll = () => written.map((event) => documents.has(event.id) ? { ...event, workflow: documents.get(event.id) } : this.next(event));
+    for (; ; ) {
+      const ended = this.endedStaging.size;
+      const converted = convertAll();
+      if (this.endedStaging.size === ended) return converted;
+    }
+  }
+  /** Whether an event, arriving, changes what others convert to: the log is then converted again as a whole. */
+  changesOthers(written) {
+    return isWorkflowEvent(written) || isStagingEvent(written) && this.next(written).type === "deprecated";
   }
   next(written) {
     if (isWorkflowEvent(written)) return written;
+    if (this.madeOnEnded(written)) return deprecate(written);
     let event = written;
     for (const [index, conversion] of this.conversions.entries()) {
       if (!conversion.event || !writtenBefore(written, conversion.release)) continue;
@@ -24211,9 +24226,24 @@ var LogConverter = class {
       } catch {
         event = void 0;
       }
-      if (!event) return deprecate(written);
+      if (!event) {
+        if (isStagingEvent(written) && written.type !== "stage_dropped") this.endedStaging.set(written.id, conversion.since ?? conversion.release);
+        return deprecate(written);
+      }
     }
     return Object.hasOwn(TYPES, event.type) ? event : deprecate(written);
+  }
+  /**
+   * Whether a staging event continues a staged change of which a part has no form now. The staged
+   * change is dropped as a whole, also what was added to it, its hand-in and Owner's yes to it: that
+   * was a yes to all of it. A drop ends it, and so does what is staged after the upgrade.
+   */
+  madeOnEnded(event) {
+    if (!isStagingEvent(event) || event.type === "stage_dropped" || !event.base) return false;
+    const since = this.endedStaging.get(event.base);
+    if (since === void 0 || !writtenBefore(event, since)) return false;
+    this.endedStaging.set(event.id, since);
+    return true;
   }
   version(stage, version2) {
     return version2 === void 0 ? void 0 : this.versionsOf[stage]?.get(toSemver(version2));
@@ -24226,7 +24256,7 @@ var LogConverter = class {
       return conversion.workflow(document, previous, report);
     } catch (error62) {
       report(`it could not be read in the form of ${conversion.release}, so it is used as it was written: ${error62 instanceof Error ? error62.message : String(error62)}`);
-      return document;
+      return void 0;
     }
   }
 };
@@ -24719,6 +24749,11 @@ var RepositoryPublisher = class _RepositoryPublisher {
     return pin;
   }
   afterFetch = async () => void await this.fence();
+  /** The same when only an item's branch was fetched again: the pin is on main. */
+  fetchMainAndFence = async () => {
+    await this.git.fetch();
+    await this.fence();
+  };
   /** The check before a read: a newer pin's data may be in a form this build doesn't know. Returns the pin. */
   refuseToReadNewer(pinText) {
     const pinned = pinText ? versionOf2(JSON.parse(pinText)) : void 0;
@@ -24865,14 +24900,14 @@ var RepositoryPublisher = class _RepositoryPublisher {
   /**
    * Writes this writer's events in the repository's layout, with the version files main lacks. A
    * repository in layout 1 is marked first, then this writer's old files go in the same commit as
-   * its new ones. Offline, it goes by main as last fetched; with nothing fetched, it writes nothing.
+   * its new ones. A failed fetch throws, and nothing is written: without it nothing tells whether the
+   * pin moved (round 34, D5).
    * `events` are the events as they were written, so old ones stay as they are (round 34, D10);
    * `state` is the state the log folds from them in the forms of now.
    */
   async publish(events, readArtifact = async () => void 0, state = foldState(convertLog(events))) {
     await this.git.ensureClone();
-    await this.git.fetch().catch(() => {
-    });
+    await this.git.fetch();
     if (!await this.layoutKnown()) return;
     const folder = this.place.folder;
     const files = filesOfWriter(events, state, folder, this.writer, await this.versionBlobs());
@@ -24911,7 +24946,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
       const stale = isStaleInItem(entry.folder, this.writer, entry.files);
       const where = entry.item.stage === null ? "past its last work step" : `at work step ${entry.item.stage}.${entry.item.step}`;
       await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale });
-      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale });
+      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale, afterFetch: this.fetchMainAndFence });
       if (!entry.complete) continue;
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item));
       await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, afterFetch: this.afterFetch });

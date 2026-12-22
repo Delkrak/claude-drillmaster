@@ -154,6 +154,12 @@ export class RepositoryPublisher {
 
   private readonly afterFetch = async () => void (await this.fence())
 
+  /** The same when only an item's branch was fetched again: the pin is on main. */
+  private readonly fetchMainAndFence = async () => {
+    await this.git.fetch()
+    await this.fence()
+  }
+
   /** The check before a read: a newer pin's data may be in a form this build doesn't know. Returns the pin. */
   private refuseToReadNewer(pinText: string | undefined): string | undefined {
     const pinned = pinText ? versionOf(JSON.parse(pinText) as Pin) : undefined
@@ -316,7 +322,8 @@ export class RepositoryPublisher {
   /**
    * Writes this writer's events in the repository's layout, with the version files main lacks. A
    * repository in layout 1 is marked first, then this writer's old files go in the same commit as
-   * its new ones. Offline, it goes by main as last fetched; with nothing fetched, it writes nothing.
+   * its new ones. A failed fetch throws, and nothing is written: without it nothing tells whether the
+   * pin moved (round 34, D5).
    * `events` are the events as they were written, so old ones stay as they are (round 34, D10);
    * `state` is the state the log folds from them in the forms of now.
    */
@@ -326,7 +333,7 @@ export class RepositoryPublisher {
     state: ProjectState = foldState(convertLog(events)),
   ) {
     await this.git.ensureClone()
-    await this.git.fetch().catch(() => {})
+    await this.git.fetch()
     if (!(await this.layoutKnown())) return
     const folder = this.place.folder
     const files = filesOfWriter(events, state, folder, this.writer, await this.versionBlobs())
@@ -371,7 +378,7 @@ export class RepositoryPublisher {
       const stale = isStaleInItem(entry.folder, this.writer, entry.files)
       const where = entry.item.stage === null ? 'past its last work step' : `at work step ${entry.item.stage}.${entry.item.step}`
       await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale })
-      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale })
+      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale, afterFetch: this.fetchMainAndFence })
       if (!entry.complete) continue
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item))
       await this.git.push(MAIN, this.ownsEventFile, { addOnly: this.isVersionFile, afterFetch: this.afterFetch })

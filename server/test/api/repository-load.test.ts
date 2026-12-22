@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { GitRepository } from '../../src/adapters/gitRepository.js'
 import { DotDrillmasterResolver } from '../../src/adapters/projects.js'
 import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { Drillmaster } from '../../src/app.js'
@@ -116,13 +117,14 @@ describe('what a publish pushes', () => {
     expect(git(p.remote, 'rev-parse', 'main')).toBe(tip)
   })
 
-  it('pushes a commit that an earlier publish made offline', async () => {
+  it('pushes a commit that an earlier publish could not push', async () => {
     const p = await project('offline-commit')
-    await rename(p.remote, `${p.remote}-away`)
+    const push = vi.spyOn(GitRepository.prototype, 'push').mockRejectedValue(new Error('the network went away after the fetch'))
     await p.app.hook(p.work, 'SessionStart', { session_id: 's2', source: 'startup' })
     await p.app.callTool(p.work, 'work_item_start', { key: '#1', title: 't', description: 'd' })
     await p.app.idle()
-    await rename(`${p.remote}-away`, p.remote)
+    expect(push).toHaveBeenCalled()
+    push.mockRestore()
     expect(git(p.remote, 'ls-tree', '-r', '--name-only', 'main')).not.toMatch(/items\//)
     // Nothing new: the publish pushes what the clone has.
     await p.publisher().publish(await p.app.events(p.work))

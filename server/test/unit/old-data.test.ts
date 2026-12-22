@@ -12,6 +12,7 @@ import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { foldState, replay } from '../../src/core/state.js'
 import { workItemView } from '../../src/core/views.js'
 import { workflowOfWorkItem } from '../../src/core/work.js'
+import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { workingSecondsOf } from '../../src/core/workingTime.js'
 import { ProjectLog } from '../../src/projectLog.js'
 import { VERSION } from '../../src/version.js'
@@ -213,6 +214,29 @@ describe('the three results of a conversion (T3)', () => {
   })
 })
 
+describe('an old workflow document with a malformed part (T3)', () => {
+  const withOld = (fields: Record<string, unknown>, version = '3.0.0') => ({ ...V1, labels: undefined, inputs: [{ name: 'kind', description: 'k', options: [{ value: 'bug', description: 'a bug' }, { value: 'feature', description: 'new' }], instruction: 'i' }], stages: V1.stages.map((stage) => ({ ...stage, if: "kind == 'bug'" })), ...fields, version })
+  it.each([
+    ['an experiment that is nothing', { experiments: [null] }],
+    ['experiments that are no list', { experiments: {} }],
+    ['a measure with no name', { measures: [{ short: 'X' }] }],
+    ['measures of the objective as text', { objective: { ...V1.objective, measures: 'speed' } }],
+  ])('converts the rest of it, and the next version too: %s', (_name, fields) => {
+    const converter = new LogConverter()
+    const next = old('changed', 1, { type: 'workflow_changed', reason: 'r', level: 'patch', workflow: withOld({}, '3.0.1') })
+    const converted = converter.all([init({ workflow: withOld(fields) }), next])
+    expect(converter.problems.filter((problem) => problem.includes('used as it was written'))).toEqual([])
+    expect(converter.problems.length).toBeGreaterThan(0)
+    expect(converted).toHaveLength(2)
+    for (const event of converted) {
+      const version = (event as DrillmasterEvent & { workflow: WorkflowDocument }).workflow
+      const names = version.labels.map((label) => label.name)
+      expect(names).toEqual(expect.arrayContaining(['bug', 'feature']))
+      expect(version.stages[0]!.if).toBe('bug')
+    }
+  })
+})
+
 describe('what 0.29.0 changed, from each older form', () => {
   const converted = (fields: Record<string, unknown>) => convertLog([init(), old('x', 2, fields)])[1]!
 
@@ -262,9 +286,35 @@ describe('a staged change that is dropped at an upgrade (T10)', () => {
   it('drops the staged change when one event of its chain has no form, and stages the next on top of it', () => {
     const broken = [init(), staged('s1', 2, null), staged('s2', 3, 's1', { ops: [{ op: 'remove_input', input: 'x' }] })]
     expect(foldState(convertLog(broken))).toMatchObject({ staged: null, latestStagingEvent: 's2', stagedLost: { event: 's2' } })
-    const again = foldState(convertLog([...broken, staged('s3', 4, 's2')]))
+    const s3 = staged('s3', 4, 's2', { drillmaster_version: VERSION })
+    const again = foldState(convertLog([...broken, s3]))
     expect(again.staged!.changes.map((change) => change.change)).toEqual(['change s3'])
-    expect(foldState(convertLog([...broken, staged('s3', 4, 's2'), old('drop', 5, { type: 'stage_dropped', base: 's3', why: 'w' })])).stagedLost).toBeNull()
+    expect(foldState(convertLog([...broken, s3, old('drop', 5, { type: 'stage_dropped', base: 's3', why: 'w' })])).stagedLost).toBeNull()
+  })
+
+  const gone = (id: string, n: number, base: string | null) => staged(id, n, base, { ops: [{ op: 'remove_input', input: 'x' }] })
+  const approved = old('yes', 5, { type: 'stage_decided', base: 'h1', hand_in: 3, approved: true, quote: 'yes' })
+
+  it('drops all that was built on a part with no form: no yes to the whole approves the rest', () => {
+    const spanning = [init(), gone('s1', 2, null), staged('s2', 3, 's1', { drillmaster_version: '0.29.0' }), handedIn, approved]
+    expect(foldState(convertLog(spanning))).toMatchObject({ staged: null, handIns: 3, latestStagingEvent: 'yes', stagedLost: { event: 's2' } })
+  })
+
+  it('keeps what was staged after Owner dropped such a change', () => {
+    const drop = old('drop', 6, { type: 'stage_dropped', base: 'yes', why: 'w' })
+    const events = [init(), gone('s1', 2, null), staged('s2', 3, 's1'), handedIn, approved, drop, staged('s3', 7, 'drop'), old('h2', 8, { type: 'stage_handed_in', base: 's3', hand_in: 4, review: 'fine', version: '3.0.1' })]
+    const state = foldState(convertLog(events))
+    expect(state.staged!.changes.map((change) => change.change)).toEqual(['change s3'])
+    expect(state).toMatchObject({ staged: { hand_in: { n: 4 } }, handIns: 4, latestStagingEvent: 'h2', stagedLost: null })
+  })
+
+  it('drops it too when the part with no form arrives last', async () => {
+    const source = { writer: 'w_a', read: async () => ({ events: [], waitingFor: [], ownWaitingFor: [] }) }
+    const late = new ProjectLog(new MemoryStore(), 'p', true, source)
+    const keyed = (event: DrillmasterEvent, line: number) => ({ event, key: { writer: 'w_b', path: 'staged/w_b.jsonl', line } })
+    await late.importEvents([init(), staged('s2', 3, 's1'), handedIn].map(keyed))
+    await late.importEvents([keyed(gone('s1', 2, null), 9)])
+    expect((await late.snapshot()).state).toMatchObject({ staged: null, handIns: 3, latestStagingEvent: 'h1' })
   })
 
   it('changes nothing by a late one made on an older staging event', () => {

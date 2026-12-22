@@ -94,6 +94,7 @@ import { workingSecondsOf } from './core/workingTime.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
+import { compareVersions } from './core/versions.js'
 import { heldBecause, isUpgradeCommand, pinNotice, refusalUnderPin, TOOLS_FOR_ANY_PIN, UPGRADE_SKILL } from './pins.js'
 import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
@@ -904,8 +905,8 @@ export class Drillmaster {
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   private readonly pinByProject = new Map<string, string | null>()
-  /** How many times this server moved a project's pin: a read that began before a move never puts the old pin back. */
-  private readonly pinMovesByProject = new Map<string, number>()
+  /** How many times a project's pin was kept: a read that began before another ended never puts an older pin back. */
+  private readonly pinsKeptByProject = new Map<string, number>()
   /**
    * By project, the sessions whose start had no answer from the pin's read in time, each with
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
@@ -1159,6 +1160,7 @@ export class Drillmaster {
 
   private keepPin(projectKey: string, pin: string | null) {
     this.pinByProject.set(projectKey, pin)
+    this.pinsKeptByProject.set(projectKey, (this.pinsKeptByProject.get(projectKey) ?? 0) + 1)
   }
 
   /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
@@ -1399,7 +1401,6 @@ export class Drillmaster {
       }
       const from = (await publisher.checkPin(VERSION).catch(nothingMoved)) ?? null
       if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved)
-      this.pinMovesByProject.set(project.key, (this.pinMovesByProject.get(project.key) ?? 0) + 1)
       this.keepPin(project.key, VERSION)
       const published = await this.publishNow(project, publisher)
       return { from, to: VERSION, moved: from !== VERSION, published }
@@ -1428,10 +1429,12 @@ export class Drillmaster {
     const publisher = project && this.publisherFor(project)
     if (!project || !publisher) return
     let imported: KeyedEvent[]
-    const movesBefore = this.pinMovesByProject.get(project.key)
+    const keptBefore = this.pinsKeptByProject.get(project.key)
     // The fetch may have brought a pin another machine moved: it counts at once (round 34, D5).
     const keepFetched = (pin: string | undefined) => {
-      if (this.pinMovesByProject.get(project.key) === movesBefore) this.keepPin(project.key, pin ?? null)
+      const now = this.pinByProject.get(project.key)
+      if (this.pinsKeptByProject.get(project.key) !== keptBefore && now && (!pin || compareVersions(pin, now) < 0)) return
+      this.keepPin(project.key, pin ?? null)
     }
     try {
       const read = await publisher.importKeyedEvents()

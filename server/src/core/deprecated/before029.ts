@@ -11,6 +11,7 @@ import { migrateWorkflow } from './workflow.js'
 
 export const before029: Conversion = {
   release: '0.29.0',
+  since: '0.30.0',
   workflow: migrateWorkflow,
   event(event) {
     switch (event.type) {

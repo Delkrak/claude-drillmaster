@@ -26,6 +26,19 @@ describe('a running server whose pin moved past it (T5)', () => {
     expect(textOf(refused)).toMatch(new RegExp(`takes no work now.*pinned to Drillmaster ${NEWER.replaceAll('.', '\\.')}, newer than this.*Update the plugin`, 's'))
   })
 
+  it('pushes no work item branch either when the fetch of its publish failed', async () => {
+    const w = await world('fence-fetch')
+    await session(w, w.app)
+    const { agent_token } = await w.start(w.app, '#1')
+    await w.app.idle()
+    await pinTo(w, NEWER)
+    const ids = remoteIds(w.remote)
+    vi.spyOn(GitRepository.prototype, 'fetch').mockRejectedValueOnce(new Error('no network for a moment'))
+    expect((await gate(w, w.app, agent_token)).isError).toBeUndefined()
+    await w.app.idle()
+    expect(remoteIds(w.remote)).toEqual(ids)
+  })
+
   it('imports nothing, refuses work at once after the import, and does no fetch for it', async () => {
     const w = await world('fence-import')
     await session(w, w.app)
