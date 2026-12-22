@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import type { KeyedEvent, RepositoryRead } from './adapters/repositoryPublisher.js'
 import { APPENDED, compareKeyed, keyOfNew, type OrderKey } from './core/eventOrder.js'
 import type { DrillmasterEvent } from './core/events.js'
-import { legacyMigrateEvent } from './core/legacy/events.js'
-import { applyEvent, foldState, isStagingEvent, registerFold, replay, withTrace, type ProjectState } from './core/state.js'
+import { CONVERSIONS, isWorkflowEvent, LogConverter, type Conversion } from './core/deprecated/index.js'
+import { applyEvent, foldState, registerFold, replay, stagingBaseOf, withTrace, type ProjectState } from './core/state.js'
 import type { EventStore } from './ports.js'
 
 /** How many times a project's whole log was read from its store, for the tests that guard against a read per call. */
@@ -54,11 +54,18 @@ export class LogNotLoaded extends Error {}
  * done. Writes it didn't make (another server, a test) change the store's size: the log is then
  * read again in full.
  *
+ * Each event is kept twice (round 34): as it was written, which is what a publish writes, and in
+ * the form the code reads now, which is what a snapshot holds (`core/deprecated`).
+ *
  * `check`: every snapshot is compared with a fresh read and fold, and events and states are frozen,
  * so a caller that changes one throws. For the tests.
  */
 export class ProjectLog {
+  /** The events in the forms of now, in order. */
   private held: readonly DrillmasterEvent[] = []
+  /** Each event of `held` that a conversion changed, with the event as it was written. By object: a log can hold an id twice. */
+  private readonly writtenBy = new WeakMap<DrillmasterEvent, DrillmasterEvent>()
+  private readonly converter: LogConverter
   private ids = new Set<string>()
   /** The ids a staging event names as its base: such an event, arriving, changes the order before it. */
   private bases = new Set<string>()
@@ -77,7 +84,7 @@ export class ProjectLog {
   /** Where each event sits in the repository, or would once pushed: what orders ties (issue #68). */
   private readonly keys = new Map<string, OrderKey>()
   private nextLine = APPENDED
-  /** The events read from the repository, by load or import: with the buffer, all of memory. */
+  /** The events read from the repository, by load or import, as written: with the buffer, all of memory. */
   private readonly fromRepository = new Map<string, DrillmasterEvent>()
   private loadState: 'never' | 'loading' | 'cloning' | 'failed' | 'loaded'
   private loading: Promise<void> | undefined
@@ -93,13 +100,20 @@ export class ProjectLog {
     readonly projectId: string,
     private readonly check = false,
     private readonly source?: LogSource,
+    private readonly conversions: readonly Conversion[] = CONVERSIONS,
   ) {
+    this.converter = new LogConverter(conversions)
     this.loadState = source ? 'never' : 'loaded'
   }
 
   /** Whether the log holds the whole project: always without a source; with one, once a load succeeded. */
   get loaded() {
     return this.loadState === 'loaded'
+  }
+
+  /** The parts of old workflow versions that could not be converted, and so are left out (round 34, D3). */
+  get conversionProblems(): readonly string[] {
+    return this.converter.problems
   }
 
   /** Why the last load failed, while the log isn't loaded. */
@@ -115,7 +129,8 @@ export class ProjectLog {
   private keyOf(event: DrillmasterEvent) {
     let key = this.keys.get(event.id)
     if (!key) {
-      key = keyOfNew(event, this.source?.writer ?? '', this.nextLine++)
+      // By the event as written: a deprecated one keeps the file of its old type.
+      key = keyOfNew(this.writtenOf(event), this.source?.writer ?? '', this.nextLine++)
       this.keys.set(event.id, key)
     }
     return key
@@ -184,34 +199,65 @@ export class ProjectLog {
 
   /** Adds the repository's events memory lacks, ordered by where they sit there. */
   private mergeFromRepository(read: readonly KeyedEvent[]) {
-    const added: DrillmasterEvent[] = []
     const heldById = new Map(this.held.map((one) => [one.id, one]))
+    const added: DrillmasterEvent[] = []
     for (const { event, key } of read) {
       if (this.fromRepository.has(event.id)) continue
       this.keys.set(event.id, key)
       const held = heldById.get(event.id)
-      if (held) {
-        this.fromRepository.set(event.id, held)
-        continue
-      }
-      const entered = this.entering(event)
-      this.fromRepository.set(event.id, entered)
-      this.ids.add(event.id)
-      heldById.set(event.id, entered)
-      added.push(entered)
+      const written = held ? this.writtenOf(held) : this.keep(event)
+      if (!held) added.push(written)
+      this.fromRepository.set(event.id, written)
     }
     this.rebuild([...this.held, ...added])
   }
 
   /** Memory as these events, all ordered again and folded in full. */
   private rebuild(events: DrillmasterEvent[]) {
-    const ordered = this.sortedByKey(events)
-    this.ids = new Set(ordered.map((event) => event.id))
-    this.bases = new Set(ordered.flatMap((event) => (isStagingEvent(event) && event.base ? [event.base] : [])))
+    this.replaceWith(this.sortedByKey(events))
+  }
+
+  /** Memory as these events, in this order, all converted again. */
+  private replaceWith(ordered: readonly DrillmasterEvent[]) {
+    const converted = this.convertAll(ordered)
+    this.ids = new Set(converted.map((event) => event.id))
+    this.bases = basesOf(converted)
     this.folded = undefined
     this.tail = []
     this.needsFullFold = true
-    this.setEvents(ordered)
+    this.setEvents(converted)
+  }
+
+  /** Keeps an event as it was written, apart from the caller's own object. */
+  private keep(event: DrillmasterEvent, ownForm = false) {
+    const written = ownForm ? event : jsonForm(event)
+    if (this.check) deepFreeze(written)
+    return written
+  }
+
+  /** An event of this log as it was written. */
+  private writtenOf(event: DrillmasterEvent) {
+    return this.writtenBy.get(event) ?? event
+  }
+
+  /** Remembers what a converted event was written as. */
+  private remember(event: DrillmasterEvent, written: DrillmasterEvent) {
+    if (this.check) deepFreeze(event)
+    if (event !== written) this.writtenBy.set(event, written)
+    return event
+  }
+
+  /** The whole log in the forms of now, from the events as written. */
+  private convertAll(events: readonly DrillmasterEvent[]) {
+    const written = events.map((event) => this.writtenOf(event))
+    return this.converter.all(written).map((event, index) => this.remember(event, written[index]!))
+  }
+
+  /** The events as they were written, with the state of the log: what a publish writes (round 34, D10). */
+  async writtenSnapshot(): Promise<LogSnapshot> {
+    const snapshot = await this.snapshot()
+    // The snapshot's own events: more can have come since.
+    return { ...snapshot, events: snapshot.events.map((event) => this.writtenOf(event)) }
   }
 
   /**
@@ -221,7 +267,7 @@ export class ProjectLog {
   async trim(ids: ReadonlySet<string>) {
     // They are the repository's before they leave the buffer, so no read in between misses them.
     await this.inQueue(async () => {
-      for (const event of this.held) if (ids.has(event.id)) this.fromRepository.set(event.id, event)
+      for (const event of this.held) if (ids.has(event.id)) this.fromRepository.set(event.id, this.writtenOf(event))
     })
     await this.store.remove(this.projectId, ids)
     await this.inQueue(() => this.sync())
@@ -286,17 +332,20 @@ export class ProjectLog {
         const knownHere = keyed.filter(({ event }) => this.ids.has(event.id) && !this.fromRepository.has(event.id))
         if (knownHere.length) {
           const byId = new Map(this.held.map((one) => [one.id, one]))
-          for (const { event } of knownHere) this.fromRepository.set(event.id, byId.get(event.id)!)
+          for (const { event } of knownHere) this.fromRepository.set(event.id, this.writtenOf(byId.get(event.id)!))
         }
         if (unseen.length === 0) return []
-        const entered = unseen.map(({ event, key }) => {
-          const one = this.entering(event)
+        const kept = unseen.map(({ event, key }) => {
+          const one = this.keep(event)
           if (key) this.keys.set(one.id, key)
           this.fromRepository.set(one.id, one)
           return one
         })
-        for (const event of this.sortedByKey([...entered])) this.take(event)
-        return entered
+        // Such as a workflow version, which changes what the events around it convert to: the whole log is converted once.
+        if (kept.some((event) => this.converter.changesOthers(event))) this.rebuild([...this.held, ...kept])
+        else for (const event of this.sortedByKey([...kept])) this.take(event)
+        const added = new Set(kept.map((event) => event.id))
+        return this.held.filter((event) => added.has(event.id))
       })
     }
     const events = keyed.map(({ event }) => event)
@@ -332,7 +381,7 @@ export class ProjectLog {
       if (before === this.recordedSize && sameFile && after - before === this.store.sizeOf(event)) {
         this.recordedSize = after
         this.recordedIdentity = identityAfter
-        this.take(this.entering(event))
+        this.take(this.keep(event))
         return
       }
     } catch (error) {
@@ -344,13 +393,9 @@ export class ProjectLog {
     await this.sync()
   }
 
-  private entering(event: DrillmasterEvent) {
-    const entered = legacyMigrateEvent(jsonForm(event))
-    return this.check ? deepFreeze(entered) : entered
-  }
-
-  /** Places an event where a read would put it. */
-  private take(event: DrillmasterEvent) {
+  /** Places an event, given as written, where a read would put it. */
+  private take(written: DrillmasterEvent) {
+    const event = this.remember(this.converter.next(written), written)
     if (this.source) this.keyOf(event)
     const events = this.held
     const last = events.at(-1)
@@ -359,7 +404,7 @@ export class ProjectLog {
       next = [...events, event]
       // Last in time, and nothing waits for it as a base: it is last in the fold's order too. Work
       // item events can wait for a workflow change in the fold's order (round 33, D4): a change folds in full.
-      if (this.bases.has(event.id) || event.type === 'workflow_changed') this.needsFullFold = true
+      if (this.bases.has(event.id) || isWorkflowEvent(event)) this.needsFullFold = true
       else this.tail.push(event)
     } else {
       let index = events.length
@@ -367,8 +412,13 @@ export class ProjectLog {
       next = [...events.slice(0, index), event, ...events.slice(index)]
       this.needsFullFold = true
     }
+    if (isWorkflowEvent(event)) {
+      this.replaceWith(next)
+      return
+    }
     this.ids.add(event.id)
-    if (isStagingEvent(event) && event.base) this.bases.add(event.base)
+    const base = stagingBaseOf(event)
+    if (base) this.bases.add(base)
     this.setEvents(next)
   }
 
@@ -393,28 +443,18 @@ export class ProjectLog {
       const after = await this.store.size(this.projectId)
       if (before !== after && attempt < 3) continue
       readCounter.full++
-      const entered = (event: DrillmasterEvent) => {
-        const one = legacyMigrateEvent(this.store.readsJson ? event : jsonForm(event))
-        return this.check ? deepFreeze(one) : one
-      }
       this.recordedSize = after
       this.recordedIdentity = identity
       this.stale = before !== after
       if (this.source) {
-        const added = read.filter((event) => !this.ids.has(event.id)).map(entered)
+        const added = read.filter((event) => !this.ids.has(event.id)).map((event) => this.keep(event, this.store.readsJson))
         if (added.length) {
           for (const event of added) this.keyOf(event)
           this.rebuild([...this.held, ...added])
         }
         return
       }
-      const events = read.map(entered)
-      this.ids = new Set(events.map((event) => event.id))
-      this.bases = new Set(events.flatMap((event) => (isStagingEvent(event) && event.base ? [event.base] : [])))
-      this.folded = undefined
-      this.tail = []
-      this.needsFullFold = true
-      this.setEvents(events)
+      this.replaceWith(read.map((event) => this.keep(event, this.store.readsJson)))
       return
     }
   }
@@ -443,14 +483,16 @@ export class ProjectLog {
   }
 
   private async compareWithStore(snapshot: LogSnapshot) {
-    const buffer = (await this.store.read(this.projectId)).map((event) => legacyMigrateEvent(jsonForm(event)))
+    const buffer = (await this.store.read(this.projectId)).map(jsonForm)
     // With a source, memory is the repository's events, loaded and imported, plus the buffer's;
     // an event in both is the repository's copy.
     const fresh = this.source ? this.sortedByKey([...new Map([...buffer, ...this.fromRepository.values()].map((event) => [event.id, event])).values()]) : buffer
-    const difference = firstDifference(snapshot, fresh)
+    const difference = firstDifference(snapshot, new LogConverter(this.conversions).all(fresh))
     if (difference) throw new Error(`Drillmaster's in-memory log of project ${this.projectId} differs from its store: ${difference}`)
   }
 }
+
+const basesOf = (events: readonly DrillmasterEvent[]) => new Set(events.map(stagingBaseOf).filter((base): base is string => Boolean(base)))
 
 function firstDifference(snapshot: LogSnapshot, fresh: DrillmasterEvent[]): string | undefined {
   if (snapshot.events.length !== fresh.length) return `${snapshot.events.length} events in memory, ${fresh.length} in the store`

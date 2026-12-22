@@ -3,7 +3,7 @@ import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { WORK_ITEM_ID_PATTERN } from '../../src/core/issueKey.js'
 import { workflowZero } from '../../src/core/workflow.js'
-import { KEEPER_EVENTS, KEEPER_WORKFLOW } from '../fixtures/keeperShaped.js'
+import { KEEPER_WRITTEN, KEEPER_WORKFLOW } from '../fixtures/keeperShaped.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, tempDir, testPorts, WORKFLOW_3 } from '../helpers.js'
 
 // The work tools of issue #39: work_item_*, a work item started by its ticket's key.
@@ -156,7 +156,7 @@ describe("the hook's work item pattern, against every refusal (issue #39)", () =
     const ports = testPorts()
     const { folderKey } = await import('../../src/adapters/projects.js')
     const oldStart = (id: string) => ({ id: `ev_${id}`, at: '2026-11-03T00:00:00Z', type: 'work_item_started', work_item_id: id, issue: '#5', workflow_version: KEEPER_WORKFLOW.version, token_hash: `h_${id}`, stage: 1, step: 1 }) as DrillmasterEvent
-    for (const event of [...KEEPER_EVENTS, oldStart('wi_five1'), oldStart('wi_five2')]) await ports.store.append(folderKey(dir), event)
+    for (const event of [...KEEPER_WRITTEN, oldStart('wi_five1'), oldStart('wi_five2')]) await ports.store.append(folderKey(dir), event)
     const app = new Drillmaster(ports)
     const tool = (name: string, args: Record<string, unknown>) => app.callTool(dir, name, args)
     const named = 'work_item_id: wi_kee12'

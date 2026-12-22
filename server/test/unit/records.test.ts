@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { TOOLS } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { queryLog, type LogQuery } from '../../src/core/logQuery.js'
 import { RECORD_KINDS } from '../../src/core/records.js'
 import { foldState } from '../../src/core/state.js'
@@ -95,15 +96,16 @@ describe('records of the full log', () => {
     if (transcript?.type === 'session_transcript') expect(text).not.toContain(transcript.path.replace(/\\/g, '\\\\'))
   })
 
-  it("legacy events give no record, but a Drillmaster post mortem's measured does", () => {
-    const legacy = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'viewer', 'fixtures', 'reviewed-run.json'), 'utf8')) as DrillmasterEvent[]
+  it('an event of a type that is gone gives a deprecated record, and the measures a Drillmaster post mortem judged a judgement (round 34, D2)', () => {
+    const written = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'viewer', 'fixtures', 'reviewed-run.json'), 'utf8')) as (Record<string, unknown> & { id: string; type: string })[]
+    const legacy = convertLog(written as unknown as DrillmasterEvent[])
     const run = (q: LogQuery) => queryLog({ events: legacy, state: foldState(legacy), toolNames: [] }, q) as { records: Out[]; not_records?: { id: string; why: string }[] }
-    const legacyIds = legacy.filter((event) => /retrospective_planned|plan_decided|owner_decided|complaints_grouped|friction_placed/.test(event.type)).map((event) => event.id)
+    const legacyIds = written.filter((event) => /retrospective_planned|plan_decided|owner_decided|complaints_grouped|friction_placed/.test(event.type)).map((event) => event.id)
     expect(legacyIds.length).toBeGreaterThan(0)
     const asked = run({ ids: legacyIds, limit: 200 })
-    expect(asked.records).toEqual([])
-    expect(asked.not_records!.every((entry) => /legacy/.test(entry.why))).toBe(true)
-    const judged = legacy.filter((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured)
+    expect(asked.records.map((record) => record.id).sort()).toEqual([...legacyIds].sort())
+    expect(asked.records.every((record) => record.kind === 'deprecated')).toBe(true)
+    const judged = written.filter((event) => event.type === 'post_mortem_written' && event.author === 'drillmaster' && event.measured)
     expect(judged.length).toBeGreaterThan(0)
     const result = run({ ids: judged.map((event) => event.id), limit: 200 })
     for (const event of judged) expect(result.records.some((record) => record.id === event.id && record.kind === 'measures_judged')).toBe(true)

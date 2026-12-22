@@ -16,13 +16,14 @@ workflow improving.
 
 Installed before 0.16.0? Move first, as the next section says.
 
-An upgrade moves two versions, in this order.
+An upgrade moves two versions: the plugin, and then the pin.
 
-**1. The plugin**, which Claude Code loads in each session. Claude Code keeps one install of it per
-folder: the project's root, and any worktree that got one of its own. `claude plugin update` may
-update another folder's install than the one it runs in, and then say the plugin is up to date
-(issue #7), so reinstall instead. From the project's root, in a terminal, or by asking Claude in a
-session of the project (this works in the Claude desktop app, which has no `/plugin`):
+**1. Update the plugin** in the project's folder, and in each worktree that has an install of its
+own. `claude plugin list --json` shows every install of `drillmaster@claude-drillmaster` with its
+`projectPath`. `claude plugin update` may update another folder's install than the one it runs in,
+and then say the plugin is up to date (issue #7), so reinstall instead. In each of those folders, in
+a terminal, or by asking Claude in a session of the project (this works in the Claude desktop app,
+which has no `/plugin`):
 
 ```
 claude plugin marketplace update claude-drillmaster
@@ -30,19 +31,28 @@ claude plugin uninstall drillmaster@claude-drillmaster --scope project
 claude plugin install drillmaster@claude-drillmaster --scope project
 ```
 
-`claude plugin list --json` shows every install of `drillmaster@claude-drillmaster`
-with its `projectPath`: run the same uninstall and install in each of those worktree folders, and on
-every machine that works on the project. If `git status` then shows `.claude/settings.json`
-changed, read the diff before committing it: `drillmaster@claude-drillmaster` must
-stay enabled. Then close the sessions still on the older plugin, and start a new one.
+If `git status` then shows `.claude/settings.json` changed, read the diff before committing it:
+`drillmaster@claude-drillmaster` must stay enabled.
 
-**2. The pin**, `drillmaster.json` in the Drillmaster repository: the Drillmaster version that runs
-the project. A plugin serves every older pin of its own major version (0.11.0 serves a project
-pinned to 0.4.0, and replaces a 0.4.0 server still running), but while the pin is behind it writes
-nothing to the Drillmaster repository: older plugins can't read what it writes. Session start says
-so. Once every install is updated, **Owner** types `/drillmaster:upgrade`: the pin moves to
-the plugin's version, what was kept on the machine is pushed, and work goes on without a restart.
-Only Owner's typed command moves it; a pin never moves back.
+**2. Move the pin.** Start a new session in the project's folder. It says that Drillmaster takes no
+work yet. **Owner** types `/drillmaster:upgrade`: the pin (`drillmaster.json` in the Drillmaster
+repository, the version that runs the project) moves to the plugin's version, and work goes on
+without a restart. Only Owner's typed command moves it, and it never moves back. If the command
+stops halfway, type it again.
+
+**3. Update the plugin on each other machine** that works on the project, as in step 1. Until then
+that machine can't use the repository. Events already stored there wait, and are published after
+the update. A new session there is refused until the update. A session that already runs there still
+records on that machine.
+
+Work on other machines does not have to stop first. If two machines changed the same work item, the
+same rules decide as for any two machines. Data from older versions needs no step of yours:
+Drillmaster converts it as it reads it, and never changes what is stored. What has no form any more
+is kept, and Agent finds it with `query_logs` (kind `deprecated`).
+
+The upgrade needs a network connection. After a plugin update without one, no work is possible: only
+`workflow_get`, `workflow_find`, `work_item_find`, `query_logs` and the viewer answer until the pin
+has moved.
 
 **From 0.24 to 0.25,** the Drillmaster repository becomes the only lasting store. While the pin is
 still behind, `events.jsonl` keeps everything, as before. Once the pin is at 0.25.0, the server
@@ -121,7 +131,7 @@ marketplace>` it noted; step 6 in each folder that had an install from `claude-d
 
 **Then the project:** change `devops-drillmaster` in the project's own files (its CLAUDE.md, docs,
 scripts) and commit. Start a session; **Owner** types `/drillmaster:upgrade` (Upgrading, step 2).
-Only once the pin has moved (while it is behind, workflow changes wait) change the workflow's texts
+Only once the pin has moved (while it is behind, Drillmaster takes no work) change the workflow's texts
 that name `/devops-drillmaster:` commands, through a staged workflow change.
 
 Nothing else moves. Drillmaster's data lives in `~/.drillmaster`, which no `claude plugin` command
@@ -343,7 +353,7 @@ sequenceDiagram
 | `/drillmaster:setup` | Owner sets the objective, its measures and the Drillmaster repository, and Drillmaster creates workflow `0.0.0`, which holds only that objective. |
 | `/drillmaster:open-viewer` | Opens this project's viewer and gives its address as a link, starting the project's server when it isn't running. In the Claude desktop app's Code tab it opens in Claude's own browser pane; elsewhere in your browser. Works in the work folder or a worktree of it. |
 | `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
-| `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin everywhere (see Upgrading). |
+| `/drillmaster:upgrade` | Owner types it to move the project's pin to the version of the plugin the session runs, after updating the plugin in the folder (see Upgrading). |
 | `/drillmaster:retrospective` | What has happened since the last retrospective: a summary built from the log, which Agent analyses with Owner, proposing changes and recording its analysis and proposals. It changes nothing, and ends by offering staging. |
 | `/drillmaster:stage-workflow-change` | Stages the changes to the Drillmaster workflow that Owner asks for, one yes per change, at any time: from a retrospective's proposal or Owner's own idea. It hands nothing in. |
 | `/drillmaster:commit-workflow-changes` | Hands the staged change in, lists every change with the note and Drillmaster's review, and asks Owner to approve the workflow version it makes ("Approve workflow 0.4.0 (hand-in 4)"). Owner's yes applies it as one workflow version. |
@@ -372,9 +382,12 @@ on different versions run side by side and know nothing of each other.
   server of another version. A pin it can't serve (newer, another major, not a version, or older
   than 0.3.0, the first with a server per project) is refused at once, with what to do; no older
   server is used for it. A server that exits while starting is said within seconds.
-- While the pin is behind the server's version, the server serves and records, but writes nothing
-  to the Drillmaster repository, and workflow changes wait. It reads the pin when it first needs it
-  and again after each sync, so a pin another machine moves past it holds its writes too.
+- **The pin is a fence (0.30).** A server works on a project only when the pin is its own version.
+  Under any other pin it answers the reads (`workflow_get`, `workflow_find`, `work_item_find`,
+  `query_logs`, the viewer), its hooks still record sessions on this machine, and every other call is
+  refused with what to do. After each fetch, before it writes to the repository, it compares the pin
+  it just fetched: with another version it writes nothing but the move of the pin, and with a newer
+  one it imports nothing. Offline, the pin as last fetched counts.
 - `/drillmaster:upgrade` (the `drillmaster_upgrade` tool) moves the pin to the server's
   version when Owner's latest message is that command; the server pushes what it kept and serves
   on. `drillmaster upgrade` does the same from a terminal, stopping the server first and moving the
@@ -646,7 +659,7 @@ Under `<folder>/` in the Drillmaster repository:
 
 | Path | What it is |
 |---|---|
-| `drillmaster.json` | The pin: the Drillmaster version the project runs on, and the repository's layout (`"layout": 2`). |
+| `drillmaster.json` | The pin: the Drillmaster version the project runs on, and the repository's layout (`"layout": 3`). |
 | `workflows/<version>.json` | Every version of the workflow, in full. The highest is the current one. |
 | `workflow/<writer>.jsonl` | The project's start and every workflow change, each naming its version's file. |
 | `retrospectives/<retro_id>/<writer>.jsonl` | A retrospective: its summary, and Agent's analysis and proposals. |
@@ -676,10 +689,11 @@ version's file (`workflow_file`) instead of holding the workflow; the import put
 - A server writes only to a repository whose layout it knows. One in a newer layout gets nothing
   from it (no publish, workflow push or pin) and isn't read; the events stay on the machine and the
   SessionStart brief says the repository needs a newer Drillmaster. A pin can't go back before
-  0.10.0, the first version that knows layout 2.
+  0.30.0, the first version that knows layout 3. Layout 3 has the files of layout 2: the number moved
+  once, so that servers of 0.29 and older, which compare only the layout, stop there.
 - A repository in the layout before 0.10.0 (`workflow.json`, `project/<writer>.jsonl`,
-  `items/<work_item_id>/<writer>.jsonl`) moves on its own: the first publish marks it
-  `"layout": 2`, and each server's next publish writes its events in the new layout and deletes its
+  `items/<work_item_id>/<writer>.jsonl`) moves on its own: `/drillmaster:upgrade`
+  marks it, and each server's next publish writes its events in the new layout and deletes its
   own old files in the same commit. Start a new Claude Code session on every machine after
   upgrading, so no older server keeps writing.
 - The server writes through its own bare clone with git plumbing, so it never checks anything out,

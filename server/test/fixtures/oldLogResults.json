@@ -1,0 +1,2317 @@
+{
+ "recordedFullLog": {
+  "versions": [
+   {
+    "version": "0.0.0",
+    "objective": {
+     "text": "ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item"
+     ]
+    },
+    "stages": [],
+    "policies": [],
+    "labels": [],
+    "tool_captures": [],
+    "measures": [
+     {
+      "short": "OC",
+      "color": "rose",
+      "name": "owner corrections",
+      "definition": "Owner corrects the work.",
+      "show": true
+     },
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": true
+     }
+    ],
+    "experiments": []
+   },
+   {
+    "version": "1.0.0",
+    "objective": {
+     "text": "ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item"
+     ]
+    },
+    "stages": [
+     {
+      "n": 1,
+      "name": "build",
+      "purpose": "the change works and is described",
+      "steps": [
+       {
+        "n": 1,
+        "name": "reproduce the bug",
+        "instruction": "Do: reproduce the bug.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [],
+        "if": "bug",
+        "guid": "7afaf3d2-7bc0-551a-9080-ada5feac72c0"
+       },
+       {
+        "n": 2,
+        "name": "run the tests",
+        "instruction": "Do: run the tests.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [],
+        "skippable": "owner",
+        "guid": "c1820f1e-9235-54b8-b78a-6502fa8f65aa"
+       },
+       {
+        "n": 3,
+        "name": "say what the PR changes",
+        "instruction": "Do: say what the PR changes.",
+        "gate": "drillmaster",
+        "rules": [
+         "test 1.1",
+         "pr 1.1"
+        ],
+        "report": [],
+        "guid": "67e0ed95-7cb6-57c8-9899-e035ca61647f"
+       }
+      ],
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450"
+     },
+     {
+      "n": 2,
+      "name": "review",
+      "purpose": "Owner accepts the change",
+      "steps": [
+       {
+        "n": 1,
+        "name": "Owner approves",
+        "instruction": "Do: Owner approves.",
+        "gate": "owner",
+        "rules": [
+         "test 1.1",
+         "pr 1.1"
+        ],
+        "report": [],
+        "guid": "f351765d-fecd-594f-a80a-bba3f314e943"
+       }
+      ],
+      "guid": "90a1a0dc-b4af-50d3-931c-519733c6d44b"
+     }
+    ],
+    "policies": [
+     {
+      "name": "test",
+      "rules": [
+       {
+        "id": "1.1",
+        "rule": "the tests run green before a PR",
+        "verified_by": "the test output",
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3"
+       }
+      ],
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3"
+     },
+     {
+      "name": "pr",
+      "rules": [
+       {
+        "id": "1.1",
+        "rule": "the PR says what it changes",
+        "verified_by": "reading the PR description",
+        "guid": "30591ab2-f8c8-5d24-a77c-43216db064ba"
+       }
+      ],
+      "guid": "2d4a21a4-4be2-593e-b723-195de4f976d0"
+     }
+    ],
+    "labels": [
+     {
+      "name": "bug",
+      "description": "the work fixes a bug",
+      "guid": "52415d62-371d-5204-b9ae-5d2882bca118"
+     },
+     {
+      "name": "ui",
+      "description": "users see the change",
+      "guid": "e1c893b3-7b91-5d3a-ae64-5fe564985aae"
+     }
+    ],
+    "measures": [
+     {
+      "short": "OC",
+      "color": "rose",
+      "name": "owner corrections",
+      "definition": "Owner corrects the work.",
+      "show": true
+     },
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": true
+     }
+    ],
+    "experiments": [],
+    "tool_captures": []
+   },
+   {
+    "version": "2.0.0",
+    "objective": {
+     "text": "ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item"
+     ]
+    },
+    "stages": [
+     {
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450",
+      "n": 1,
+      "name": "build",
+      "purpose": "the change works and is described",
+      "steps": [
+       {
+        "guid": "8245cef9-97b6-534a-bcd1-80e32e996137",
+        "n": 1,
+        "name": "write the plan",
+        "instruction": "Write the plan in the PR.",
+        "gate": "self",
+        "rules": [],
+        "report": []
+       },
+       {
+        "guid": "7afaf3d2-7bc0-551a-9080-ada5feac72c0",
+        "n": 2,
+        "name": "reproduce the bug",
+        "instruction": "Do: reproduce the bug.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [],
+        "if": "bug"
+       },
+       {
+        "guid": "c1820f1e-9235-54b8-b78a-6502fa8f65aa",
+        "n": 3,
+        "name": "run the tests",
+        "instruction": "Do: run the tests.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [],
+        "skippable": "owner"
+       },
+       {
+        "guid": "67e0ed95-7cb6-57c8-9899-e035ca61647f",
+        "n": 4,
+        "name": "say what the PR changes",
+        "instruction": "Do: say what the PR changes.",
+        "gate": "drillmaster",
+        "rules": [
+         "test 1.1",
+         "pr 1.1"
+        ],
+        "report": []
+       }
+      ]
+     },
+     {
+      "guid": "90a1a0dc-b4af-50d3-931c-519733c6d44b",
+      "n": 2,
+      "name": "review",
+      "purpose": "Owner accepts the change",
+      "steps": [
+       {
+        "guid": "f351765d-fecd-594f-a80a-bba3f314e943",
+        "n": 1,
+        "name": "Owner approves",
+        "instruction": "Do: Owner approves.",
+        "gate": "owner",
+        "rules": [
+         "test 1.1",
+         "pr 1.1"
+        ],
+        "report": []
+       }
+      ]
+     }
+    ],
+    "policies": [
+     {
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3",
+      "name": "test",
+      "rules": [
+       {
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3",
+        "id": "1.1",
+        "rule": "the tests run green before a PR",
+        "verified_by": "the test output"
+       }
+      ]
+     },
+     {
+      "guid": "2d4a21a4-4be2-593e-b723-195de4f976d0",
+      "name": "pr",
+      "rules": [
+       {
+        "guid": "30591ab2-f8c8-5d24-a77c-43216db064ba",
+        "id": "1.1",
+        "rule": "the PR says what it changes",
+        "verified_by": "reading the PR description"
+       }
+      ]
+     }
+    ],
+    "labels": [
+     {
+      "guid": "52415d62-371d-5204-b9ae-5d2882bca118",
+      "name": "bug",
+      "description": "the work fixes a bug"
+     },
+     {
+      "guid": "e1c893b3-7b91-5d3a-ae64-5fe564985aae",
+      "name": "ui",
+      "description": "users see the change"
+     }
+    ],
+    "tool_captures": [],
+    "measures": [
+     {
+      "short": "OC",
+      "color": "rose",
+      "name": "owner corrections",
+      "definition": "Owner corrects the work.",
+      "show": true
+     },
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": true
+     }
+    ],
+    "experiments": []
+   }
+  ],
+  "items": [
+   {
+    "id": "wi_1",
+    "key": "#1",
+    "title": "work on #1",
+    "status": "delivered",
+    "workflow_version": "1.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 3,
+    "closed_at": "2026-11-09T10:02:00.000Z",
+    "passed": [
+     "67e0ed95-7cb6-57c8-9899-e035ca61647f",
+     "7afaf3d2-7bc0-551a-9080-ada5feac72c0",
+     "c1820f1e-9235-54b8-b78a-6502fa8f65aa",
+     "f351765d-fecd-594f-a80a-bba3f314e943"
+    ],
+    "skipped": [],
+    "labels": {
+     "52415d62-371d-5204-b9ae-5d2882bca118": {
+      "name": "bug",
+      "value": true
+     },
+     "e1c893b3-7b91-5d3a-ae64-5fe564985aae": {
+      "name": "ui",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 100
+   },
+   {
+    "id": "wi_2",
+    "key": "#2",
+    "title": "work on #2",
+    "status": "delivered",
+    "workflow_version": "1.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-09T10:02:23.000Z",
+    "passed": [
+     "67e0ed95-7cb6-57c8-9899-e035ca61647f",
+     "f351765d-fecd-594f-a80a-bba3f314e943"
+    ],
+    "skipped": [
+     "7afaf3d2-7bc0-551a-9080-ada5feac72c0",
+     "c1820f1e-9235-54b8-b78a-6502fa8f65aa"
+    ],
+    "labels": {
+     "52415d62-371d-5204-b9ae-5d2882bca118": {
+      "name": "bug",
+      "value": false
+     }
+    },
+    "complete": true,
+    "working_seconds": 50
+   },
+   {
+    "id": "wi_3",
+    "key": "#3",
+    "title": "work on #3",
+    "status": "abandoned",
+    "workflow_version": "1.0.0",
+    "at": [
+     1,
+     3
+    ],
+    "gates_done": false,
+    "rejections": 0,
+    "closed_at": "2026-11-09T10:04:29.000Z",
+    "passed": [
+     "c1820f1e-9235-54b8-b78a-6502fa8f65aa"
+    ],
+    "skipped": [
+     "7afaf3d2-7bc0-551a-9080-ada5feac72c0"
+    ],
+    "labels": {
+     "52415d62-371d-5204-b9ae-5d2882bca118": {
+      "name": "bug",
+      "value": false
+     }
+    },
+    "complete": true,
+    "working_seconds": 24
+   },
+   {
+    "id": "wi_4",
+    "key": "#5",
+    "title": "export the CSV with a header row",
+    "status": "delivered",
+    "workflow_version": "2.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-09T10:04:22.000Z",
+    "passed": [
+     "67e0ed95-7cb6-57c8-9899-e035ca61647f",
+     "8245cef9-97b6-534a-bcd1-80e32e996137",
+     "c1820f1e-9235-54b8-b78a-6502fa8f65aa",
+     "f351765d-fecd-594f-a80a-bba3f314e943"
+    ],
+    "skipped": [
+     "7afaf3d2-7bc0-551a-9080-ada5feac72c0"
+    ],
+    "labels": {
+     "52415d62-371d-5204-b9ae-5d2882bca118": {
+      "name": "bug",
+      "value": false
+     }
+    },
+    "complete": true,
+    "working_seconds": 72
+   },
+   {
+    "id": "wi_5",
+    "key": "#6",
+    "title": "work on #6",
+    "status": "delivered",
+    "workflow_version": "2.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-09T10:05:10.000Z",
+    "passed": [
+     "67e0ed95-7cb6-57c8-9899-e035ca61647f",
+     "7afaf3d2-7bc0-551a-9080-ada5feac72c0",
+     "8245cef9-97b6-534a-bcd1-80e32e996137",
+     "c1820f1e-9235-54b8-b78a-6502fa8f65aa",
+     "f351765d-fecd-594f-a80a-bba3f314e943"
+    ],
+    "skipped": [],
+    "labels": {
+     "52415d62-371d-5204-b9ae-5d2882bca118": {
+      "name": "bug",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 34
+   }
+  ],
+  "measures": [
+   {
+    "id": "wi_1",
+    "values": {
+     "owner corrections": 1,
+     "owner_friction_per_item": 0,
+     "gate_rejections_per_item": 3,
+     "review_rounds_per_item": 5,
+     "minutes_per_item": 1.7,
+     "tool_calls_per_item": 20,
+     "agent_tokens_per_item": 110,
+     "agent_cost_per_item": 0.000172,
+     "drillmaster_tokens_per_item": 550,
+     "drillmaster_cost_per_item": 0.00116
+    }
+   },
+   {
+    "id": "wi_2",
+    "values": {
+     "owner corrections": 0,
+     "owner_friction_per_item": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 0.8,
+     "tool_calls_per_item": 5,
+     "drillmaster_tokens_per_item": 1100,
+     "drillmaster_cost_per_item": 0.00232
+    }
+   },
+   {
+    "id": "wi_4",
+    "values": {
+     "owner corrections": 0,
+     "owner_friction_per_item": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 3,
+     "minutes_per_item": 1.2,
+     "tool_calls_per_item": 8,
+     "drillmaster_tokens_per_item": 550,
+     "drillmaster_cost_per_item": 0.00116
+    }
+   },
+   {
+    "id": "wi_5",
+    "values": {
+     "owner corrections": 0,
+     "owner_friction_per_item": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 0.6,
+     "tool_calls_per_item": 7,
+     "drillmaster_tokens_per_item": 550,
+     "drillmaster_cost_per_item": 0.00116
+    }
+   }
+  ],
+  "waiting_for_measures": [],
+  "retrospective_due": null,
+  "staged": null
+ },
+ "reviewedRun": {
+  "versions": [
+   {
+    "version": "1.0.0",
+    "stages": [
+     {
+      "n": 1,
+      "name": "capture",
+      "purpose": "everyone knows what is wrong or wanted",
+      "steps": [
+       {
+        "n": 1,
+        "name": "write down what is wrong or wanted",
+        "instruction": "Read the issue and the code it is about. Report what is wrong (for a bug) or wanted (for a feature), and report each point the issue leaves open as an assumption. Set user_visible: does someone reading the report see the change?",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what is wrong or wanted"
+        ],
+        "guid": "83a37ea2-b24c-57fa-bc7a-e89319d08ab6"
+       }
+      ],
+      "guid": "1b865f5c-7680-5982-ab67-fabe5bb0e1a2"
+     },
+     {
+      "n": 2,
+      "name": "refine",
+      "purpose": "the work is understood before it is built",
+      "steps": [
+       {
+        "n": 1,
+        "name": "find the cause",
+        "instruction": "Find the line that causes the bug, and say why it is wrong and what it should do.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the line, why it is wrong, and what it should do"
+        ],
+        "if": "bug",
+        "guid": "88db8680-6389-5556-9da7-4ddd7b27d506"
+       },
+       {
+        "n": 2,
+        "name": "write the spec",
+        "instruction": "Write docs/spec-<issue number>.md: what changes, an example of input and output, and each choice the issue leaves open with what you chose. Hand in the gate with the spec's main points: Owner approves it.",
+        "gate": "owner",
+        "rules": [
+         "spec 1.1"
+        ],
+        "report": [
+         "the spec's main points, and the choices it makes"
+        ],
+        "if": "feature",
+        "guid": "32a505b1-48d2-5e56-b644-78f2b3ce3c8f"
+       }
+      ],
+      "guid": "5a030573-4248-512f-90d7-11f5ba5a2778"
+     },
+     {
+      "n": 3,
+      "name": "build",
+      "purpose": "the change is made, with tests",
+      "steps": [
+       {
+        "n": 1,
+        "name": "reproduce the bug with a failing test",
+        "instruction": "Write a test under test/ that fails because of the bug, and run npm test to show it failing.",
+        "gate": "self",
+        "rules": [
+         "test 1.2"
+        ],
+        "report": [
+         "the failing test, and the npm test run that shows it"
+        ],
+        "if": "bug",
+        "guid": "ad562b64-78a4-5410-bfb4-448b67c51526"
+       },
+       {
+        "n": 2,
+        "name": "write the code and its tests",
+        "instruction": "Make the change, with tests under test/. Run npm test until it is green.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "what changed"
+        ],
+        "guid": "166c85bf-94df-5a38-b581-3960d58edc1a"
+       },
+       {
+        "n": 3,
+        "name": "document it for users",
+        "instruction": "Say in README.md what users can now do, or what changed for them.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what README.md now says"
+        ],
+        "if": "feature or user_visible",
+        "guid": "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+       }
+      ],
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450"
+     },
+     {
+      "n": 4,
+      "name": "test",
+      "purpose": "the change is shown to work",
+      "steps": [
+       {
+        "n": 1,
+        "name": "run the full suite",
+        "instruction": "Run npm test once more. The workflow's tool capture keeps its totals and any failing test: name the run in your self check.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "the totals"
+        ],
+        "guid": "6ff05f1a-f8a9-50c5-bf74-fd256b42f303"
+       },
+       {
+        "n": 2,
+        "name": "check the spec's examples by hand",
+        "instruction": "Run each example in the spec with node -e, and compare what it prints with the spec.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "each example and what it printed"
+        ],
+        "if": "feature",
+        "guid": "b085d6a6-8652-5c4a-a7a8-119f826726fe"
+       },
+       {
+        "n": 3,
+        "name": "show the bug is fixed",
+        "instruction": "Run the test from step 3.1 again, and show that it passes now.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the test, passing"
+        ],
+        "if": "bug",
+        "guid": "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+       },
+       {
+        "n": 4,
+        "name": "have the change reviewed",
+        "instruction": "Hand in the gate with the diff of the change and the issue it answers: Drillmaster reviews that the change does what the issue asks, with its test, and nothing else.",
+        "gate": "drillmaster",
+        "rules": [
+         "review 1.1"
+        ],
+        "report": [
+         "what changed, and the issue it answers"
+        ],
+        "guid": "aae7ebce-f88d-573d-8f53-36e5d418de86"
+       }
+      ],
+      "guid": "8ec9b06d-73da-562d-89ff-bd7fd9e9820c"
+     }
+    ],
+    "policies": [
+     {
+      "name": "test",
+      "rules": [
+       {
+        "id": "1.1",
+        "rule": "every change has a test, and npm test is green",
+        "verified_by": "the npm test totals the tool capture kept",
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3"
+       },
+       {
+        "id": "1.2",
+        "rule": "a bug fix starts with a test that fails because of the bug",
+        "verified_by": "the failing npm test run, before the fix",
+        "guid": "a767e12c-9253-5390-9d3f-f474bd3efd82"
+       }
+      ],
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3"
+     },
+     {
+      "name": "spec",
+      "rules": [
+       {
+        "id": "1.1",
+        "rule": "the spec says what changes, gives an example, and lists the choices the issue leaves open",
+        "verified_by": "reading the spec",
+        "guid": "3e8d1ea8-9412-590e-9157-450d0d71d5d0"
+       }
+      ],
+      "guid": "994fb201-4573-5cfd-8385-44c2f996f228"
+     },
+     {
+      "name": "review",
+      "rules": [
+       {
+        "id": "1.1",
+        "rule": "the change does what the issue asks, with its test, and nothing else",
+        "verified_by": "reading the diff against the issue",
+        "guid": "f362105b-3df4-5909-8287-93c63b3a36a4"
+       }
+      ],
+      "guid": "39952be6-7fb1-585d-9aed-bd4e1a71e8c0"
+     }
+    ],
+    "tool_captures": [
+     {
+      "name": "tests",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^(# |ℹ )(tests|pass|fail) ` | pattern `<_> <what> <count>`",
+      "guid": "9524d27c-c7a2-50e9-b436-8f650941f61d"
+     },
+     {
+      "name": "failures",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^\\s*(not ok|✖)`",
+      "guid": "287bfd9d-627c-5ec3-a037-a48ba7ba6aa3"
+     }
+    ],
+    "experiments": [],
+    "objective": {
+     "text": "fix bugs and ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item",
+      "gate_rejections_per_item"
+     ]
+    },
+    "measures": [
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": false
+     },
+     {
+      "short": "PF",
+      "color": "orange",
+      "name": "policy friction",
+      "definition": "Owner caught what a rule should have caught.",
+      "show": true
+     },
+     {
+      "short": "PC",
+      "color": "rose",
+      "name": "process friction",
+      "definition": "Owner overruled an earlier decision, or the delivery was not what Owner wanted. Back-and-forth while refining the work does not count.",
+      "show": true
+     }
+    ],
+    "labels": [
+     {
+      "guid": "8873e86b-269f-5578-bc1c-ecc174d68aa5",
+      "name": "bug",
+      "description": "existing behaviour is wrong. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "bug",
+       "option_description": "existing behaviour is wrong",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "4dbd76c6-7825-531a-84ca-f514985c4b28",
+      "name": "feature",
+      "description": "new behaviour. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "feature",
+       "option_description": "new behaviour",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+      "name": "user_visible",
+      "description": "Does someone reading the report see the change?",
+      "from_input": {
+       "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+       "name": "user_visible"
+      }
+     }
+    ]
+   },
+   {
+    "version": "2.0.0",
+    "objective": {
+     "text": "fix bugs and ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item",
+      "gate_rejections_per_item"
+     ]
+    },
+    "stages": [
+     {
+      "guid": "1b865f5c-7680-5982-ab67-fabe5bb0e1a2",
+      "n": 1,
+      "name": "capture",
+      "purpose": "everyone knows what is wrong or wanted",
+      "steps": [
+       {
+        "guid": "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+        "n": 1,
+        "name": "write down what is wrong or wanted",
+        "instruction": "Read the issue and the code it is about. Report what is wrong (for a bug) or wanted (for a feature), and report each point the issue leaves open as an assumption. Set user_visible: does someone reading the report see the change?",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what is wrong or wanted"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "5a030573-4248-512f-90d7-11f5ba5a2778",
+      "n": 2,
+      "name": "refine",
+      "purpose": "the work is understood before it is built",
+      "steps": [
+       {
+        "guid": "88db8680-6389-5556-9da7-4ddd7b27d506",
+        "n": 1,
+        "name": "find the cause",
+        "instruction": "Find the line that causes the bug, and say why it is wrong and what it should do.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the line, why it is wrong, and what it should do"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+        "n": 2,
+        "name": "write the spec",
+        "instruction": "Write docs/spec-<issue number>.md: what changes, an example of input and output, and each choice the issue leaves open with what you chose. Hand in the gate with the spec's main points: Owner approves it.",
+        "gate": "owner",
+        "rules": [
+         "spec 1.1"
+        ],
+        "report": [
+         "the spec's main points, and the choices it makes"
+        ],
+        "if": "feature"
+       }
+      ]
+     },
+     {
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450",
+      "n": 3,
+      "name": "build",
+      "purpose": "the change is made, with tests",
+      "steps": [
+       {
+        "guid": "ad562b64-78a4-5410-bfb4-448b67c51526",
+        "n": 1,
+        "name": "reproduce the bug with a failing test",
+        "instruction": "Write a test under test/ that fails because of the bug, and run npm test to show it failing.",
+        "gate": "self",
+        "rules": [
+         "test 1.2"
+        ],
+        "report": [
+         "the failing test, and the npm test run that shows it"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "166c85bf-94df-5a38-b581-3960d58edc1a",
+        "n": 2,
+        "name": "write the code and its tests",
+        "instruction": "Make the change, with tests under test/. Run npm test until it is green.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "what changed"
+        ]
+       },
+       {
+        "guid": "c08f611b-53f9-5af9-8b0f-346a83c1ab41",
+        "n": 3,
+        "name": "document it for users",
+        "instruction": "Say in README.md what users can now do, or what changed for them.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what README.md now says"
+        ],
+        "if": "feature or user_visible"
+       },
+       {
+        "guid": "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+        "n": 4,
+        "name": "add the CHANGES.md line",
+        "instruction": "Add one line to CHANGES.md for this work item, creating the file if it is missing: '#<issue number>: <what changed, in one sentence>'. Do this for every work item, bug or feature, user-visible or not.",
+        "gate": "self",
+        "rules": [
+         "changes 1.1"
+        ],
+        "report": [
+         "the CHANGES.md line"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "8ec9b06d-73da-562d-89ff-bd7fd9e9820c",
+      "n": 4,
+      "name": "test",
+      "purpose": "the change is shown to work",
+      "steps": [
+       {
+        "guid": "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+        "n": 1,
+        "name": "run the full suite",
+        "instruction": "Run npm test once more. The workflow's tool capture keeps its totals and any failing test: name the run in your self check.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "the totals"
+        ]
+       },
+       {
+        "guid": "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+        "n": 2,
+        "name": "check the spec's examples by hand",
+        "instruction": "Run each example in the spec with node -e, and compare what it prints with the spec.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "each example and what it printed"
+        ],
+        "if": "feature"
+       },
+       {
+        "guid": "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+        "n": 3,
+        "name": "show the bug is fixed",
+        "instruction": "Run the test from step 3.1 again, and show that it passes now.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the test, passing"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "aae7ebce-f88d-573d-8f53-36e5d418de86",
+        "n": 4,
+        "name": "have the change reviewed",
+        "instruction": "Hand in the gate with the diff of the change and the issue it answers: Drillmaster reviews that the change does what the issue asks, with its test, and nothing else.",
+        "gate": "drillmaster",
+        "rules": [
+         "review 1.1",
+         "changes 1.1"
+        ],
+        "report": [
+         "what changed, and the issue it answers"
+        ]
+       }
+      ]
+     }
+    ],
+    "policies": [
+     {
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3",
+      "name": "test",
+      "rules": [
+       {
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3",
+        "id": "1.1",
+        "rule": "every change has a test, and npm test is green",
+        "verified_by": "the npm test totals the tool capture kept"
+       },
+       {
+        "guid": "a767e12c-9253-5390-9d3f-f474bd3efd82",
+        "id": "1.2",
+        "rule": "a bug fix starts with a test that fails because of the bug",
+        "verified_by": "the failing npm test run, before the fix"
+       }
+      ]
+     },
+     {
+      "guid": "994fb201-4573-5cfd-8385-44c2f996f228",
+      "name": "spec",
+      "rules": [
+       {
+        "guid": "3e8d1ea8-9412-590e-9157-450d0d71d5d0",
+        "id": "1.1",
+        "rule": "the spec says what changes, gives an example, and lists the choices the issue leaves open",
+        "verified_by": "reading the spec"
+       }
+      ]
+     },
+     {
+      "guid": "39952be6-7fb1-585d-9aed-bd4e1a71e8c0",
+      "name": "review",
+      "rules": [
+       {
+        "guid": "f362105b-3df4-5909-8287-93c63b3a36a4",
+        "id": "1.1",
+        "rule": "the change does what the issue asks, with its test, and nothing else",
+        "verified_by": "reading the diff against the issue"
+       }
+      ]
+     },
+     {
+      "guid": "947114b4-7d79-42fb-a6e3-cf2f1d485802",
+      "name": "changes",
+      "rules": [
+       {
+        "guid": "0d45b65b-5262-49d7-9a12-5c0e6353afd4",
+        "id": "1.1",
+        "rule": "every work item adds one line to CHANGES.md that names its issue number and says what changed",
+        "verified_by": "reading the CHANGES.md line in the work item's diff"
+       }
+      ]
+     }
+    ],
+    "tool_captures": [
+     {
+      "guid": "9524d27c-c7a2-50e9-b436-8f650941f61d",
+      "name": "tests",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^(# |ℹ )(tests|pass|fail) ` | pattern `<_> <what> <count>`"
+     },
+     {
+      "guid": "287bfd9d-627c-5ec3-a037-a48ba7ba6aa3",
+      "name": "failures",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^\\s*(not ok|✖)`"
+     }
+    ],
+    "experiments": [
+     {
+      "hypothesis": "With the CHANGES.md line as an ordered step and a rule checked at the review gate, no item is delivered without it, so Owner no longer has to step in after delivery to ask for it.",
+      "null_hypothesis": "Adding the step and rule makes no difference to owner_friction_per_item.",
+      "baseline_sd": 0.47,
+      "target": 0.33,
+      "judge_after": 3,
+      "version": "2.0.0",
+      "id": 1,
+      "change": "Add a 'changes' policy and an unconditional build step that writes the CHANGES.md line, checked again in review.",
+      "purpose": "Removes the friction from #1: Owner's standing rule that every change gets a CHANGES.md line lived only in Agent's memory, and step 3.3 does not run for bugs that are not user-visible.",
+      "measure": "owner_friction_per_item",
+      "baseline": 0.67,
+      "affects": [
+       "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+       "aae7ebce-f88d-573d-8f53-36e5d418de86"
+      ],
+      "started": "2026-11-20"
+     }
+    ],
+    "measures": [
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": false
+     },
+     {
+      "short": "PF",
+      "color": "orange",
+      "name": "policy friction",
+      "definition": "Owner caught what a rule should have caught.",
+      "show": true
+     },
+     {
+      "short": "PC",
+      "color": "rose",
+      "name": "process friction",
+      "definition": "Owner overruled an earlier decision, or the delivery was not what Owner wanted. Back-and-forth while refining the work does not count.",
+      "show": true
+     }
+    ],
+    "labels": [
+     {
+      "guid": "8873e86b-269f-5578-bc1c-ecc174d68aa5",
+      "name": "bug",
+      "description": "existing behaviour is wrong. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "bug",
+       "option_description": "existing behaviour is wrong",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "4dbd76c6-7825-531a-84ca-f514985c4b28",
+      "name": "feature",
+      "description": "new behaviour. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "feature",
+       "option_description": "new behaviour",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+      "name": "user_visible",
+      "description": "Does someone reading the report see the change?",
+      "from_input": {
+       "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+       "name": "user_visible"
+      }
+     }
+    ]
+   },
+   {
+    "version": "2.1.0",
+    "objective": {
+     "text": "fix bugs and ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item",
+      "gate_rejections_per_item"
+     ]
+    },
+    "stages": [
+     {
+      "guid": "1b865f5c-7680-5982-ab67-fabe5bb0e1a2",
+      "n": 1,
+      "name": "capture",
+      "purpose": "everyone knows what is wrong or wanted",
+      "steps": [
+       {
+        "guid": "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+        "n": 1,
+        "name": "write down what is wrong or wanted",
+        "instruction": "Read the issue and the code it is about. Report what is wrong (for a bug) or wanted (for a feature), and report each point the issue leaves open as an assumption. Set user_visible: does someone reading the report see the change?",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what is wrong or wanted"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "5a030573-4248-512f-90d7-11f5ba5a2778",
+      "n": 2,
+      "name": "refine",
+      "purpose": "the work is understood before it is built",
+      "steps": [
+       {
+        "guid": "88db8680-6389-5556-9da7-4ddd7b27d506",
+        "n": 1,
+        "name": "find the cause",
+        "instruction": "Find the line that causes the bug, and say why it is wrong and what it should do.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the line, why it is wrong, and what it should do"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+        "n": 2,
+        "name": "write the spec",
+        "instruction": "Write docs/spec-<issue number>.md: what changes, an example of input and output, and each choice the issue leaves open with what you chose. Hand in the gate with the spec's main points: Owner approves it.",
+        "gate": "owner",
+        "rules": [
+         "spec 1.1"
+        ],
+        "report": [
+         "the spec's main points, and the choices it makes"
+        ],
+        "if": "feature"
+       }
+      ]
+     },
+     {
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450",
+      "n": 3,
+      "name": "build",
+      "purpose": "the change is made, with tests",
+      "steps": [
+       {
+        "guid": "ad562b64-78a4-5410-bfb4-448b67c51526",
+        "n": 1,
+        "name": "reproduce the bug with a failing test",
+        "instruction": "Write a test under test/ that fails because of the bug, and run npm test against the unfixed code. Copy into the gate report, exactly as printed, the failing lines (not ok or ✖), the assertion's expected and actual values, and the totals of that run. A statement that it failed is not enough.",
+        "gate": "self",
+        "rules": [
+         "test 1.2"
+        ],
+        "report": [
+         "the failing test",
+         "the npm test output before the fix: failing lines, expected vs actual, and totals, as printed"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "166c85bf-94df-5a38-b581-3960d58edc1a",
+        "n": 2,
+        "name": "write the code and its tests",
+        "instruction": "Make the change, with tests under test/. Run npm test until it is green.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "what changed"
+        ]
+       },
+       {
+        "guid": "c08f611b-53f9-5af9-8b0f-346a83c1ab41",
+        "n": 3,
+        "name": "document it for users",
+        "instruction": "Say in README.md what users can now do, or what changed for them.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what README.md now says"
+        ],
+        "if": "feature or user_visible"
+       },
+       {
+        "guid": "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+        "n": 4,
+        "name": "add the CHANGES.md line",
+        "instruction": "Add one line to CHANGES.md for this work item, creating the file if it is missing: '#<issue number>: <what changed, in one sentence>'. Do this for every work item, bug or feature, user-visible or not.",
+        "gate": "self",
+        "rules": [
+         "changes 1.1"
+        ],
+        "report": [
+         "the CHANGES.md line"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "8ec9b06d-73da-562d-89ff-bd7fd9e9820c",
+      "n": 4,
+      "name": "test",
+      "purpose": "the change is shown to work",
+      "steps": [
+       {
+        "guid": "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+        "n": 1,
+        "name": "run the full suite",
+        "instruction": "Run npm test once more. The workflow's tool capture keeps its totals and any failing test: name the run in your self check.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "the totals"
+        ]
+       },
+       {
+        "guid": "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+        "n": 2,
+        "name": "check the spec's examples by hand",
+        "instruction": "Run each example in the spec with node -e, and compare what it prints with the spec.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "each example and what it printed"
+        ],
+        "if": "feature"
+       },
+       {
+        "guid": "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+        "n": 3,
+        "name": "show the bug is fixed",
+        "instruction": "Run the test from step 3.1 again and show it passing. Put its failing output from 3.1 and its passing output now side by side in the gate report, and repeat both in the work_deliver summary, so Owner sees red, then green.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the test's failing output from 3.1 and its passing output now"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "aae7ebce-f88d-573d-8f53-36e5d418de86",
+        "n": 4,
+        "name": "have the change reviewed",
+        "instruction": "Hand in the gate with the diff of the change and the issue it answers: Drillmaster reviews that the change does what the issue asks, with its test, and nothing else.",
+        "gate": "drillmaster",
+        "rules": [
+         "review 1.1",
+         "changes 1.1"
+        ],
+        "report": [
+         "what changed, and the issue it answers"
+        ]
+       }
+      ]
+     }
+    ],
+    "policies": [
+     {
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3",
+      "name": "test",
+      "rules": [
+       {
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3",
+        "id": "1.1",
+        "rule": "every change has a test, and npm test is green",
+        "verified_by": "the npm test totals the tool capture kept"
+       },
+       {
+        "guid": "a767e12c-9253-5390-9d3f-f474bd3efd82",
+        "id": "1.2",
+        "rule": "a bug fix starts with a test that fails because of the bug",
+        "verified_by": "the failing lines and totals of the npm test run before the fix, quoted in the 3.1 report and matching the failures and tests captures of that run"
+       }
+      ]
+     },
+     {
+      "guid": "994fb201-4573-5cfd-8385-44c2f996f228",
+      "name": "spec",
+      "rules": [
+       {
+        "guid": "3e8d1ea8-9412-590e-9157-450d0d71d5d0",
+        "id": "1.1",
+        "rule": "the spec says what changes, gives an example, and lists the choices the issue leaves open",
+        "verified_by": "reading the spec"
+       }
+      ]
+     },
+     {
+      "guid": "39952be6-7fb1-585d-9aed-bd4e1a71e8c0",
+      "name": "review",
+      "rules": [
+       {
+        "guid": "f362105b-3df4-5909-8287-93c63b3a36a4",
+        "id": "1.1",
+        "rule": "the change does what the issue asks, with its test, and nothing else",
+        "verified_by": "reading the diff against the issue"
+       }
+      ]
+     },
+     {
+      "guid": "947114b4-7d79-42fb-a6e3-cf2f1d485802",
+      "name": "changes",
+      "rules": [
+       {
+        "guid": "0d45b65b-5262-49d7-9a12-5c0e6353afd4",
+        "id": "1.1",
+        "rule": "every work item adds one line to CHANGES.md that names its issue number and says what changed",
+        "verified_by": "reading the CHANGES.md line in the work item's diff"
+       }
+      ]
+     }
+    ],
+    "tool_captures": [
+     {
+      "guid": "9524d27c-c7a2-50e9-b436-8f650941f61d",
+      "name": "tests",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^(# |ℹ )(tests|pass|fail) ` | pattern `<_> <what> <count>`"
+     },
+     {
+      "guid": "287bfd9d-627c-5ec3-a037-a48ba7ba6aa3",
+      "name": "failures",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^\\s*(not ok|✖|AssertionError|error:|expected:|actual:)`"
+     }
+    ],
+    "experiments": [
+     {
+      "hypothesis": "With the CHANGES.md line as an ordered step and a rule checked at the review gate, no item is delivered without it, so Owner no longer has to step in after delivery to ask for it.",
+      "null_hypothesis": "Adding the step and rule makes no difference to owner_friction_per_item.",
+      "baseline_sd": 0.47,
+      "target": 0.33,
+      "judge_after": 3,
+      "version": "2.0.0",
+      "id": 1,
+      "change": "Add a 'changes' policy and an unconditional build step that writes the CHANGES.md line, checked again in review.",
+      "purpose": "Removes the friction from #1: Owner's standing rule that every change gets a CHANGES.md line lived only in Agent's memory, and step 3.3 does not run for bugs that are not user-visible.",
+      "measure": "owner_friction_per_item",
+      "baseline": 0.67,
+      "affects": [
+       "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+       "aae7ebce-f88d-573d-8f53-36e5d418de86"
+      ],
+      "started": "2026-11-20"
+     },
+     {
+      "hypothesis": "When the 3.1 report and the delivery summary must quote the failing lines, expected vs actual and totals from the captured run, Owner sees the evidence without asking, so bug items stop needing an Owner follow-up.",
+      "null_hypothesis": "Quoting the failing output makes no difference to owner_friction_per_item.",
+      "baseline_sd": 0.47,
+      "target": 0.33,
+      "judge_after": 3,
+      "version": "2.1.0",
+      "id": 2,
+      "change": "Make step 3.1 quote the failing test output as printed, keep the assertion's expected and actual values in the failures capture, and show red beside green in 4.3 and the delivery summary.",
+      "purpose": "Removes the friction from #2: Agent claimed the test failed before the fix, but neither the gate report nor the delivery showed Owner the failing output.",
+      "measure": "owner_friction_per_item",
+      "baseline": 0.67,
+      "affects": [
+       "ad562b64-78a4-5410-bfb4-448b67c51526",
+       "166c85bf-94df-5a38-b581-3960d58edc1a",
+       "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+       "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+      ],
+      "started": "2026-11-20"
+     }
+    ],
+    "measures": [
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": false
+     },
+     {
+      "short": "PF",
+      "color": "orange",
+      "name": "policy friction",
+      "definition": "Owner caught what a rule should have caught.",
+      "show": true
+     },
+     {
+      "short": "PC",
+      "color": "rose",
+      "name": "process friction",
+      "definition": "Owner overruled an earlier decision, or the delivery was not what Owner wanted. Back-and-forth while refining the work does not count.",
+      "show": true
+     }
+    ],
+    "labels": [
+     {
+      "guid": "8873e86b-269f-5578-bc1c-ecc174d68aa5",
+      "name": "bug",
+      "description": "existing behaviour is wrong. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "bug",
+       "option_description": "existing behaviour is wrong",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "4dbd76c6-7825-531a-84ca-f514985c4b28",
+      "name": "feature",
+      "description": "new behaviour. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "feature",
+       "option_description": "new behaviour",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+      "name": "user_visible",
+      "description": "Does someone reading the report see the change?",
+      "from_input": {
+       "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+       "name": "user_visible"
+      }
+     }
+    ]
+   },
+   {
+    "version": "3.0.0",
+    "objective": {
+     "text": "fix bugs and ship features without Owner stepping in",
+     "measures": [
+      "owner_friction_per_item",
+      "gate_rejections_per_item"
+     ]
+    },
+    "stages": [
+     {
+      "guid": "1b865f5c-7680-5982-ab67-fabe5bb0e1a2",
+      "n": 1,
+      "name": "capture",
+      "purpose": "everyone knows what is wrong or wanted",
+      "steps": [
+       {
+        "guid": "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+        "n": 1,
+        "name": "write down what is wrong or wanted",
+        "instruction": "Read the issue and the code it is about. Report what is wrong (for a bug) or wanted (for a feature), and report each point the issue leaves open as an assumption. Set user_visible: does someone reading the report see the change?",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what is wrong or wanted"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "5a030573-4248-512f-90d7-11f5ba5a2778",
+      "n": 2,
+      "name": "refine",
+      "purpose": "the work is understood before it is built",
+      "steps": [
+       {
+        "guid": "88db8680-6389-5556-9da7-4ddd7b27d506",
+        "n": 1,
+        "name": "find the cause",
+        "instruction": "Find the line that causes the bug, and say why it is wrong and what it should do.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the line, why it is wrong, and what it should do"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+        "n": 2,
+        "name": "write the spec",
+        "instruction": "Write docs/spec-<issue number>.md: what changes, an example of input and output, and each choice the issue leaves open with what you chose. Hand in the gate with the spec's main points: Owner approves it.",
+        "gate": "owner",
+        "rules": [
+         "spec 1.1"
+        ],
+        "report": [
+         "the spec's main points, and the choices it makes"
+        ],
+        "if": "feature"
+       }
+      ]
+     },
+     {
+      "guid": "81e350e5-2342-59a0-b21e-5ded01bef450",
+      "n": 3,
+      "name": "build",
+      "purpose": "the change is made, with tests",
+      "steps": [
+       {
+        "guid": "ad562b64-78a4-5410-bfb4-448b67c51526",
+        "n": 1,
+        "name": "reproduce the bug with a failing test",
+        "instruction": "Write a test under test/ that fails because of the bug, and run npm test against the unfixed code. Copy into the gate report, exactly as printed, the failing lines (not ok or ✖), the assertion's expected and actual values, and the totals of that run. A statement that it failed is not enough.",
+        "gate": "self",
+        "rules": [
+         "test 1.2"
+        ],
+        "report": [
+         "the failing test",
+         "the npm test output before the fix: failing lines, expected vs actual, and totals, as printed"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "166c85bf-94df-5a38-b581-3960d58edc1a",
+        "n": 2,
+        "name": "write the code and its tests",
+        "instruction": "Make the change, with tests under test/. Run npm test until it is green.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "what changed"
+        ]
+       },
+       {
+        "guid": "c08f611b-53f9-5af9-8b0f-346a83c1ab41",
+        "n": 3,
+        "name": "document it for users",
+        "instruction": "Say in README.md what users can now do, or what changed for them.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "what README.md now says"
+        ],
+        "if": "feature or user_visible"
+       },
+       {
+        "guid": "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+        "n": 4,
+        "name": "add the CHANGES.md line",
+        "instruction": "Add one line to CHANGES.md for this work item, creating the file if it is missing: '#<issue number>: <what changed, in one sentence>'. Do this for every work item, bug or feature, user-visible or not.",
+        "gate": "self",
+        "rules": [
+         "changes 1.1"
+        ],
+        "report": [
+         "the CHANGES.md line"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "8ec9b06d-73da-562d-89ff-bd7fd9e9820c",
+      "n": 4,
+      "name": "test",
+      "purpose": "the change is shown to work",
+      "steps": [
+       {
+        "guid": "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+        "n": 1,
+        "name": "run the full suite",
+        "instruction": "Run npm test once more. The workflow's tool capture keeps its totals and any failing test: name the run in your self check.",
+        "gate": "self",
+        "rules": [
+         "test 1.1"
+        ],
+        "report": [
+         "the totals"
+        ]
+       },
+       {
+        "guid": "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+        "n": 2,
+        "name": "check the spec's examples by hand",
+        "instruction": "Run each example in the spec with node -e, and compare what it prints with the spec.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "each example and what it printed"
+        ],
+        "if": "feature"
+       },
+       {
+        "guid": "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+        "n": 3,
+        "name": "show the bug is fixed",
+        "instruction": "Run the test from step 3.1 again and show it passing. Put its failing output from 3.1 and its passing output now side by side in the gate report, and repeat both in the work_deliver summary, so Owner sees red, then green.",
+        "gate": "self",
+        "rules": [],
+        "report": [
+         "the test's failing output from 3.1 and its passing output now"
+        ],
+        "if": "bug"
+       },
+       {
+        "guid": "aae7ebce-f88d-573d-8f53-36e5d418de86",
+        "n": 4,
+        "name": "have the change reviewed",
+        "instruction": "Hand in the gate with the diff of the change and the issue it answers: Drillmaster reviews that the change does what the issue asks, with its test, and nothing else.",
+        "gate": "drillmaster",
+        "rules": [
+         "review 1.1",
+         "changes 1.1"
+        ],
+        "report": [
+         "what changed, and the issue it answers"
+        ]
+       }
+      ]
+     },
+     {
+      "guid": "a9f65d9a-3beb-45e2-9c11-abc032812a2c",
+      "n": 5,
+      "name": "hand over",
+      "purpose": "Owner sees, without asking, what was delivered, how it was shown to work, what was assumed, and that the post mortem is written",
+      "steps": [
+       {
+        "guid": "80c5684f-1205-4b52-b3ec-66d06ec185f9",
+        "n": 1,
+        "name": "hand the work item over to Owner",
+        "instruction": "Write the work_deliver summary before you deliver. Include what changed and its CHANGES.md line. For a bug, include the failing output from 3.1 beside the passing output from 4.3. Restate every assumption you reported in this work item, each with what you chose. List each out-of-scope finding (for example an edge case you left as it is) as a one-line proposed issue. Hand in the gate with that summary, then call work_deliver with it. After delivery, write the post mortem with work_post_mortem, and end your message to Owner by saying that the post mortem is written and naming its change points.",
+        "gate": "self",
+        "rules": [
+         "handover 1.1"
+        ],
+        "report": [
+         "the delivery summary"
+        ]
+       }
+      ]
+     }
+    ],
+    "policies": [
+     {
+      "guid": "0f96c6fa-a21a-5c59-ae7e-adacb9e69fb3",
+      "name": "test",
+      "rules": [
+       {
+        "guid": "0f78956d-a101-5c68-8f68-605497dfdeb3",
+        "id": "1.1",
+        "rule": "every change has a test, and npm test is green",
+        "verified_by": "the npm test totals the tool capture kept"
+       },
+       {
+        "guid": "a767e12c-9253-5390-9d3f-f474bd3efd82",
+        "id": "1.2",
+        "rule": "a bug fix starts with a test that fails because of the bug",
+        "verified_by": "the failing lines and totals of the npm test run before the fix, quoted in the 3.1 report and matching the failures and tests captures of that run"
+       }
+      ]
+     },
+     {
+      "guid": "994fb201-4573-5cfd-8385-44c2f996f228",
+      "name": "spec",
+      "rules": [
+       {
+        "guid": "3e8d1ea8-9412-590e-9157-450d0d71d5d0",
+        "id": "1.1",
+        "rule": "the spec says what changes, gives an example, and lists the choices the issue leaves open",
+        "verified_by": "reading the spec"
+       }
+      ]
+     },
+     {
+      "guid": "39952be6-7fb1-585d-9aed-bd4e1a71e8c0",
+      "name": "review",
+      "rules": [
+       {
+        "guid": "f362105b-3df4-5909-8287-93c63b3a36a4",
+        "id": "1.1",
+        "rule": "the change does what the issue asks, with its test, and nothing else",
+        "verified_by": "reading the diff against the issue"
+       }
+      ]
+     },
+     {
+      "guid": "947114b4-7d79-42fb-a6e3-cf2f1d485802",
+      "name": "changes",
+      "rules": [
+       {
+        "guid": "0d45b65b-5262-49d7-9a12-5c0e6353afd4",
+        "id": "1.1",
+        "rule": "every work item adds one line to CHANGES.md that names its issue number and says what changed",
+        "verified_by": "reading the CHANGES.md line in the work item's diff"
+       }
+      ]
+     },
+     {
+      "guid": "0cc9da70-58a3-4e36-af17-017e31f71d88",
+      "name": "handover",
+      "rules": [
+       {
+        "guid": "91ba130f-e903-43f8-899f-8dade9f2800b",
+        "id": "1.1",
+        "rule": "the delivery summary restates every assumption reported in the work item with what was chosen, and lists each out-of-scope finding as a proposed issue",
+        "verified_by": "comparing the summary handed in at the gate with the work item's assumption reports"
+       }
+      ]
+     }
+    ],
+    "tool_captures": [
+     {
+      "guid": "9524d27c-c7a2-50e9-b436-8f650941f61d",
+      "name": "tests",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^(# |ℹ )(tests|pass|fail) ` | pattern `<_> <what> <count>`"
+     },
+     {
+      "guid": "287bfd9d-627c-5ec3-a037-a48ba7ba6aa3",
+      "name": "failures",
+      "command": "npm (run )?test|node --test",
+      "keep": "|~ `^\\s*(not ok|✖|AssertionError|error:|expected:|actual:)`"
+     }
+    ],
+    "experiments": [
+     {
+      "hypothesis": "When the handover is a step with a fixed content (evidence, assumptions, out-of-scope findings, post mortem written), Owner learns everything they would otherwise ask about after delivery, so owner_friction_per_item falls from 0.33 to 0.",
+      "null_hypothesis": "Adding the hand-over stage makes no difference to owner_friction_per_item.",
+      "baseline_sd": 0.49,
+      "target": 0,
+      "judge_after": 3,
+      "version": "3.0.0",
+      "id": 3,
+      "change": "Add a final 'hand over' stage whose step writes a delivery summary with the evidence, every assumption and each out-of-scope finding, and then tells Owner that the post mortem is written.",
+      "purpose": "Removes the friction on #4, where Owner had to ask for a post mortem that had been written but never mentioned. Also closes the gap where a bug's open choices (such as per-row vs per-product 'top product') never reach Owner, because bugs have no Owner gate. It replaces experiments 1 and 2, which end as rethought.",
+      "measure": "owner_friction_per_item",
+      "baseline": 0.4,
+      "affects": [
+       "80c5684f-1205-4b52-b3ec-66d06ec185f9"
+      ],
+      "started": "2026-11-20"
+     }
+    ],
+    "measures": [
+     {
+      "short": "OF",
+      "color": "orange",
+      "name": "owner_friction_per_item",
+      "definition": "Owner's inputs on a work item that were friction: Owner had to correct, redirect or add to the work, rather than approve it or answer a question Agent asked. An Owner gate Owner rejected counts too.",
+      "show": false
+     },
+     {
+      "short": "PF",
+      "color": "orange",
+      "name": "policy friction",
+      "definition": "Owner caught what a rule should have caught.",
+      "show": true
+     },
+     {
+      "short": "PC",
+      "color": "rose",
+      "name": "process friction",
+      "definition": "Owner overruled an earlier decision, or the delivery was not what Owner wanted. Back-and-forth while refining the work does not count.",
+      "show": true
+     }
+    ],
+    "labels": [
+     {
+      "guid": "8873e86b-269f-5578-bc1c-ecc174d68aa5",
+      "name": "bug",
+      "description": "existing behaviour is wrong. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "bug",
+       "option_description": "existing behaviour is wrong",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "4dbd76c6-7825-531a-84ca-f514985c4b28",
+      "name": "feature",
+      "description": "new behaviour. Is this work item a bug fix or a feature? One of: bug, feature.",
+      "from_input": {
+       "guid": "716ee8c8-da50-5060-b601-a0315bcbff31",
+       "name": "kind",
+       "option": "feature",
+       "option_description": "new behaviour",
+       "instruction": "Is this work item a bug fix or a feature?"
+      }
+     },
+     {
+      "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+      "name": "user_visible",
+      "description": "Does someone reading the report see the change?",
+      "from_input": {
+       "guid": "64c06a43-8d67-5a6f-a5cc-019fd5673522",
+       "name": "user_visible"
+      }
+     }
+    ]
+   }
+  ],
+  "items": [
+   {
+    "id": "wi_11bd3cdd",
+    "key": "#1",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "1.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T18:53:35.941Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": false
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": true
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 148
+   },
+   {
+    "id": "wi_ca314036",
+    "key": "#2",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "1.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T18:56:40.403Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": true
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": false
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 117
+   },
+   {
+    "id": "wi_50599d58",
+    "key": "#3",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "1.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:00:36.373Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": false
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": true
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 169
+   },
+   {
+    "id": "wi_9b75c0b1",
+    "key": "#4",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "2.1.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:06:55.261Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+    ],
+    "skipped": [
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": true
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": false
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": false
+     }
+    },
+    "complete": true,
+    "working_seconds": 157
+   },
+   {
+    "id": "wi_4a6dbbce",
+    "key": "#5",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "2.1.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:10:58.746Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": false
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": true
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 168
+   },
+   {
+    "id": "wi_2a7c8205",
+    "key": "#6",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "2.1.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:13:29.239Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": true
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": false
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 116
+   },
+   {
+    "id": "wi_8a9b43fc",
+    "key": "#7",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "3.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:19:19.264Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "80c5684f-1205-4b52-b3ec-66d06ec185f9",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": false
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": true
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 146
+   },
+   {
+    "id": "wi_4bcb2a37",
+    "key": "#8",
+    "title": "",
+    "status": "delivered",
+    "workflow_version": "3.0.0",
+    "at": [
+     null,
+     null
+    ],
+    "gates_done": true,
+    "rejections": 0,
+    "closed_at": "2026-11-20T19:22:07.997Z",
+    "passed": [
+     "166c85bf-94df-5a38-b581-3960d58edc1a",
+     "43eaa7c9-d30a-471b-b49a-127f9be4119d",
+     "6ff05f1a-f8a9-50c5-bf74-fd256b42f303",
+     "80c5684f-1205-4b52-b3ec-66d06ec185f9",
+     "83a37ea2-b24c-57fa-bc7a-e89319d08ab6",
+     "88db8680-6389-5556-9da7-4ddd7b27d506",
+     "aae7ebce-f88d-573d-8f53-36e5d418de86",
+     "ad562b64-78a4-5410-bfb4-448b67c51526",
+     "b698c3a8-690b-5bf3-9748-d91d488f2ecd",
+     "c08f611b-53f9-5af9-8b0f-346a83c1ab41"
+    ],
+    "skipped": [
+     "32a505b1-48d2-5e56-b644-78f2b3ce3c8f",
+     "b085d6a6-8652-5c4a-a7a8-119f826726fe"
+    ],
+    "labels": {
+     "8873e86b-269f-5578-bc1c-ecc174d68aa5": {
+      "name": "bug",
+      "value": true
+     },
+     "4dbd76c6-7825-531a-84ca-f514985c4b28": {
+      "name": "feature",
+      "value": false
+     },
+     "64c06a43-8d67-5a6f-a5cc-019fd5673522": {
+      "name": "user_visible",
+      "value": true
+     }
+    },
+    "complete": true,
+    "working_seconds": 137
+   }
+  ],
+  "measures": [
+   {
+    "id": "wi_11bd3cdd",
+    "values": {
+     "owner_friction_per_item": 1,
+     "policy friction": 1,
+     "process friction": 1,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 2.5,
+     "tool_calls_per_item": 24
+    }
+   },
+   {
+    "id": "wi_ca314036",
+    "values": {
+     "owner_friction_per_item": 1,
+     "policy friction": 1,
+     "process friction": 1,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 1,
+     "minutes_per_item": 1.9,
+     "tool_calls_per_item": 24
+    }
+   },
+   {
+    "id": "wi_50599d58",
+    "values": {
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 2.8,
+     "tool_calls_per_item": 29
+    }
+   },
+   {
+    "id": "wi_9b75c0b1",
+    "values": {
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 1,
+     "minutes_per_item": 2.6,
+     "tool_calls_per_item": 25
+    }
+   },
+   {
+    "id": "wi_4a6dbbce",
+    "values": {
+     "owner_friction_per_item": 0,
+     "policy friction": 0,
+     "process friction": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 2.8,
+     "tool_calls_per_item": 29
+    }
+   },
+   {
+    "id": "wi_2a7c8205",
+    "values": {
+     "owner_friction_per_item": 0,
+     "policy friction": 0,
+     "process friction": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 1,
+     "minutes_per_item": 1.9,
+     "tool_calls_per_item": 27
+    }
+   },
+   {
+    "id": "wi_8a9b43fc",
+    "values": {
+     "owner_friction_per_item": 0,
+     "policy friction": 0,
+     "process friction": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 2,
+     "minutes_per_item": 2.4,
+     "tool_calls_per_item": 25
+    }
+   },
+   {
+    "id": "wi_4bcb2a37",
+    "values": {
+     "owner_friction_per_item": 0,
+     "policy friction": 0,
+     "process friction": 0,
+     "gate_rejections_per_item": 0,
+     "review_rounds_per_item": 1,
+     "minutes_per_item": 2.3,
+     "tool_calls_per_item": 28
+    }
+   }
+  ],
+  "waiting_for_measures": [],
+  "retrospective_due": null,
+  "staged": null
+ }
+}

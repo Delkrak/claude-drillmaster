@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, MeasureJudgement } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
 import { itemsWaitingForMeasures } from '../../src/core/judgedMeasures.js'
 import { marksOf } from '../../src/core/marks.js'
@@ -18,7 +19,7 @@ let clock = 0
 const event = (fields: Record<string, unknown>) => ({ id: `e${clock}`, at: at(clock++), ...fields }) as DrillmasterEvent
 
 function deliveredItem(workItemId: string, deliveredBy: string, measured?: MeasureJudgement[], judgedBy: 'post mortem' | 'measures_judged' = 'post mortem') {
-  return [
+  return convertLog([
     event({ type: 'work_item_started', work_item_id: workItemId, issue: `#${workItemId}`, workflow_version: '3.0.0', token_hash: workItemId, stage: 1, step: 1 }),
     event({ type: 'session_bound', session_id: `s-${workItemId}`, work_item_id: workItemId }),
     event({ type: 'work_trace', session_id: `s-${workItemId}`, work_item_id: workItemId, stage: 1, step: 1, hook: 'UserPromptSubmit', prompt: 'you forgot the tests' }),
@@ -27,7 +28,7 @@ function deliveredItem(workItemId: string, deliveredBy: string, measured?: Measu
     ...(measured
       ? [judgedBy === 'post mortem' ? event({ type: 'post_mortem_written', work_item_id: workItemId, author: 'drillmaster', keep: [], change: [], experiment_reflections: [], measured }) : event({ type: 'measures_judged', work_item_id: workItemId, measured })]
       : []),
-  ]
+  ])
 }
 
 describe("Drillmaster's one call judges the workflow's measures (issue #66)", () => {
@@ -99,7 +100,7 @@ describe('a workflow version\'s scoreboard', () => {
       { measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'the test rule should have caught the missing tests' }] },
       { measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'Owner wanted a button, not a file' }] },
     ]
-    const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', measured, 'measures_judged')]
+    const events = convertLog([event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0', measured, 'measures_judged')])
     const lines = scoreboardLines(scoreboardOf(events, workflow.version)!).join('\n')
     expect(lines).toContain('- policy friction: 1, 1 items so far')
     expect(lines).toContain('- process friction: 1, 1 items so far')
@@ -141,7 +142,7 @@ describe('the delivered work items waiting for their measures', () => {
 
   it('counts nothing an old Drillmaster judged later, in the values, the marks and the scoreboard (round 31 D41)', () => {
     const delivered = deliveredItem('wi_1', '0.4.0', [{ measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'at delivery' }] }])
-    const late = event({
+    const late = convertLog([event({
       type: 'late_measures_judged',
       work_item_id: 'wi_1',
       through: delivered.at(-1)!.id,
@@ -149,7 +150,7 @@ describe('the delivered work items waiting for their measures', () => {
         { measure: 'policy friction', occurrences: [{ step_guid: testsStep!.guid, events: [], why: 'again, later' }] },
         { measure: 'process friction', occurrences: [{ step_guid: null, events: [], why: 'not what Owner wanted' }] },
       ],
-    })
+    })])[0]!
     const events = [init(), ...delivered, late]
     expect(measureDeliveredItems(events)[0]!.values['policy friction']).toBe(1)
     expect(measureDeliveredItems(events)[0]!.values['process friction'] ?? 0).toBe(0)

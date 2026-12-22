@@ -12,7 +12,7 @@ import { literalsOf, sourceFiles } from '../sourceLiterals.js'
 /** The only file that may name the tools of before 0.15: the old-name map, from which the trace readers' patterns are built. */
 const OLD_TOOL_FILES = new Set(['core/toolNames.ts'])
 /** The only files that may write the condition operators of before labels: they read old conditions, or refuse them. */
-const OLD_OPERATOR_FILES = new Set(['core/legacy/oldConditions.ts', 'core/legacy/conditionLabels.ts', 'core/conditions.ts'])
+const OLD_OPERATOR_FILES = new Set(['core/deprecated/oldConditions.ts', 'core/deprecated/conditionLabels.ts', 'core/conditions.ts'])
 
 /**
  * Where these operators are no condition: LogQL's, which a tool capture's pipeline is written in,

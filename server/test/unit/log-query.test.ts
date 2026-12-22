@@ -4,7 +4,7 @@ import type { DrillmasterEvent } from '../../src/core/events.js'
 import { ANSWER_LIMIT, queryLog, QueryRefused, type LogQuery } from '../../src/core/logQuery.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { ownerInputsOf } from '../../src/core/ownerInputs.js'
-import { RECORD_KINDS } from '../../src/core/records.js'
+import { NAMED_ONLY_KINDS, RECORD_KINDS } from '../../src/core/records.js'
 import { foldState, type ProjectState } from '../../src/core/state.js'
 import { fullLog, type FullLog } from '../fixtures/fullLog.js'
 
@@ -70,7 +70,7 @@ describe('filters', () => {
       const { records } = walk({ retro: id, limit: 200 })
       expect(records.length).toBeGreaterThan(0)
       expect(records.every((record) => record.at > before && record.at <= retroAt(id))).toBe(true)
-      const all = walk({ kinds: RECORD_KINDS.filter((kind) => kind !== 'tool_call' && kind !== 'tokens'), limit: 200 }).records
+      const all = walk({ kinds: RECORD_KINDS.filter((kind) => !NAMED_ONLY_KINDS.includes(kind)), limit: 200 }).records
       expect(records.length).toBe(all.filter((record) => record.at > before && record.at <= retroAt(id)).length)
     }
   })

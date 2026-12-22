@@ -4,8 +4,9 @@ import { Drillmaster, TOOLS } from '../../src/app.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { pendingOwnerQuestions, wordsKeyOf } from '../../src/core/questions.js'
 import { lastMoveOf } from '../../src/core/work.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
-import { KEEPER_EVENTS } from '../fixtures/keeperShaped.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
+import { KEEPER_WRITTEN } from '../fixtures/keeperShaped.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helpers.js'
 
 // Issue #46: agents find work items and the parts of the workflow, and read any work item's status.
@@ -65,7 +66,7 @@ describe('work_item_find, as a tool', () => {
   it('finds the work items of a Keeper-shaped project: old keys, old titles, a delivered item without a post mortem', async () => {
     const ports = testPorts()
     const dir = '/projects/keeper-find'
-    for (const event of KEEPER_EVENTS) await ports.store.append(folderKey(dir), event)
+    for (const event of KEEPER_WRITTEN) await ports.store.append(folderKey(dir), event)
     const app = new Drillmaster(ports)
     const find = async (args: Record<string, unknown>) => (await app.callTool(dir, 'work_item_find', args)).structuredContent as { items: Row[]; not_shown: Record<string, number> }
     expect((await find({ keys: ['#118'] })).items.map((row) => row.work_item_id)).toEqual(['wi_gh118'])

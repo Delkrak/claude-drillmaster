@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
-import { migrateWorkflow } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { seedWorkflow, testPorts, WORKFLOW_DM } from '../helpers.js'
 
 const DIR = '/projects/tool-capture'

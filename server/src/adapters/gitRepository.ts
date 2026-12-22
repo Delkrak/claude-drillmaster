@@ -90,6 +90,12 @@ interface GitRun {
   allowFailure?: boolean
 }
 
+/** Which other files go on top of the remote's branch, and which of the remote's go. */
+interface OnTopOptions {
+  addOnly?: (filePath: string) => boolean
+  stale?: (filePath: string) => boolean
+}
+
 /**
  * A Drillmaster repository, written through its own bare clone with git plumbing: any number of
  * branches are written side by side, and nothing is ever checked out.
@@ -296,31 +302,40 @@ export class GitRepository {
    * are laid on top of the remote's branch and pushed again: writers never share an event file, so
    * this never conflicts. Files `addOnly` matches (version files, which writers share) are added
    * only where the remote lacks them; the remote's files that `stale` matches and this branch no
-   * longer has are deleted.
+   * longer has are deleted. `afterFetch` runs once the remote's branch is fetched again, before
+   * anything is laid on it: what it throws stops the push.
    */
-  async push(branch: string, ownsFile: (filePath: string) => boolean, { addOnly, stale }: { addOnly?: (filePath: string) => boolean; stale?: (filePath: string) => boolean } = {}) {
+  async push(branch: string, ownsFile: (filePath: string) => boolean, { afterFetch, ...onTop }: OnTopOptions & { afterFetch?: () => Promise<void> } = {}) {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++) {
       const pushed = await this.git({ args: ['push', '--quiet', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true })
       if (pushed.ok) return
       const fetched = await this.git({ args: ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], allowFailure: true })
-      const remoteTip = fetched.ok ? await this.tip(`refs/remotes/origin/${branch}`) : null
-      const localTip = await this.tip(`refs/heads/${branch}`)
-      if (!remoteTip || !localTip) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`)
-      const local = await this.filesUnder(localTip)
-      const localPaths = new Set(local.map((file) => file.path))
-      const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file) => file.path))
-      const ours = local.filter((file) => ownsFile(file.path) || (addOnly?.(file.path) && !remotePaths.has(file.path)))
-      const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : []
-      const tree = await this.buildTree(remoteTip, ours, removed)
-      if (tree === (await this.treeOf(remoteTip))) {
-        // Nothing of this writer's is missing there: no empty commit on top (issue #68).
-        await this.git({ args: ['update-ref', `refs/heads/${branch}`, remoteTip] })
-        return
-      }
-      const commit = (await this.git({ args: ['commit-tree', tree, '-p', remoteTip, '-m', `Drillmaster: ${branch} on top of the remote`] })).stdout.trim()
-      await this.git({ args: ['update-ref', `refs/heads/${branch}`, commit] })
+      if (!fetched.ok || !(await this.tip(`refs/remotes/origin/${branch}`)) || !(await this.tip(`refs/heads/${branch}`))) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`)
+      await afterFetch?.()
+      if (!(await this.layOnTop(branch, ownsFile, onTop))) return
     }
     throw new GitError(`Could not push ${branch} after ${PUSH_ATTEMPTS} attempts.`)
+  }
+
+  /**
+   * Makes the local branch the fetched remote one with this writer's own files on top, as `push`
+   * says, and pushes nothing. False when the remote has them all: the local branch is then the remote's.
+   */
+  async layOnTop(branch: string, ownsFile: (filePath: string) => boolean, { addOnly, stale }: OnTopOptions = {}): Promise<boolean> {
+    const remoteTip = await this.tip(`refs/remotes/origin/${branch}`)
+    const localTip = await this.tip(`refs/heads/${branch}`)
+    if (!remoteTip || !localTip) throw new GitError(`There is no fetched and local ${branch} to bring together.`)
+    const local = await this.filesUnder(localTip)
+    const localPaths = new Set(local.map((file) => file.path))
+    const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file) => file.path))
+    const ours = local.filter((file) => ownsFile(file.path) || (addOnly?.(file.path) && !remotePaths.has(file.path)))
+    const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : []
+    const tree = await this.buildTree(remoteTip, ours, removed)
+    // Nothing of this writer's is missing there: no empty commit on top (issue #68).
+    const missing = tree !== (await this.treeOf(remoteTip))
+    const commit = missing ? (await this.git({ args: ['commit-tree', tree, '-p', remoteTip, '-m', `Drillmaster: ${branch} on top of the remote`] })).stdout.trim() : remoteTip
+    await this.git({ args: ['update-ref', `refs/heads/${branch}`, commit] })
+    return missing
   }
 
   async deleteBranch(branch: string) {

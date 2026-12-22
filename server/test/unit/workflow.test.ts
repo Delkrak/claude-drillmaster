@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { bumpVersion, compareVersions, findRule, migrateWorkflow, WorkflowDocument, workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { bumpVersion, compareVersions, findRule, WorkflowDocument, workflowZero } from '../../src/core/workflow.js'
 import { OBJECTIVE, WORKFLOW_2 } from '../helpers.js'
 
 describe('workflow document', () => {

@@ -46,7 +46,7 @@ export async function upgradeInSession(projectDir: string, env: NodeJS.ProcessEn
         move.published
           ? 'What Drillmaster kept on this machine while the pin was behind is now in the Drillmaster repository.'
           : 'What Drillmaster kept on this machine while the pin was behind could not be pushed yet; it tries again at the next stage end.',
-        'Sessions and machines still on an older plugin can no longer serve this project: update the plugin there (Drillmaster README, "Upgrading").',
+        'Next, update the plugin on each other machine and in each worktree with its own install (Drillmaster README, "Upgrading"): until then Drillmaster takes no work there. Events stored there wait, and are published after the update.',
       ].join(' '),
     }
   } catch (error) {

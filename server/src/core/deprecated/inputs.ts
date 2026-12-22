@@ -1,11 +1,9 @@
 /**
  * Work item labels (issue #39) from the inputs Drillmaster had before them. A yes/no input becomes
- * the label of its name; any other input one label per option. Old data is converted where it is
- * read, never rewritten: a workflow document in `migrateWorkflow`, an `input_set` in the fold, a
- * staged op in `applyWorkflowOps`.
+ * the label of its name; any other input one label per option.
  */
-import { CONDITION_KEYWORDS, LABEL_NAME } from './conditions.js'
-import { guidFromSeed } from './refs.js'
+import { CONDITION_KEYWORDS, LABEL_NAME } from '../conditions.js'
+import { guidFromSeed } from '../refs.js'
 
 /** An input as Drillmaster 0.14 and earlier defined it; where it was set (`set_at`) and by whom (`by`) are dropped. */
 export interface OldInput {
@@ -17,7 +15,7 @@ export interface OldInput {
 
 /**
  * The input a label was made from, and for an option's label that option with its description
- * and the input's instruction, so an input op written before labels can rebuild the description.
+ * and the input's instruction.
  */
 export interface LabelOrigin {
   guid: string
@@ -86,9 +84,4 @@ export function labelsOfInputs(inputs: readonly OldInput[], earlier: readonly { 
       return { guid: optionLabelGuid(input.guid, option.value), name, description: optionLabelDescription(option.description, input.instruction, values), from_input: origin }
     })
   })
-}
-
-/** What an old `input_set` reports: every label made from that input (`kind: bug` is bug true, feature false). */
-export function labelsOfInputSet(labels: readonly LabelLike[], input: string, value: string): { guid: string; name: string; value: boolean }[] {
-  return labels.flatMap((label) => (label.from_input?.name === input ? [{ guid: label.guid, name: label.name, value: label.from_input.option === undefined ? value === 'yes' : label.from_input.option === value }] : []))
 }

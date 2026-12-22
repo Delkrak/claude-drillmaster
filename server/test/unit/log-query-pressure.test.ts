@@ -137,7 +137,7 @@ describe('D26: a filter no asked kind carries is refused', () => {
     }
     for (const record of records) if (record.step) expect(STEP_KINDS, record.kind).toContain(record.kind)
     expect(RECORD_KINDS.filter((kind) => !STEP_KINDS.includes(kind)).sort()).toEqual(
-      ['item_resumed', 'item_edited', 'item_update_told', 'item_delivered', 'take_up_refused', 'post_mortem', 'measures_judged', 'workflow_version', 'change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered', 'session', 'retrospective', 'complaint'].sort(),
+      ['item_resumed', 'item_edited', 'item_update_told', 'item_delivered', 'take_up_refused', 'post_mortem', 'measures_judged', 'workflow_version', 'change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered', 'session', 'retrospective', 'complaint', 'deprecated'].sort(),
     )
   })
 })
@@ -259,12 +259,12 @@ describe('D32: a text search says where it matched', () => {
 })
 
 describe('D33: who decided', () => {
-  it('by: condition gives only skips by condition; by: owner gives verdicts, skips and inputs', () => {
+  it('by: condition gives only skips by condition; by: owner gives verdicts and skips', () => {
     const condition = run({ by: ['condition'] }).records
     expect(condition.length).toBeGreaterThan(0)
     expect(condition.every((record) => record.kind === 'skip_decided' && record.by === 'condition')).toBe(true)
     const owner = run({ by: ['owner'] }).records
-    expect(new Set(owner.map((record) => record.kind))).toEqual(new Set(['gate_verdict', 'skip_decided', 'input_set']))
+    expect(new Set(owner.map((record) => record.kind))).toEqual(new Set(['gate_verdict', 'skip_decided']))
     expect(owner.every((record) => record.by === 'owner')).toBe(true)
   })
 
@@ -277,9 +277,9 @@ describe('D33: who decided', () => {
     expect(refusal({ kinds: ['gate_verdict', 'skip_decided'], by: ['condition'], limit: 1, next: first.next })).toMatch(/cursor|next/i)
   })
 
-  it('count_by "by" alone counts verdicts, skip decisions and inputs; asked skips count requests under "no by"', () => {
+  it('count_by "by" alone counts verdicts and skip decisions; asked skips count requests under "no by"', () => {
     const answer = run({ view: 'counts', count_by: 'by' })
-    expect(answer.total).toBe(run({ kinds: ['gate_verdict', 'skip_decided', 'input_set'], view: 'counts', count_by: 'kind' }).total)
+    expect(answer.total).toBe(run({ kinds: ['gate_verdict', 'skip_decided'], view: 'counts', count_by: 'kind' }).total)
     expect(run({ kinds: ['skip'], view: 'counts', count_by: 'by' }).rows!.find((row) => row.by === 'no by')?.count).toBeGreaterThan(0)
   })
 })
