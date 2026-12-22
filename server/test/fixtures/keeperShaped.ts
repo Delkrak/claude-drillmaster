@@ -2,9 +2,12 @@
  * A history shaped like Keeper's (a project on Linear keys such as KEE-12), as Drillmaster 0.14
  * wrote it: items started by `issue` alone, `ui` and `build` yes/no inputs with conditions on them,
  * an option input, old tool names in the traces. Round 17 (issue #39) must read it unchanged.
+ * `KEEPER_WRITTEN` is the log as it was written, `KEEPER_EVENTS` the same log as it is read (round 34).
  */
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { OBJECTIVE } from '../helpers.js'
 
 /** The workflow as 0.14 stored it, with inputs. */
@@ -92,7 +95,7 @@ export const KEEPER_ISSUES = {
   wi_back: 'KEE-60',
 } as const
 
-export const KEEPER_EVENTS: DrillmasterEvent[] = [
+export const KEEPER_WRITTEN: DrillmasterEvent[] = [
   event({ type: 'project_initialized', dir: '/keeper', workflow: OLD_KEEPER_WORKFLOW }),
   // KEE-12: open at 2.1, a bug with a screen.
   trace(null, 'work_start', { issue: 'KEE-12', description: 'Login fails' }),
@@ -167,3 +170,5 @@ export const KEEPER_EVENTS: DrillmasterEvent[] = [
     quote: 'add a risk review',
   }),
 ]
+
+export const KEEPER_EVENTS = convertLog(KEEPER_WRITTEN)

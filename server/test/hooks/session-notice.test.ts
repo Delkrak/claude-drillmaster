@@ -74,7 +74,7 @@ describe('the session-start notice about the pin', () => {
     await pin('0.4.0')
     await announce()
     const { output } = await sessionStart()
-    expect(output.systemMessage).toMatch(/serves this project, which is pinned to Drillmaster 0\.4\.0.*writes nothing to the Drillmaster repository.*every worktree and on every machine.*\/drillmaster:upgrade/s)
+    expect(output.systemMessage).toMatch(/takes no work now: the project is pinned to Drillmaster 0\.4\.0.*Owner types \/drillmaster:upgrade.*update the plugin on each other machine.*writes nothing to the Drillmaster repository/s)
     expect(output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project[\s\S]*pinned to Drillmaster 0\.4\.0/)
   })
 
@@ -90,7 +90,7 @@ describe('the session-start notice about the pin', () => {
 })
 
 describe('the pin notice that a slow read kept from the session start', () => {
-  const PIN_NOTICE = /pinned to Drillmaster 0\.4\.0.*writes nothing to the Drillmaster repository.*\/drillmaster:upgrade/s
+  const PIN_NOTICE = /pinned to Drillmaster 0\.4\.0.*\/drillmaster:upgrade.*writes nothing to the Drillmaster repository/s
   const internals = () => app as unknown as { options: { pinReadAtSessionStartMs?: number }; pinByProject: Map<string, unknown>; resolve: (dir: string) => unknown; inRepositoryChain: (project: unknown, change: () => Promise<unknown>) => Promise<unknown> }
   /** The test's server as one just started is: it knows no pin of the project yet; and its wait for the read. */
   async function freshServer({ pinReadAtSessionStartMs }: { pinReadAtSessionStartMs?: number } = {}) {
@@ -127,18 +127,6 @@ describe('the pin notice that a slow read kept from the session start', () => {
     expect(prompt.output.hookSpecificOutput).toMatchObject({ hookEventName: 'UserPromptSubmit', additionalContext: expect.stringMatching(PIN_NOTICE) })
     expect((await runHook('UserPromptSubmit', { sessionId: 's-late' })).output.systemMessage).toBeUndefined()
     expect((await runHook('UserPromptSubmit', { sessionId: 's-other' })).output.systemMessage).toBeUndefined()
-  }, 60_000)
-
-  it('is still given when an import finished after the read and cleared the known pin', async () => {
-    const app = await freshServer({ pinReadAtSessionStartMs: 300 })
-    await pin('0.4.0')
-    const release = holdRepositoryChain(app)
-    await sessionStart({ sessionId: 's-cleared' }).finally(release)
-    await app.idle()
-    // As the start's own import does, or a sync minutes later, when it ends after the read.
-    internals().pinByProject.clear()
-    expect((await runHook('UserPromptSubmit', { sessionId: 's-cleared' })).output.systemMessage).toMatch(PIN_NOTICE)
-    expect((await runHook('UserPromptSubmit', { sessionId: 's-cleared' })).output.systemMessage).toBeUndefined()
   }, 60_000)
 
   it('is given at the session start when the read is in time, and not again at its prompt', async () => {

@@ -108,7 +108,7 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
         reports: item.reports,
         traces: item.traces,
         rejections: item.rejections,
-        post_mortems: item.post_mortems.filter((author) => author === 'agent'),
+        post_mortems: item.post_mortems,
         measures_judged: item.measures_judged,
         added_steps: addedSteps.get(item.work_item_id) ?? 0,
         measures: measuresByItemId.get(item.work_item_id)?.values ?? null,
@@ -137,34 +137,16 @@ function withoutExperiments<T extends object>(workflow: T): Omit<T, 'experiments
   return rest
 }
 
-/**
- * An item's events as its timeline shows them (issue #66): what Drillmaster judged of the measures,
- * also before 0.24 (in its post mortem, or judged late), is one kind of entry, measures_judged; the
- * rest of Drillmaster's old post mortems and the old friction judge show nothing.
- */
-function timelineEvent(event: DrillmasterEvent): DrillmasterEvent[] {
-  if (event.type === 'post_mortem_written' && event.author === 'drillmaster')
-    return event.measured ? [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, ...(event.judged_through ? { judged_through: event.judged_through } : {}) }] : []
-  if (event.type === 'late_measures_judged') return [{ id: event.id, at: event.at, type: 'measures_judged', work_item_id: event.work_item_id, measured: event.measured, judged_through: event.through }]
-  if (event.type === 'owner_inputs_judged' || event.type === 'friction_placed') return []
-  // Agent's experiment reflections went with the experiments (issue #66): the log keeps them, byte for byte, and nothing shows them.
-  if (event.type === 'post_mortem_written' && 'experiment_reflections' in event) {
-    const { experiment_reflections: _reflections, ...shown } = event
-    return [shown]
-  }
-  return [event]
-}
-
 export function workItemView(events: readonly DrillmasterEvent[], workItemId: string) {
   const state = foldState(events)
   const item = state.workItems[workItemId]
   if (!item) return undefined
   const { token_hash: _tokenHash, ...itemWithoutHash } = item
-  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event)).flatMap(timelineEvent).map(withoutSecrets)
+  const timeline = events.filter((event) => 'work_item_id' in event && event.work_item_id === workItemId && !isTokenRecord(event)).map(withoutSecrets)
   const workflow = findVersion(state, item.workflow_version)
   const stepNames = (guids: readonly string[]) => guids.map((guid) => (workflow && refOfGuid(workflow, guid)?.name) ?? guid)
   return {
-    item: { ...itemWithoutHash, post_mortems: item.post_mortems.filter((author) => author === 'agent'), passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
+    item: { ...itemWithoutHash, post_mortems: item.post_mortems, passed_steps: stepNames(item.passed_step_guids), skipped_steps: stepNames(item.skipped_step_guids) },
     workflow: workflow ? withoutExperiments(workflow) : undefined,
     measures: measureDeliveredItems(events).find((measured) => measured.work_item_id === workItemId)?.values ?? null,
     timeline,

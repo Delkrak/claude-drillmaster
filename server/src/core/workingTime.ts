@@ -41,7 +41,7 @@ export interface WorkingTime {
 }
 
 /** Records the session made in the background, or that Owner's words made: never a session's own event (Q9). */
-const BACKGROUND_TYPES: ReadonlySet<string> = new Set(['tokens_used', 'reviewer_used', 'measures_judged', 'late_measures_judged', 'owner_words_judged', 'session_transcript'])
+const BACKGROUND_TYPES: ReadonlySet<string> = new Set(['tokens_used', 'reviewer_used', 'measures_judged', 'owner_words_judged', 'session_transcript'])
 
 const isOwnEventOfItem = (event: DrillmasterEvent, workItemId: string) =>
   'work_item_id' in event && event.work_item_id === workItemId && !BACKGROUND_TYPES.has(event.type) && !('owner_words' in event && event.owner_words)

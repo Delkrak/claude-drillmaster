@@ -48,7 +48,7 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
   const leakedToken =
     /"(?:agent_)?token\\?"\s*:\s*\\?"(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText) || /agent_token:\s*(?!\[redacted\])[A-Za-z0-9_-]{16,}/.test(storedText)
   const decidedInOwnWords = events.some(
-    (event) => ((event.type === 'plan_decided' || event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'chat') || (event.type === 'input_set' && event.owner_words),
+    (event) => (event.type === 'gate_verdict' || event.type === 'step_skip_decided') && event.via === 'chat',
   )
 
   const deliveredMeasures = measureDeliveredItems(events)
@@ -95,7 +95,7 @@ export function checkRun(events: readonly DrillmasterEvent[], facts: RunFacts): 
   // A label added by the last retrospective has had no work item to be reported on.
   const listedLabels = items.flatMap((workItem) => workflowOfWorkItem(state, workItem).labels.map((label) => label.name))
   if (listedLabels.length > 0) {
-    const reported = events.filter((event) => event.type === 'labels_reported' || event.type === 'input_set')
+    const reported = events.filter((event) => event.type === 'labels_reported')
     checks.push({ name: 'work item labels reported', ok: reported.length > 0, detail: `${reported.length} reported; the work items' workflows list ${new Set(listedLabels).size} labels` })
   }
   for (const phased of facts.phasedIssues ?? []) {

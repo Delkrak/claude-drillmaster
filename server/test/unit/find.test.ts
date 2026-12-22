@@ -4,7 +4,8 @@ import { findWorkflowParts, findWorkItems, type WorkItemQuery } from '../../src/
 import { foldState } from '../../src/core/state.js'
 import { Refused } from '../../src/core/work.js'
 import { InvalidReference } from '../../src/core/refs.js'
-import { migrateWorkflow, workflowZero } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { workflowZero } from '../../src/core/workflow.js'
 import { EXPERIMENT_1, OBJECTIVE } from '../helpers.js'
 
 // Issue #46: agents find work items and the parts of the workflow.

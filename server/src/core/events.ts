@@ -109,32 +109,6 @@ export interface PlanExperiment {
   judge_after?: number
 }
 
-/** Drillmaster's plan of the changes Owner agreed after discussing a retrospective's findings. */
-export interface RetrospectivePlanned extends EventEnvelope {
-  type: 'retrospective_planned'
-  retro_id: string
-  /** What Owner agreed, in Owner's words, as Agent passed it on. */
-  agreed: string
-  changes: PlanChange[]
-  experiment: PlanExperiment
-  /** Why the plan's measure could never show an improvement: the plan then applies without an experiment. */
-  experiment_problem?: string
-  dropped: { change: string; error: string }[]
-}
-
-/** Owner approved or declined a retrospective's plan as a whole, in AskUserQuestion. */
-export interface PlanDecided extends EventEnvelope {
-  type: 'plan_decided'
-  retro_id: string
-  plan: number
-  approved: boolean
-  prompt: string
-  via: 'question' | 'chat'
-  comment?: string
-  /** For a decision in chat: the event of Owner's words it rests on. */
-  owner_words?: string
-}
-
 /**
  * 'prompt' is from Drillmaster before 0.3, when a word filter read Owner's chat words; 'chat' is
  * since 0.6, when Drillmaster's judge reads that Owner accepted in Owner's own words.
@@ -270,16 +244,6 @@ export interface StageAskAnswered extends EventEnvelope {
   ask: string
   quote: string
   owner_words?: string
-}
-
-export interface OwnerDecided extends EventEnvelope {
-  type: 'owner_decided'
-  retro_id: string
-  approved: number[]
-  declined: number[]
-  prompt: string
-  via?: DecidedVia
-  comment?: string
 }
 
 export interface OwnerAsked extends EventEnvelope {
@@ -456,8 +420,7 @@ export interface WorkItemEdited extends EventEnvelope {
 
 /**
  * A work item moved to the newest workflow version (round 33, D1): what the writer told Agent. The
- * fold places the item again from the state it has (D4). Before 0.29.0 an item moved at an update
- * step, and the fold took these fields as they are (`legacyUpdated`).
+ * fold places the item again from the state it has (D4).
  */
 export interface WorkItemUpdated extends EventEnvelope {
   type: 'work_item_updated'
@@ -686,26 +649,6 @@ export interface InputAnswer {
   explanation?: string
 }
 
-/** A work item input set before labels, at the start (no step) or at a step; a later one changes it. */
-export interface InputSet extends EventEnvelope {
-  type: 'input_set'
-  work_item_id: string
-  stage: number | null
-  step: number | null
-  step_guid?: string
-  name: string
-  value: string
-  explanation?: string
-  by: 'agent' | 'drillmaster' | 'owner'
-  /** For an input Owner set in chat: the event of Owner's words it rests on. */
-  owner_words?: string
-  /**
-   * When the change makes a step that was skipped by its condition apply: the step the work item
-   * goes back to, and the GUIDs of the done steps before it, which it keeps.
-   */
-  goes_back?: { to: Position & { step_guid?: string }; kept: string[] }
-}
-
 export interface Position {
   stage: number | null
   step: number | null
@@ -807,26 +750,6 @@ export interface Artifact {
   bytes: number
 }
 
-/** The friction judge's verdict on each of Owner's inputs on a work item. Drillmaster 0.3 wrote it. */
-export interface OwnerInputsJudged extends EventEnvelope {
-  type: 'owner_inputs_judged'
-  work_item_id: string
-  inputs: { event: string; friction: boolean; why: string }[]
-}
-
-export interface ComplaintsGrouped extends EventEnvelope {
-  type: 'complaints_grouped'
-  /** Each problem names the complaints it groups by their ids (see drillmasterPage.ts). */
-  groups: { tool: string; summary: string; complaints: string[] }[]
-}
-
-/** Drillmaster 0.3 wrote it. */
-export interface FrictionPlaced extends EventEnvelope {
-  type: 'friction_placed'
-  work_item_id: string
-  inputs: { event: string; step_guid: string | null; why: string }[]
-}
-
 /** Where a judged measure happened on a work item: at a step, or where no step should have caught it. */
 export interface MeasureOccurrence {
   step_guid: string | null
@@ -838,15 +761,6 @@ export interface MeasureOccurrence {
 export interface MeasureJudgement {
   measure: string
   occurrences: MeasureOccurrence[]
-}
-
-/** Drillmaster's judgement of the measures on what happened to a work item after its post mortem, such as Owner's corrections after delivery. */
-export interface LateMeasuresJudged extends EventEnvelope {
-  type: 'late_measures_judged'
-  work_item_id: string
-  /** The last event of the work item it judged. */
-  through: string
-  measured: MeasureJudgement[]
 }
 
 /**
@@ -886,15 +800,9 @@ export interface OwnerCommented extends EventEnvelope {
 export interface PostMortemWritten extends EventEnvelope {
   type: 'post_mortem_written'
   work_item_id: string
-  author: 'agent' | 'drillmaster'
+  author: 'agent'
   keep: Feedback[]
   change: Feedback[]
-  /** Before 0.24: Agent's reflections on experiments, which went in 0.24 (issue #66); read by nothing. */
-  experiment_reflections?: unknown[]
-  /** Drillmaster's judgement of each measure the workflow defines; missing when it could not judge them. */
-  measured?: MeasureJudgement[]
-  /** The last event of the work item the judgement read; what came after is judged later. */
-  judged_through?: string
 }
 
 /**
@@ -906,6 +814,21 @@ export interface OwnerWordsJudged extends EventEnvelope {
   /** undecided_why: why Drillmaster read Owner's words and left the question waiting. */
   judged: { question: string; last_words: string; undecided_why?: string }[]
   error?: string
+}
+
+/**
+ * An event an older Drillmaster wrote that has no current form (round 34, D2). Drillmaster makes it as it reads
+ * the log and never stores it. It changes nothing, and `query_logs` finds it. What it is about sits
+ * in `about`, not where other events have it, so no reader takes it for an event of a work item or
+ * a session.
+ */
+export interface DeprecatedEvent extends EventEnvelope {
+  type: 'deprecated'
+  /** The type it was written with. */
+  was: string
+  about: { work_item_id?: string; session_id?: string; workflow_version?: string }
+  /** The event as it was written. */
+  written: Readonly<Record<string, unknown>>
 }
 
 export type DrillmasterEvent =
@@ -929,7 +852,6 @@ export type DrillmasterEvent =
   | GateSubmitted
   | GateVerdict
   | ReviewFailed
-  | InputSet
   | WorkItemDelivered
   | WorkItemAbandoned
   | WorkItemStopped
@@ -939,16 +861,9 @@ export type DrillmasterEvent =
   | LabelsChecked
   | LabelsNeeded
   | PostMortemWritten
-  | LateMeasuresJudged
   | MeasuresJudged
   | RetrospectiveNoted
-  | OwnerInputsJudged
-  | FrictionPlaced
-  | ComplaintsGrouped
   | RetrospectiveRan
-  | OwnerDecided
-  | RetrospectivePlanned
-  | PlanDecided
   | OwnerAsked
   | OwnerCommented
   | OwnerWordsJudged
@@ -961,8 +876,10 @@ export type DrillmasterEvent =
   | StageAdvised
   | StageAsked
   | StageAskAnswered
+  | DeprecatedEvent
 
-export type NewEvent = DrillmasterEvent extends infer E
+/** An event Drillmaster stores: every one but `deprecated`, which exists in memory only. */
+export type NewEvent = Exclude<DrillmasterEvent, DeprecatedEvent> extends infer E
   ? E extends DrillmasterEvent
     ? Omit<E, 'id' | 'at'>
     : never

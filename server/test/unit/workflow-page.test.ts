@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
-import { legacyMigrateEvent } from '../../src/core/legacy/events.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { workflowPageView, type WorkflowPage } from '../../src/core/workflowPage.js'
 
 const FIXTURE = new URL('../viewer/fixtures/reviewed-run.json', import.meta.url)
-const reviewedRun = () => (JSON.parse(readFileSync(FIXTURE, 'utf8')) as DrillmasterEvent[]).map(legacyMigrateEvent)
+const reviewedRun = () => convertLog(JSON.parse(readFileSync(FIXTURE, 'utf8')) as DrillmasterEvent[])
 /** The moment of the accepted mock, docs/design/workflow.html. */
 const MOCK_MOMENT = '2026-11-20T19:10:16.785Z'
 
@@ -23,7 +24,7 @@ function project(workflow: WorkflowDocument) {
 const start = (workflow: WorkflowDocument, id: string, kind: string) => [
   event({ type: 'work_item_started', work_item_id: id, issue: `#${id}`, description: '', workflow_version: workflow.version, token_hash: id, stage: 1, step: 1 }),
   event({ type: 'session_bound', session_id: `s-${id}`, work_item_id: id }),
-  event({ type: 'input_set', work_item_id: id, stage: null, step: null, name: 'kind', value: kind, by: 'agent' }),
+  event({ type: 'labels_reported', work_item_id: id, stage: null, step: null, labels: ['bug', 'feature'].map((name) => ({ guid: workflow.labels.find((label) => label.name === name)!.guid, name, value: name === kind })) }),
 ]
 const verdict = (workflow: WorkflowDocument, id: string, stage: number, step: number, by: string, accepted: boolean, next: { stage: number | null; step: number | null }) =>
   event({ type: 'gate_verdict', work_item_id: id, stage, step, step_guid: guidOf(workflow, stage, step), accepted, by, why: '', rule: null, next, done: next.stage === null })
@@ -32,14 +33,10 @@ const prompt = (id: string, stage: number | null, stepGuid?: string) =>
 const judged = (id: string, inputEvent: DrillmasterEvent) => event({ type: 'owner_inputs_judged', work_item_id: id, inputs: [{ event: inputEvent.id, friction: true, why: '' }] })
 const POLICY_FRICTION = { name: 'policy friction', short: 'PF', color: 'orange' as const, definition: 'Owner caught what a rule should have caught.', show: true }
 const HIDDEN = { name: 'retries', short: 'R', color: 'sky' as const, definition: 'Agent ran the same command again.', show: false }
-const postMortem = (id: string, measured: { measure: string; step_guid: string | null }[]) =>
+const measuresJudged = (id: string, measured: { measure: string; step_guid: string | null }[]) =>
   event({
-    type: 'post_mortem_written',
+    type: 'measures_judged',
     work_item_id: id,
-    author: 'drillmaster',
-    keep: [],
-    change: [],
-    experiment_reflections: [],
     measured: [POLICY_FRICTION, HIDDEN].map((measure) => ({ measure: measure.name, occurrences: measured.filter((mark) => mark.measure === measure.name).map((mark) => ({ step_guid: mark.step_guid, events: [], why: '' })) })),
   })
 
@@ -141,7 +138,7 @@ describe('the Workflow page', () => {
     const events = [...project(workflow), ...start(workflow, 'wi_1', 'feature')]
     events.push(event({ type: 'work_item_delivered', work_item_id: 'wi_1', pr: 'local', summary: '', artifacts: [], drillmaster_version: '0.4.0' }))
     events.push(
-      postMortem('wi_1', [
+      measuresJudged('wi_1', [
         { measure: 'policy friction', step_guid: guidOf(workflow, 3, 2) },
         { measure: 'policy friction', step_guid: guidOf(workflow, 3, 1) },
         { measure: 'policy friction', step_guid: null },
@@ -175,7 +172,8 @@ describe('the Workflow page', () => {
   it("shows the accepted mock's moment from the recorded run", () => {
     const page = workflowPageView(reviewedRun(), MOCK_MOMENT)!
     expect(page.workflow_version).toBe('2.1.0')
-    expect(stepOf(page, 4, 4).here_now.map((item) => item.issue)).toEqual(['#5'])
+    // #5 is at the step for bugs: what its inputs of before labels said is gone, so Drillmaster doesn't know it is none (round 34, D4).
+    expect(stepOf(page, 4, 3).here_now.map((item) => item.issue)).toEqual(['#5'])
     expect(stepOf(page, 4, 4).reviews).toEqual({ passed: 4, sent_back: 0 })
     expect(page.delivered).toBe(4)
     expect(page.stages[2]!.marks).toMatchObject([
@@ -288,7 +286,7 @@ describe("every step's process and rules, and the workflow after the staged chan
   })
 
   it('lists a stage the staged change takes out, with its steps', () => {
-    const page = workflowPageView([init, staged('s1', null, 'no build stage', [{ op: 'remove_input', input: 'kind' }, { op: 'remove_stage', stage: '1' }])])!
+    const page = workflowPageView([init, staged('s1', null, 'no build stage', [{ op: 'remove_stage', stage: '1' }])])!
     expect(page.staged).toMatchObject({ does_not_apply: null })
     expect(page.after!.stages).toEqual([])
     expect(page.after!.removed_stages).toEqual([

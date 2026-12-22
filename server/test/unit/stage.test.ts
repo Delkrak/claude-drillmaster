@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent, StagedChange } from '../../src/core/events.js'
 import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion } from '../../src/core/stage.js'
-import { legacyRefusalOfRemovedSetting as refusalOfRemovedSetting } from '../../src/core/legacy/workflowSettings.js'
+import { refusalOfOldCall } from '../../src/app.js'
 import { applyWorkflowOps, WorkflowOp } from '../../src/core/retro.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
@@ -45,6 +45,8 @@ describe('checking an edit', () => {
 })
 
 describe('the removed settings (round 33, D20)', () => {
+  const refusalOfRemovedSetting = (args: unknown) => refusalOfOldCall('workflow_stage', args)
+
   it('refuses open_items, in an add and in a patch', () => {
     expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [], open_items: 'redo' })).toMatch(/`open_items` was removed in Drillmaster 0\.29\.0/)
     expect(refusalOfRemovedSetting({ action: 'patch', n: 1, patch: { open_items: 'go_through' } })).toMatch(/`open_items` was removed/)
@@ -59,12 +61,6 @@ describe('the removed settings (round 33, D20)', () => {
     expect(refusalOfRemovedSetting({ action: 'add', change: 'c', purpose: 'p', ops: [addStep('lint', '1.1')] })).toBeUndefined()
   })
 
-  it('applies an old staged change whose step still has update, without it', () => {
-    const old = [change('ev_a', [{ ...addStep('lint', '1.1'), step: { ...addStep('lint', '1.1').step, update: 'minor' } }]), change('ev_b', [{ op: 'change_step', step: '1.1', update: 'none' }])]
-    const { workflow } = applyStagedChanges(WORKFLOW_3, old)
-    expect(workflow.stages[0]!.steps.map((step) => step.name)).toEqual(['run the tests', 'lint', 'say what the pull request changes'])
-    expect(workflow.stages[0]!.steps.some((step) => 'update' in step)).toBe(false)
-  })
 })
 
 describe('folding the staged change', () => {

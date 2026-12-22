@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
+import { convertLog } from '../../src/core/deprecated/index.js'
 import { handleHook } from '../../src/core/hooks.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
 import { ownerInputsOf } from '../../src/core/ownerInputs.js'
@@ -26,7 +27,8 @@ const started = (id = 'wi_1', key: string | null = 'KEE-12') =>
 const abandoned = (id = 'wi_1', minute = 5) =>
   event({ type: 'work_item_abandoned', work_item_id: id, why: 'went another way', quote: 'abandon KEE-12', owner_words: 'ow1', stage: 1, step: 1 }, minute)
 const agentPostMortem = (id = 'wi_1') => event({ type: 'post_mortem_written', work_item_id: id, author: 'agent', keep: [], change: [], experiment_reflections: [] })
-const drillmasterPostMortem = (id = 'wi_1') => event({ type: 'post_mortem_written', work_item_id: id, author: 'drillmaster', keep: [], change: [], experiment_reflections: [] })
+/** Drillmaster's own post mortem from before 0.24, as it is read: a judgement (round 34, D4). */
+const drillmasterPostMortem = (id = 'wi_1') => convertLog([event({ type: 'post_mortem_written', work_item_id: id, author: 'drillmaster', keep: [], change: [], experiment_reflections: [] })])[0]!
 const delivered = (id = 'wi_1', minute = 9) => event({ type: 'work_item_delivered', work_item_id: id, summary: 's' }, minute)
 
 describe('an abandoned work item (issue #44)', () => {
@@ -146,7 +148,7 @@ describe('an abandoned work item (issue #44)', () => {
 
     it('names the moves in one list', () => {
       expect([...ITEM_MOVES].sort()).toEqual(
-        ['input_set', 'labels_reported', 'step_skip_requested', 'gate_submitted', 'work_item_edited', 'work_item_resumed', 'work_item_started', 'work_reported', 'redo_queued', 'work_item_goto'].sort(),
+        ['labels_reported', 'step_skip_requested', 'gate_submitted', 'work_item_edited', 'work_item_resumed', 'work_item_started', 'work_reported', 'redo_queued', 'work_item_goto'].sort(),
       )
     })
   })

@@ -14,8 +14,8 @@ import type { WorkflowDocument } from './workflow.js'
 /**
  * Records (issue #74): what Drillmaster recorded, as Agent reads it with query_logs. A record is a
  * stable projection of one event, or of one part of it, under a record kind. Internals (token
- * hashes, raw hook payloads, writers, transcript paths, workflow documents) and legacy records stay
- * out (round 27 Amendment A).
+ * hashes, raw hook payloads, writers, transcript paths, workflow documents) stay out (round 27
+ * Amendment A).
  */
 
 export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_update_told', 'redo_queued', 'goto', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
@@ -29,7 +29,6 @@ export const RECORD_KINDS = [
   'review_failed',
   'skip_requested',
   'skip_decided',
-  'input_set',
   'labels_reported',
   'labels_checked',
   'labels_needed',
@@ -48,6 +47,7 @@ export const RECORD_KINDS = [
   'retrospective',
   'complaint',
   'session',
+  'deprecated',
 ] as const
 export type RecordKind = (typeof RECORD_KINDS)[number]
 
@@ -60,8 +60,8 @@ export const RECORD_GROUPS: Readonly<Record<string, readonly RecordKind[]>> = {
   staging: STAGING_KINDS,
 }
 
-/** The bulky kinds: in an answer only when asked for by name (Owner's Q3). */
-export const NAMED_ONLY_KINDS: readonly RecordKind[] = ['tool_call', 'tokens']
+/** The bulky kinds, and old events with no current form (round 34, D2): in an answer only when asked for by name (Owner's Q3). */
+export const NAMED_ONLY_KINDS: readonly RecordKind[] = ['tool_call', 'tokens', 'deprecated']
 
 /** The kinds made from more than one event, or from the whole log: made only when a query needs them. */
 export const DERIVED_KINDS: ReadonlySet<RecordKind> = new Set(['owner_words', 'agent_question', 'complaint', 'retrospective'])
@@ -79,7 +79,6 @@ export const STEP_KINDS: readonly RecordKind[] = [
   'review_failed',
   'skip_requested',
   'skip_decided',
-  'input_set',
   'labels_reported',
   'labels_checked',
   'labels_needed',
@@ -105,7 +104,7 @@ export const FILTER_KINDS = {
   roles: ['owner_words'],
   after_delivery: ['owner_words'],
   tools: ['tool_call', 'complaint'],
-  by: ['gate_verdict', 'skip_decided', 'input_set'],
+  by: ['gate_verdict', 'skip_decided'],
   steps: STEP_KINDS,
 } as const satisfies Record<string, readonly RecordKind[]>
 
@@ -226,13 +225,12 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   review_failed: ['review_failed'],
   skip_requested: ['step_skip_requested'],
   skip_decided: ['step_skip_decided'],
-  input_set: ['input_set'],
   labels_reported: ['labels_reported'],
   labels_checked: ['labels_checked'],
   labels_needed: ['labels_needed'],
   report: ['work_reported'],
   post_mortem: ['post_mortem_written'],
-  measures_judged: ['measures_judged', 'late_measures_judged', 'post_mortem_written'],
+  measures_judged: ['measures_judged'],
   agent_message: ['work_trace'],
   tool_call: ['work_trace'],
   owner_question: ['owner_asked', 'owner_commented', 'owner_words_judged'],
@@ -249,6 +247,16 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   stage_asked: ['stage_asked'],
   stage_ask_answered: ['stage_ask_answered'],
   session: ['session_registered', 'session_bound'],
+  deprecated: ['deprecated'],
+}
+
+/** What no record shows (above), and what the record says already. */
+const INTERNAL_FIELDS: ReadonlySet<string> = new Set(['token_hash', 'raw', 'writer', 'workflow', 'transcript_path', 'id', 'at', 'type', 'work_item_id', 'session_id', 'workflow_version'])
+
+/** An old event as it was written, without internals. */
+function withoutInternals(written: Readonly<Record<string, unknown>>) {
+  const internal = (field: string) => INTERNAL_FIELDS.has(field) || (field === 'path' && written.type === 'session_transcript')
+  return Object.fromEntries(Object.entries(written).filter(([field]) => !internal(field)))
 }
 
 function project(event: DrillmasterEvent): BaseRecord[] {
@@ -378,14 +386,6 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [
         head('skip_decided', { accepted: event.accepted, by: event.by, ...(event.via ? { via: event.via } : {}), why: event.why, next: positionOf(event.next), done: event.done, ...redoFields(event) }, { step: placeOf(event), facets: { accepted: event.accepted, by: event.by } }),
       ]
-    case 'input_set':
-      return [
-        head(
-          'input_set',
-          { name: event.name, value: event.value, explanation: event.explanation ?? '', by: event.by, goes_back: event.goes_back ? { to: positionOf(event.goes_back.to), kept_step_guids: event.goes_back.kept } : null },
-          { step: placeOf(event), facets: { by: event.by } },
-        ),
-      ]
     case 'labels_reported':
       return [head('labels_reported', { labels: event.labels.map((label) => ({ guid: label.guid, name: label.name, value: label.value })) }, { step: placeOf(event) })]
     case 'labels_checked':
@@ -411,13 +411,9 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('report', fields, { step: placeOf(event), facets: { report_kind: event.kind } })]
     }
     case 'post_mortem_written':
-      // Drillmaster's own post mortem is a legacy record, but its judged measures count (round 27 AQ1).
-      if (event.author === 'drillmaster') return event.measured ? [head('measures_judged', measuredFields(event.measured, event.judged_through))] : []
       return [head('post_mortem', { keep: feedbackOf(event.keep), change: feedbackOf(event.change) })]
     case 'measures_judged':
       return [head('measures_judged', { ...measuredFields(event.measured ?? [], event.judged_through), ...(event.error ? { error: event.error } : {}) })]
-    case 'late_measures_judged':
-      return [head('measures_judged', { ...measuredFields(event.measured, event.through), late: true })]
     case 'work_trace':
       return traceRecords(event, head)
     case 'owner_asked':
@@ -512,6 +508,12 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('session', { what: 'registered', source: event.source })]
     case 'session_bound':
       return [head('session', { what: 'bound' })]
+    case 'deprecated': {
+      const { work_item_id: workItemId, session_id: sessionId, workflow_version: version } = event.about
+      return [
+        head('deprecated', { was: event.was, written: withoutInternals(event.written) }, { item_ids: workItemId ? [workItemId] : [], ...(sessionId ? { session: sessionId } : {}), ...(version ? { version: toSemver(version) } : {}) }),
+      ]
+    }
     default:
       return []
   }
@@ -711,7 +713,7 @@ function retrospectiveRecords(events: readonly DrillmasterEvent[], state: Projec
   const records: BaseRecord[] = []
   const ran = events.filter((event): event is Extract<DrillmasterEvent, { type: 'retrospective_ran' }> => event.type === 'retrospective_ran').sort((a, b) => a.at.localeCompare(b.at))
   for (const event of ran) {
-    // A retrospective before 0.24 has no summary: a legacy record, but it still bounds the next window.
+    // A retrospective before 0.24 has no summary, so it gives no record, but it still bounds the next window.
     if (event.summary !== undefined) {
       const noted = state.retros[event.retro_id]?.noted
       records.push({

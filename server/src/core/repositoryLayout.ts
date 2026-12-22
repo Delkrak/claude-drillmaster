@@ -14,9 +14,13 @@ import { compareVersions, toSemver } from './versions.js'
  */
 
 /** The layout this Drillmaster writes. A repository says its own in the pin file; none means 1. */
-export const LAYOUT = 2
-/** The first Drillmaster version that writes layout 2: a pin may not go back before it. */
-export const FIRST_VERSION_OF_LAYOUT = '0.10.0'
+export const LAYOUT = 3
+/**
+ * The first Drillmaster version that writes layout 3: a pin may not go back before it. Layout 3 has
+ * the files of layout 2. The number moved one time, to stop servers of 0.29.0 and older, which
+ * compare only the layout and not the pin (round 34, D5).
+ */
+export const FIRST_VERSION_OF_LAYOUT = '0.30.0'
 
 export const itemBranch = (workItemId: string) => `drillmaster/${workItemId}`
 export const pinFile = (folder: string) => `${folder}/drillmaster.json`
@@ -51,6 +55,7 @@ export const highestVersion = (folder: string, paths: readonly string[]) =>
     .sort(compareVersions)
     .at(-1)
 
+/** With types that are gone (round 34): the events of those types keep the files they were written to. */
 const RETROSPECTIVE_TYPES: ReadonlySet<string> = new Set(['retrospective_ran', 'retrospective_noted', 'retrospective_planned', 'plan_decided', 'owner_decided'])
 const OWNER_TYPES: ReadonlySet<string> = new Set(['owner_asked', 'owner_commented', 'owner_words_judged'])
 
@@ -80,13 +85,13 @@ export const eventFile = (folder: string, writer: string, event: DrillmasterEven
 /**
  * Closed, delivered or abandoned (issue #44), with Agent's post mortem, and nothing left for
  * Drillmaster to judge: abandoned (it counts in no measure), its measures judged or tried
- * (measures_judged, issue #66), an old Drillmaster post mortem, or delivered before Drillmaster
+ * (measures_judged, issue #66), or delivered before Drillmaster
  * judged measures (`deliveredBeforeJudging`, never judged now). Its branch merges to main.
  */
 export const isComplete = (item: WorkItemState, deliveredBeforeJudging: ReadonlySet<string> = new Set()) =>
   item.status !== 'active' &&
   item.post_mortems.includes('agent') &&
-  (item.status === 'abandoned' || item.measures_judged || item.post_mortems.includes('drillmaster') || deliveredBeforeJudging.has(item.work_item_id))
+  (item.status === 'abandoned' || item.measures_judged || deliveredBeforeJudging.has(item.work_item_id))
 
 /** The work items delivered before Drillmaster judged measures (before 0.4): nothing judges them now. */
 export const deliveredBeforeJudgingOf = (events: readonly DrillmasterEvent[]) =>
@@ -179,7 +184,6 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'project_initialized':
     case 'workflow_changed':
     case 'retrospective_ran':
-    case 'owner_decided':
     case 'work_item_delivered':
     case 'work_item_abandoned':
     case 'work_item_stopped':

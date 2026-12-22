@@ -4,7 +4,8 @@ import { averageMeasure, measureBaseline, measureDeliveredItems, TOKEN_MEASURES,
 import { applyWorkflowOps, InvalidChange, levelOfOps, readStageReviewAnswer, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
-import { migrateWorkflow, workflowZero, WorkflowDocument as WorkflowSchema } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { workflowZero, WorkflowDocument as WorkflowSchema } from '../../src/core/workflow.js'
 import { EXPERIMENT_1, OBJECTIVE, WORKFLOW_3 } from '../helpers.js'
 
 const w0 = workflowZero(OBJECTIVE as never)
@@ -81,74 +82,29 @@ describe('workflow operations', () => {
     expect(applyWorkflowOps(next, [{ op: 'change_step', step: '1.1', if: '' }, { op: 'remove_label', label: 'big' }]).labels).toEqual([])
   })
 
-  it('takes the input ops written before labels, as the labels they become, dropping where they were set', () => {
-    const size = { name: 'size', options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], set_at: '1.2', by: 'agent' as const, instruction: 'pick' }
-    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
-    expect(withSize.labels.map((label) => [label.name, 'set_at' in label, label.from_input?.option])).toEqual([
-      ['s', false, 's'],
-      ['l', false, 'l'],
-    ])
-    const ifSmall = applyWorkflowOps(withSize, [{ op: 'change_step', step: '2.1', if: "size == 's'" }])
-    expect(ifSmall.stages[1]!.steps[0]!.if).toBe('s')
+  it('takes no operation in a form that is gone (round 34, D4)', () => {
+    for (const op of [{ op: 'add_input', input: {} }, { op: 'change_step', stage: 1, step: 2, gate: 'drillmaster' }, { op: 'remove_metric', name: 'size' }, { op: 'change_rule', ref: 'pr 1.1', rule: 'reworded' }]) expect(WorkflowOp.safeParse(op).success, op.op).toBe(false)
   })
 
-  it("names an added input's option like a label the workflow already lists after its input", () => {
-    const withBug = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_label', label: { name: 'bug', description: 'Something is wrong.' } }], sequentialGuids())
-    const kind = { name: 'kind', options: [{ value: 'bug', description: 'wrong' }, { value: 'feature', description: 'new' }], instruction: 'Bug or feature?' }
-    expect(applyWorkflowOps(withBug, [{ op: 'add_input', input: kind }], sequentialGuids()).labels.map((label) => label.name)).toEqual(['bug', 'kind-bug', 'feature'])
+  it('reads an old name of a measure in the objective as its name now', () => {
+    expect(WorkflowOp.parse({ op: 'set_objective', measures: ['owner_corrections_per_item'] })).toEqual({ op: 'set_objective', measures: ['owner_friction_per_item'] })
   })
 
-  describe('an input op written before labels, changing an input with options', () => {
+  it('fills in where a label came from, in a document stored before labels kept that', () => {
     const size = { name: 'size', options: [{ value: 's', description: 'Small.' }, { value: 'l', description: 'large' }], instruction: 'How big is it?' }
-    const withSize = applyWorkflowOps(WORKFLOW_3, [{ op: 'add_input', input: size }], sequentialGuids())
-    const descriptions = (workflow: WorkflowDocument) => workflow.labels.map((label) => label.description)
-
-    it('keeps where each label came from: its option, its description and the input instruction', () => {
-      expect(descriptions(withSize)).toEqual(['Small. How big is it? One of: s, l.', 'large. How big is it? One of: s, l.'])
-      expect(withSize.labels.map((label) => label.from_input)).toEqual([
-        { guid: 'guid-1', name: 'size', option: 's', option_description: 'Small.', instruction: 'How big is it?' },
-        { guid: 'guid-1', name: 'size', option: 'l', option_description: 'large', instruction: 'How big is it?' },
-      ])
-      expect(WorkflowSchema.parse(withSize).labels).toEqual(withSize.labels)
-    })
-
-    it('rebuilds the descriptions from them when only the instruction changes', () => {
-      const reworded = applyWorkflowOps(withSize, [{ op: 'change_input', input: 'size', instruction: 'How many files?' }])
-      expect(descriptions(reworded)).toEqual(['Small. How many files? One of: s, l.', 'large. How many files? One of: s, l.'])
-      expect(reworded.labels.map((label) => label.guid)).toEqual(withSize.labels.map((label) => label.guid))
-    })
-
-    it('keeps the instruction when only the options change', () => {
-      const regrouped = applyWorkflowOps(withSize, [{ op: 'change_input', input: 'size', options: [{ value: 's', description: 'one file' }, { value: 'm', description: 'a few' }, { value: 'l', description: 'many' }] }])
-      expect(descriptions(regrouped)).toEqual(['one file. How big is it? One of: s, m, l.', 'a few. How big is it? One of: s, m, l.', 'many. How big is it? One of: s, m, l.'])
-    })
-
-    it('reads a stored document whose labels came from an input before they kept that, filling it in', () => {
-      // As Drillmaster stored them then: "<option description>. <instruction> One of: ...".
-      const told = ['Small.. How big is it? One of: s, l.', 'large. How big is it? One of: s, l.']
-      const stored = { ...withSize, version: '3.1.0', labels: withSize.labels.map(({ from_input, ...label }, index) => ({ ...label, description: told[index]!, from_input: { guid: from_input!.guid, name: from_input!.name, option: from_input!.option } })) }
-      expect(WorkflowSchema.safeParse(stored).success).toBe(true)
-      // After the version that kept it, from that version; with none, from its description.
-      const origins = withSize.labels.map((label) => label.from_input)
-      expect(migrateWorkflow(stored, withSize).labels.map((label) => label.from_input)).toEqual(origins)
-      expect(migrateWorkflow(stored).labels.map((label) => label.from_input)).toEqual(origins)
-      const reworded = applyWorkflowOps(migrateWorkflow(stored), [{ op: 'change_input', input: 'size', instruction: 'How many files?' }])
-      expect(descriptions(reworded)).toEqual(['Small. How many files? One of: s, l.', 'large. How many files? One of: s, l.'])
-    })
-  })
-
-  it('reads operations written before references', () => {
-    expect(WorkflowOp.parse({ op: 'change_step', stage: 1, step: 2, gate: 'drillmaster' })).toEqual({ op: 'change_step', step: '1.2', gate: 'drillmaster' })
-    expect(WorkflowOp.parse({ op: 'add_step', stage: 1, after: 2, step: testStep })).toEqual({ op: 'add_step', stage: '1', after: '1.2', step: testStep })
-    expect(WorkflowOp.parse({ op: 'change_rule', ref: 'pr 1.1', rule: 'reworded' })).toEqual({ op: 'change_rule', rule: 'pr 1.1', text: 'reworded' })
-    expect(WorkflowOp.parse({ op: 'remove_metric', name: 'size' })).toEqual({ op: 'remove_input', input: 'size' })
-    expect(WorkflowOp.parse({ op: 'change_metric', metric: 'size', at_step: '1.2', categories: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }] })).toEqual({
-      op: 'change_input',
-      input: 'size',
-      set_at: '1.2',
-      options: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }],
-    })
-    expect(WorkflowOp.parse({ op: 'add_metric', metric: { name: 'size', categories: [{ value: 's', description: 'small' }, { value: 'l', description: 'large' }], at: { stage: 1, step: 1 }, by: 'agent', instruction: 'pick' } })).toMatchObject({ op: 'add_input', input: { set_at: '1.1', options: [{ value: 's' }, { value: 'l' }] } })
+    const withSize = migrateWorkflow({ ...WORKFLOW_3, labels: undefined, inputs: [size] })
+    expect(withSize.labels.map((label) => [label.name, label.description, label.from_input?.option])).toEqual([
+      ['s', 'Small. How big is it? One of: s, l.', 's'],
+      ['l', 'large. How big is it? One of: s, l.', 'l'],
+    ])
+    // As Drillmaster stored them then: "<option description>. <instruction> One of: ...".
+    const told = ['Small.. How big is it? One of: s, l.', 'large. How big is it? One of: s, l.']
+    const stored = { ...withSize, version: '3.1.0', labels: withSize.labels.map(({ from_input, ...label }, index) => ({ ...label, description: told[index]!, from_input: { guid: from_input!.guid, name: from_input!.name, option: from_input!.option } })) }
+    expect(WorkflowSchema.safeParse(stored).success).toBe(true)
+    // After the version that kept it, from that version; with none, from its description.
+    const origins = withSize.labels.map((label) => label.from_input)
+    expect(migrateWorkflow(stored, withSize).labels.map((label) => label.from_input)).toEqual(origins)
+    expect(migrateWorkflow(stored).labels.map((label) => label.from_input)).toEqual(origins)
   })
 })
 
@@ -220,7 +176,6 @@ describe('measures', () => {
         issue: '#1',
         workflow_version: '0.0.0',
         delivered_at: at(10),
-        inputs: {},
         labels: {},
         passed_step_guids: [],
         rejections_by_rule: {},

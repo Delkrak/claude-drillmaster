@@ -10,7 +10,8 @@ import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
 import { workingTimeOf } from '../../src/core/workingTime.js'
 import type { ReviewRequest } from '../../src/ports.js'
-import { migrateWorkflow, type WorkflowDocument } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
+import { type WorkflowDocument } from '../../src/core/workflow.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, seedWorkflow, testPorts } from '../helpers.js'
 
 /** Round 33, D8 to D14: the redo queue (T7), a gate that rejects with a redo (T8), leaving the queue (T9), a step text that requires a redo (T10). */

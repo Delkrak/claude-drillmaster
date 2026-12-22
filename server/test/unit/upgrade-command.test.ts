@@ -17,6 +17,6 @@ describe('the upgrade command', () => {
   })
 
   it('is what the notice of a pin behind tells Owner to type', () => {
-    expect(pinNotice('0.14.0')).toMatch(/pinned to Drillmaster 0\.14\.0.*Owner types \/drillmaster:upgrade\./s)
+    expect(pinNotice('0.14.0')).toMatch(/pinned to Drillmaster 0\.14\.0.*Owner types \/drillmaster:upgrade in this session\./s)
   })
 })

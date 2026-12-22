@@ -9,7 +9,7 @@ import {
   projectToServe,
   readProjectServerInfo,
   runningProjectServerOf
-} from "./chunk-TL6RK4NQ.js";
+} from "./chunk-V4MWHRZ7.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -98,7 +98,6 @@ var ITEM_MOVES = /* @__PURE__ */ new Set([
   "step_skip_requested",
   "labels_reported",
   "work_item_edited",
-  "input_set",
   // Round 33: a redo Agent queues (D8), and a goto (D15). A goto is written when Owner's words allow it,
   // but Agent's call asks for it, and it moves the item: Owner's earlier words were about the old place.
   "redo_queued",
@@ -156,6 +155,9 @@ function costOf(buckets) {
   }
   return { cost, unknownModels: [...unknownModels] };
 }
+
+// src/core/review.ts
+import { isDeepStrictEqual } from "node:util";
 
 // src/core/ownerWords.ts
 var MAX_OWNER_WORDS = 40;
@@ -518,102 +520,6 @@ function mapLabels(condition, rename4) {
   }
 }
 var renameLabel = (condition, from, to) => mapLabels(condition, (name) => name === from ? to : name);
-
-// src/core/labels.ts
-var isYesNoInput = (input2) => input2.options.length === 2 && input2.options.some((option) => option.value === "yes") && input2.options.some((option) => option.value === "no");
-var optionLabelGuid = (inputGuid, option) => guidFromSeed(`label:${inputGuid}:${option}`);
-var validName = (text) => {
-  const name = text.replace(/[^\w-]+/g, "_").replace(/^[^A-Za-z_]/, "_$&");
-  return LABEL_NAME.test(name) ? name : `_${name}`;
-};
-var asSentence = (text) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
-var optionLabelDescription = (optionDescription, instruction, options) => [asSentence(optionDescription), instruction.trim(), `One of: ${options.join(", ")}.`].filter(Boolean).join(" ");
-function labelsOfInputs(inputs, earlier = [], listed = []) {
-  const taken = /* @__PURE__ */ new Set([...CONDITION_KEYWORDS, ...listed.map((label) => label.name), ...inputs.filter(isYesNoInput).map((input2) => input2.name)]);
-  const optionCounts = /* @__PURE__ */ new Map();
-  for (const input2 of inputs.filter((candidate) => !isYesNoInput(candidate))) for (const option of input2.options) optionCounts.set(option.value, (optionCounts.get(option.value) ?? 0) + 1);
-  const earlierName = (origin) => earlier.find((label) => label.from_input?.guid === origin.guid && label.from_input.option === origin.option)?.name;
-  return inputs.flatMap((input2) => {
-    if (isYesNoInput(input2)) {
-      return [{ guid: input2.guid, name: input2.name, description: input2.instruction, from_input: { guid: input2.guid, name: input2.name } }];
-    }
-    const values = input2.options.map((option) => option.value);
-    return input2.options.map((option) => {
-      const origin = { guid: input2.guid, name: input2.name, option: option.value, option_description: option.description, instruction: input2.instruction };
-      const plain = LABEL_NAME.test(option.value) && !taken.has(option.value) && optionCounts.get(option.value) === 1 ? option.value : validName(`${input2.name}-${option.value}`);
-      const kept = earlierName(origin);
-      const name = kept !== void 0 && !taken.has(kept) ? kept : plain;
-      taken.add(name);
-      return { guid: optionLabelGuid(input2.guid, option.value), name, description: optionLabelDescription(option.description, input2.instruction, values), from_input: origin };
-    });
-  });
-}
-function labelsOfInputSet(labels, input2, value) {
-  return labels.flatMap((label) => label.from_input?.name === input2 ? [{ guid: label.guid, name: label.name, value: label.from_input.option === void 0 ? value === "yes" : label.from_input.option === value }] : []);
-}
-
-// src/core/versions.ts
-var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
-function bumpVersion(version2, level) {
-  const [major, minor, patch] = version2.split(".").map(Number);
-  if (level === "major") return `${major + 1}.0.0`;
-  if (level === "minor") return `${major}.${minor + 1}.0`;
-  return `${major}.${minor}.${patch + 1}`;
-}
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let part = 0; part < 3; part++) {
-    const difference = (left[part] ?? 0) - (right[part] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-function refusesPinMove(from, to) {
-  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
-  return void 0;
-}
-
-// src/core/legacy/fold.ts
-var LEGACY_BEFORE = "0.29.0";
-var legacyEvent = (event) => !event.drillmaster_version || compareVersions(toSemver(event.drillmaster_version), LEGACY_BEFORE) < 0;
-function legacyStepGuid(state, item, stage, step) {
-  const workflow = findVersion(state, item.workflow_version);
-  return workflow ? stepGuidAt(withBuiltInStep(workflow), stage, step) || void 0 : void 0;
-}
-var OLD_STEP_KEY = /^(owner_gate|step_skip) (\S+) (\d+)\.(\d+)$/;
-function legacyQuestionKey(state, key) {
-  const match = OLD_STEP_KEY.exec(key);
-  if (!match) return key;
-  const item = state.workItems[match[2]];
-  const guid3 = item && legacyStepGuid(state, item, Number(match[3]), Number(match[4]));
-  return guid3 ? `${match[1]} ${match[2]} ${guid3}` : key;
-}
-function legacyUpdated(item, event) {
-  const kept = new Set(event.kept);
-  Object.assign(item, {
-    workflow_version: event.to_version,
-    stage: event.resumes_at.stage,
-    step: event.resumes_at.step,
-    pending_gate: null,
-    gates_done: event.done,
-    passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
-    skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
-    condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3))
-  });
-}
-function legacyWithdrawsHandIn(state, item, event) {
-  if (event.gate !== "drillmaster") return false;
-  const workflow = findVersion(state, item.workflow_version);
-  if (!workflow) return false;
-  const guid3 = event.step_guid ?? legacyStepGuid(state, item, event.stage, event.step);
-  const step = workflow.stages.flatMap((stage) => stage.steps).find((candidate) => candidate.guid === guid3);
-  return step?.gate === "owner";
-}
-function legacyVerdictNext(item, event, guid3) {
-  if (item.withdrawn?.why === "owner_gate" && item.withdrawn.step_guid === (guid3 ?? null)) item.withdrawn = null;
-  return event.next;
-}
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -20332,150 +20238,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/core/legacy/oldConditions.ts
-var InvalidCondition2 = class extends Error {
-};
-var SYMBOLS = ["==", "!=", "&&", "||", "!", "(", ")", "[", "]", ","];
-function tokenize2(text) {
-  const tokens = [];
-  let at = 0;
-  while (at < text.length) {
-    const rest = text.slice(at);
-    const space = /^\s+/.exec(rest);
-    if (space) {
-      at += space[0].length;
-      continue;
-    }
-    const name = /^[A-Za-z_][\w-]*/.exec(rest);
-    if (name) {
-      tokens.push({ type: "name", text: name[0], at });
-      at += name[0].length;
-      continue;
-    }
-    const quoted = /^'([^']*)'|^"([^"]*)"/.exec(rest);
-    if (quoted) {
-      tokens.push({ type: "string", text: quoted[1] ?? quoted[2], at });
-      at += quoted[0].length;
-      continue;
-    }
-    const symbol2 = SYMBOLS.find((candidate) => rest.startsWith(candidate));
-    if (!symbol2) throw new InvalidCondition2(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`);
-    tokens.push({ type: "symbol", text: symbol2, at });
-    at += symbol2.length;
-  }
-  return tokens;
-}
-function legacyParseCondition(text) {
-  const tokens = tokenize2(text);
-  let index = 0;
-  const fail = (expected) => {
-    const token = tokens[index];
-    throw new InvalidCondition2(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : "at the end"}.`);
-  };
-  const peekSymbol = (symbol2) => tokens[index]?.type === "symbol" && tokens[index].text === symbol2;
-  const takeSymbol = (symbol2) => peekSymbol(symbol2) ? (index++, true) : false;
-  const takeString = () => tokens[index]?.type === "string" ? tokens[index++].text : fail("a quoted value");
-  const parseOr = () => {
-    let left = parseAnd();
-    while (takeSymbol("||")) left = { kind: "or", left, right: parseAnd() };
-    return left;
-  };
-  const parseAnd = () => {
-    let left = parseUnary();
-    while (takeSymbol("&&")) left = { kind: "and", left, right: parseUnary() };
-    return left;
-  };
-  const parseUnary = () => {
-    if (takeSymbol("!")) return { kind: "not", operand: parseUnary() };
-    if (takeSymbol("(")) {
-      const inner = parseOr();
-      if (!takeSymbol(")")) fail('")"');
-      return inner;
-    }
-    return parseComparison();
-  };
-  const parseComparison = () => {
-    const input2 = tokens[index]?.type === "name" ? tokens[index++].text : fail("an input name");
-    if (takeSymbol("==")) return { kind: "compare", input: input2, op: "==", values: [takeString()] };
-    if (takeSymbol("!=")) return { kind: "compare", input: input2, op: "!=", values: [takeString()] };
-    if (tokens[index]?.type === "name" && tokens[index].text === "in") {
-      index++;
-      if (!takeSymbol("[")) fail('"["');
-      const values = [takeString()];
-      while (takeSymbol(",")) values.push(takeString());
-      if (!takeSymbol("]")) fail('"]"');
-      return { kind: "compare", input: input2, op: "in", values };
-    }
-    return fail("==, != or in");
-  };
-  if (tokens.length === 0) throw new InvalidCondition2("A condition is empty.");
-  const condition = parseOr();
-  if (index < tokens.length) fail("&&, || or the end");
-  return condition;
-}
-
-// src/core/legacy/conditionLabels.ts
-function literalOf(labels, input2, value) {
-  const yesNo = labels.find((label) => (label.from_input?.name ?? label.name) === input2 && label.from_input?.option === void 0);
-  if (yesNo) return value === "yes" ? { kind: "label", name: yesNo.name } : { kind: "not", operand: { kind: "label", name: yesNo.name } };
-  const option = labels.find((label) => label.from_input?.name === input2 && label.from_input.option === value);
-  return { kind: "label", name: option?.name ?? validName(`${input2}-${value}`) };
-}
-var negate = (condition) => condition.kind === "not" ? condition.operand : { kind: "not", operand: condition };
-function convert(old, labels) {
-  switch (old.kind) {
-    case "compare": {
-      const literals = old.values.map((value) => literalOf(labels, old.input, value));
-      const any2 = literals.slice(1).reduce((left, right) => ({ kind: "or", left, right }), literals[0]);
-      return old.op === "!=" ? negate(any2) : any2;
-    }
-    case "not":
-      return negate(convert(old.operand, labels));
-    default:
-      return { kind: old.kind, left: convert(old.left, labels), right: convert(old.right, labels) };
-  }
-}
-var legacyIsOldCondition = (text) => {
-  try {
-    legacyParseCondition(text);
-    return true;
-  } catch {
-    return false;
-  }
-};
-var legacyLabelConditionOf = (text, labels) => conditionText(convert(legacyParseCondition(text), labels));
-
-// src/core/legacy/workflowSettings.ts
-function legacyStepWithoutUpdate(step) {
-  if (!step || typeof step !== "object" || !("update" in step)) return step;
-  const { update: _update, ...rest } = step;
-  return rest;
-}
-function legacyOpWithoutUpdate(op) {
-  if (op.op === "add_step" && op.step) return { ...op, step: legacyStepWithoutUpdate(op.step) };
-  if (op.op === "add_stage" && Array.isArray(op.steps)) return { ...op, steps: op.steps.map(legacyStepWithoutUpdate) };
-  if (op.op === "change_step") return legacyStepWithoutUpdate(op);
-  return op;
-}
-var legacyOpsHoldUpdate = (ops) => ops.some((op) => {
-  if (!op || typeof op !== "object") return false;
-  const raw = op;
-  return JSON.stringify(legacyOpWithoutUpdate(raw)) !== JSON.stringify(raw);
-});
-function legacyRefusalOfRemovedSetting(args) {
-  if (!args || typeof args !== "object") return void 0;
-  const call = args;
-  const patch = call.patch && typeof call.patch === "object" ? call.patch : {};
-  if ("open_items" in call || "open_items" in patch) {
-    return "Not staged: the change setting `open_items` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once and stays on its step; leave `open_items` out.";
-  }
-  const ops = [...Array.isArray(call.ops) ? call.ops : [], ...Array.isArray(patch.ops) ? patch.ops : [], ...Array.isArray(call.changes) ? call.changes.flatMap((change) => Array.isArray(change.ops) ? change.ops : []) : []];
-  if (legacyOpsHoldUpdate(ops)) {
-    return "Not staged: the step setting `update` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once; leave `update` out of the step.";
-  }
-  return void 0;
-}
-
 // src/core/logPipeline.ts
 var InvalidPipeline = class extends Error {
 };
@@ -20646,6 +20408,28 @@ function runPipeline(stages, output2) {
     }
   }
   return entries;
+}
+
+// src/core/versions.ts
+var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
+function bumpVersion(version2, level) {
+  const [major, minor, patch] = version2.split(".").map(Number);
+  if (level === "major") return `${major + 1}.0.0`;
+  if (level === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+function compareVersions(a, b) {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let part = 0; part < 3; part++) {
+    const difference = (left[part] ?? 0) - (right[part] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+function refusesPinMove(from, to) {
+  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
+  return void 0;
 }
 
 // src/core/workflow.ts
@@ -20841,103 +20625,6 @@ function findRule(workflow, ruleRef) {
   const rule = policy?.rules.find((candidate) => candidate.id === ruleId);
   return rule ? { ref: ruleRef, policy: policyName, ...rule } : void 0;
 }
-var shortNameOf = (name) => name.split(/[\s_]+/).filter((word) => word && word !== "per").map((word) => word[0].toUpperCase()).join("").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "M";
-function migrateWorkflow(raw, previous) {
-  const { storage: _storage, metrics: oldMetrics, inputs: oldInputs, ...document } = structuredClone(raw);
-  const version2 = toSemver(document.version);
-  const used = /* @__PURE__ */ new Set();
-  const guidFor = (existing, earlier, seed) => {
-    let guid3 = typeof existing === "string" && existing ? existing : earlier && !used.has(earlier) ? earlier : guidFromSeed(seed);
-    for (let attempt = 1; used.has(guid3); attempt++) guid3 = guidFromSeed(`${seed}#${attempt}`);
-    used.add(guid3);
-    return guid3;
-  };
-  const earlierStage = (name) => previous?.stages.find((stage) => stage.name === name);
-  const earlierStep = (stageName, name) => earlierStage(stageName)?.steps.find((step) => step.name === name) ?? previous?.stages.flatMap((stage) => stage.steps).find((step) => step.name === name);
-  const earlierPolicy = (name) => previous?.policies.find((policy) => policy.name === name);
-  const objectiveMeasures = (document.objective?.measures ?? []).map(currentMeasureName);
-  const measures = document.measures ?? [];
-  const labels = labelsOf_(document, oldInputs ?? oldMetrics, previous, guidFor);
-  const labelCondition = (text) => typeof text === "string" && legacyIsOldCondition(text) ? legacyLabelConditionOf(text, labels.converted) : text;
-  const namesOwnerFriction = [...objectiveMeasures, ...(document.experiments ?? []).map((experiment) => currentMeasureName(experiment.measure))].includes(OWNER_FRICTION.name);
-  return {
-    ...document,
-    version: version2,
-    ...document.objective ? { objective: { ...document.objective, measures: objectiveMeasures } } : {},
-    measures: (namesOwnerFriction && !measures.some((measure) => measure.name === OWNER_FRICTION.name) ? [...measures, { ...OWNER_FRICTION }] : measures).map((measure, index) => ({
-      short: shortNameOf(measure.name),
-      color: MEASURE_COLORS[index % MEASURE_COLORS.length],
-      ...measure
-    })),
-    stages: (document.stages ?? []).map((stage) => ({
-      ...stage,
-      ...stage.if ? { if: labelCondition(stage.if) } : {},
-      guid: guidFor(stage.guid, earlierStage(stage.name)?.guid, `stage:${stage.name}`),
-      purpose: stage.purpose ?? "",
-      // The step setting `update` went in 0.29.0 (round 33, D6): an old document's is dropped.
-      steps: (stage.steps ?? []).map((step) => ({
-        ...legacyStepWithoutUpdate(step),
-        ...step.if ? { if: labelCondition(step.if) } : {},
-        guid: guidFor(step.guid, earlierStep(stage.name, step.name)?.guid, `step:${stage.name}/${step.name}`),
-        instruction: step.instruction ?? "",
-        rules: (step.rules ?? []).map((ruleRef) => ruleRef.replace(/^rule\s+/, ""))
-      }))
-    })),
-    policies: (document.policies ?? []).map((policy) => ({
-      ...policy,
-      guid: guidFor(policy.guid, earlierPolicy(policy.name)?.guid, `policy:${policy.name}`),
-      rules: (policy.rules ?? []).map((rule) => ({
-        ...rule,
-        guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => candidate.id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`)
-      }))
-    })),
-    labels: labels.all,
-    tool_captures: (document.tool_captures ?? []).map((capture) => ({
-      ...capture,
-      guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`)
-    })),
-    experiments: (document.experiments ?? []).map((experiment) => ({
-      hypothesis: "",
-      null_hypothesis: "",
-      baseline_sd: 0,
-      target: null,
-      judge_after: 3,
-      version: version2,
-      ...experiment,
-      measure: currentMeasureName(experiment.measure),
-      ...isOldMeasureName(experiment.measure) ? { rebaseline: true } : {}
-    }))
-  };
-}
-function labelsOf_(document, oldInputs, previous, guidFor) {
-  if (Array.isArray(document.labels)) {
-    const all = document.labels.map(({ set_at: _setAt, by: _by, ...label }) => {
-      const guid3 = guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`);
-      return { ...label, guid: guid3, ...label.from_input ? { from_input: optionOriginOf(label, previous?.labels.find((candidate) => candidate.guid === guid3)) } : {} };
-    });
-    return { all, converted: all.flatMap((label) => label.from_input ? [{ ...label, from_input: label.from_input }] : []) };
-  }
-  const inputs = (oldInputs ?? []).map(({ at: _at, at_step: _atStep, set_at: _setAt, by: _by, categories, ...input2 }) => ({
-    ...input2,
-    guid: guidFor(input2.guid, previous?.labels.find((label) => label.from_input?.name === input2.name)?.from_input?.guid, `metric:${input2.name}`),
-    options: input2.options ?? categories,
-    instruction: input2.instruction ?? ""
-  }));
-  const converted = labelsOfInputs(inputs, previous?.labels).map((label) => label.guid === label.from_input.guid ? label : { ...label, guid: guidFor(label.guid, void 0, label.guid) });
-  return { all: converted, converted };
-}
-function optionOriginOf(label, earlier) {
-  const origin = label.from_input;
-  if (origin.option === void 0 || origin.option_description !== void 0 && origin.instruction !== void 0) return origin;
-  const kept = earlier?.from_input;
-  if (kept?.guid === origin.guid && kept.option === origin.option && kept.option_description !== void 0 && kept.instruction !== void 0) {
-    return { ...origin, option_description: origin.option_description ?? kept.option_description, instruction: origin.instruction ?? kept.instruction };
-  }
-  const told = label.description.replace(/\s*One of: [^]*$/, "");
-  const end = told.search(/[.!?](\s|$)/);
-  const [optionDescription, instruction] = end < 0 ? [told, ""] : [told.slice(0, told[end] === "." ? end : end + 1), told.slice(end + 1).trim()];
-  return { ...origin, option_description: origin.option_description ?? optionDescription.trim(), instruction: origin.instruction ?? instruction };
-}
 
 // src/core/placement.ts
 var stepsOf = (workflow) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage: stage.n, step: step.n, guid: step.guid })));
@@ -21060,8 +20747,8 @@ function inStagingOrder(events) {
   const emitted = /* @__PURE__ */ new Set();
   const ordered = [];
   const blockersOf = (event) => {
-    const blockers = isStagingEvent(event) ? [event.base] : [];
-    if ("work_item_id" in event && event.type !== "work_trace" && !legacyEvent(event)) {
+    const blockers = [stagingBaseOf(event) ?? null];
+    if ("work_item_id" in event && event.type !== "work_trace") {
       if (event.workflow_version) blockers.push(changeOf.get(toSemver(event.workflow_version)) ?? null);
       if (event.type === "work_item_updated") blockers.push(changeOf.get(toSemver(event.to_version)) ?? null);
     }
@@ -21117,6 +20804,7 @@ function emptyState() {
     traceCount: 0,
     eventCount: 0,
     staged: null,
+    stagedLost: null,
     latestStagingEvent: null,
     stagingWordsSince: null,
     stagingWordsUsed: {},
@@ -21151,66 +20839,33 @@ function foldEvent(state, event) {
       foldStaging(state, event);
       break;
     case "project_initialized": {
-      const workflow = migrateWorkflow(event.workflow);
+      const workflow = event.workflow;
       state.initialized = true;
       state.workflow = workflow;
       state.versions = [workflow];
       break;
     }
     case "workflow_changed": {
-      const workflow = migrateWorkflow(event.workflow, state.workflow);
+      const workflow = event.workflow;
       state.workflow = workflow;
       state.stagingWordsSince = event.id;
       state.stagingWordsUsed = {};
       state.stageAsk = null;
+      state.stagedLost = null;
       state.versions.push(workflow);
       if (event.staged?.advice) state.redoAdvice[workflow.version] = event.staged.advice;
       if (event.staged) {
         state.staged = null;
         state.latestStagingEvent = event.id;
       }
-      if (event.retro_id && event.proposal !== void 0) state.retros[event.retro_id]?.applied.push(event.proposal);
-      if (event.retro_id && event.plan !== void 0) {
-        const plan = state.retros[event.retro_id]?.plan;
-        if (plan?.n === event.plan) plan.applied = true;
-      }
       break;
     }
     case "retrospective_ran":
-      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, proposals: event.proposals ?? [], approved: [], declined: [], applied: [], plan: null, noted: null };
+      state.retros[event.retro_id] = { retro_id: event.retro_id, at: event.at, noted: null };
       state.latestRetroId = event.retro_id;
       break;
-    case "owner_decided": {
-      const retro = state.retros[event.retro_id];
-      if (retro) {
-        retro.approved = [.../* @__PURE__ */ new Set([...retro.approved, ...event.approved])];
-        retro.declined = [.../* @__PURE__ */ new Set([...retro.declined, ...event.declined])];
-      }
-      break;
-    }
-    case "retrospective_planned": {
-      const retro = state.retros[event.retro_id];
-      if (retro) {
-        retro.plan = {
-          n: (retro.plan?.n ?? 0) + 1,
-          agreed: event.agreed,
-          changes: event.changes,
-          experiment: event.experiment,
-          ...event.experiment_problem ? { experiment_problem: event.experiment_problem } : {},
-          dropped: event.dropped,
-          decided: null,
-          applied: false
-        };
-      }
-      break;
-    }
-    case "plan_decided": {
-      const plan = state.retros[event.retro_id]?.plan;
-      if (plan?.n === event.plan) plan.decided = event.approved ? "approved" : "declined";
-      break;
-    }
     case "owner_commented":
-      state.ownerComments[legacyEvent(event) ? legacyQuestionKey(state, event.question) : event.question] = event.comment;
+      state.ownerComments[event.question] = event.comment;
       break;
     case "stage_asked":
       state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version };
@@ -21221,7 +20876,7 @@ function foldEvent(state, event) {
     case "owner_words_judged":
       if (!event.error) {
         for (const judged of event.judged) {
-          const key = legacyEvent(event) ? legacyQuestionKey(state, judged.question) : judged.question;
+          const key = judged.question;
           state.ownerWordsJudged[key] = judged.last_words;
           if (judged.undecided_why) state.ownerWordsUndecided[key] = judged.undecided_why;
           else delete state.ownerWordsUndecided[key];
@@ -21323,9 +20978,9 @@ function foldEvent(state, event) {
         const guid3 = stepGuidOf(state, item, event);
         const old = madeOnOlderVersion(item, event);
         const notQueued = event.redo ? whyNotQueued(item, guid3) : void 0;
-        if (old || notQueued || legacyEvent(event) && legacyWithdrawsHandIn(state, item, event)) {
-          item.withdrawn = { kind: "gate", event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid3 ?? null, why: old ? "old_version" : notQueued ? "redo" : "owner_gate" };
-          if (old || notQueued) ignore(state, event, item, old ?? notQueued);
+        if (old || notQueued) {
+          item.withdrawn = { kind: "gate", event: event.id, at: event.at, stage: event.stage, step: event.step, step_guid: guid3 ?? null, why: old ? "old_version" : "redo" };
+          ignore(state, event, item, old ?? notQueued);
           break;
         }
         item.withdrawn = null;
@@ -21338,7 +20993,7 @@ function foldEvent(state, event) {
       const guid3 = item ? stepGuidOf(state, item, event) : event.step_guid;
       delete state.ownerComments[questionKeyOf({ kind: "owner_gate", work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid3 })];
       if (item) {
-        const ignored = legacyEvent(event) ? void 0 : whyNoEffect(item, event, item.pending_gate) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
+        const ignored = whyNoEffect(item, event, item.pending_gate) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
         if (ignored) {
           ignore(state, event, item, ignored);
           break;
@@ -21360,12 +21015,12 @@ function foldEvent(state, event) {
           setHead(state, item, event.id, event.at, queued);
           break;
         }
-        if (!event.accepted && !legacyEvent(event)) break;
-        const next = legacyEvent(event) ? legacyVerdictNext(item, event, guid3) : event.next;
+        if (!event.accepted) break;
+        const next = event.next;
         item.stage = next.stage;
         item.step = next.step;
         item.gates_done = event.done;
-        if (event.accepted && guid3) addOnce(item.passed_step_guids, guid3);
+        if (guid3) addOnce(item.passed_step_guids, guid3);
         moveTo(state, item, event.at, next);
       }
       break;
@@ -21418,12 +21073,6 @@ function foldEvent(state, event) {
     case "work_item_updated": {
       const item = state.workItems[event.work_item_id];
       if (!item) break;
-      if (legacyEvent(event)) {
-        legacyUpdated(item, event);
-        item.told_version = item.workflow_version;
-        moveTo(state, item, event.at, event.resumes_at);
-        break;
-      }
       foldUpdate(state, item, event);
       break;
     }
@@ -21484,7 +21133,7 @@ function foldEvent(state, event) {
       const guid3 = item ? stepGuidOf(state, item, event) : event.step_guid;
       delete state.ownerComments[questionKeyOf({ kind: "step_skip", work_item_id: event.work_item_id, stage: event.stage, step: event.step, step_guid: guid3 })];
       if (item) {
-        const ignored = legacyEvent(event) ? void 0 : event.by === "condition" ? whyConditionSkipHasNoEffect(state, item, event, guid3) : whyNoEffect(item, event, item.pending_skip) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
+        const ignored = event.by === "condition" ? whyConditionSkipHasNoEffect(state, item, event, guid3) : whyNoEffect(item, event, item.pending_skip) ?? (event.redo ? whyNotQueued(item, guid3) : void 0);
         if (ignored) {
           ignore(state, event, item, ignored);
           break;
@@ -21504,7 +21153,7 @@ function foldEvent(state, event) {
           }
           break;
         }
-        if (event.by !== "condition" || legacyEvent(event) || item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid3 })) item.pending_skip = null;
+        if (event.by !== "condition" || item.pending_skip && sameStep(item.pending_skip, { ...event, step_guid: guid3 })) item.pending_skip = null;
         if (event.accepted) {
           if (guid3) addOnce(item.skipped_step_guids, guid3);
           if (guid3 && event.by === "condition") addOnce(item.condition_skipped_step_guids, guid3);
@@ -21522,24 +21171,6 @@ function foldEvent(state, event) {
       if (item) for (const label of event.labels) item.labels[label.guid] = { name: label.name, value: label.value };
       break;
     }
-    case "input_set": {
-      const item = state.workItems[event.work_item_id];
-      if (!item) break;
-      for (const label of labelsOfInputSet(findVersion(state, item.workflow_version)?.labels ?? [], event.name, event.value)) item.labels[label.guid] = { name: label.name, value: label.value };
-      if (event.goes_back) {
-        const kept = new Set(event.goes_back.kept);
-        Object.assign(item, {
-          stage: event.goes_back.to.stage,
-          step: event.goes_back.to.step,
-          gates_done: false,
-          passed_step_guids: item.passed_step_guids.filter((guid3) => kept.has(guid3)),
-          skipped_step_guids: item.skipped_step_guids.filter((guid3) => kept.has(guid3)),
-          condition_skipped_step_guids: item.condition_skipped_step_guids.filter((guid3) => kept.has(guid3))
-        });
-        moveTo(state, item, event.at, event.goes_back.to);
-      }
-      break;
-    }
     case "post_mortem_written": {
       const item = state.workItems[event.work_item_id];
       if (item) item.post_mortems.push(event.author);
@@ -21550,6 +21181,9 @@ function foldEvent(state, event) {
       if (item) item.measures_judged = true;
       break;
     }
+    case "deprecated":
+      foldDeprecated(state, event);
+      break;
     case "retrospective_noted": {
       const retro = state.retros[event.retro_id];
       if (retro) retro.noted = { at: event.at, analysis: event.analysis, proposals: event.proposals };
@@ -21581,6 +21215,24 @@ function withTrace(state, event) {
 }
 var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised"]);
 var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
+var isStagingType = (type) => STAGING_TYPES.has(type);
+function stagingBaseOf(event) {
+  if (isStagingEvent(event)) return event.base;
+  if (event.type !== "deprecated" || !isStagingType(event.was)) return void 0;
+  return typeof event.written.base === "string" ? event.written.base : null;
+}
+function foldDeprecated(state, event) {
+  const base = stagingBaseOf(event);
+  if (base === void 0 || base !== state.latestStagingEvent) return;
+  if (event.was === "stage_dropped") state.stagedLost = null;
+  else if (state.staged || event.was === "change_staged") state.stagedLost = { event: event.id, at: event.at };
+  state.staged = null;
+  state.stageAsk = null;
+  state.latestStagingEvent = event.id;
+  state.stagingWordsSince = event.id;
+  state.stagingWordsUsed = {};
+  if (typeof event.written.hand_in === "number") state.handIns = Math.max(state.handIns, event.written.hand_in);
+}
 function foldStaging(state, event) {
   if (event.base !== state.latestStagingEvent) {
     state.ignoredStaging.push({ event: event.id, at: event.at, type: event.type, why: `made on ${event.base ?? "nothing staged"}, but the staged change had moved on to ${state.latestStagingEvent ?? "nothing staged"}` });
@@ -21588,6 +21240,7 @@ function foldStaging(state, event) {
   }
   if (event.type === "change_staged" || event.type === "stage_rebased" || event.type === "stage_dropped") state.stageAsk = null;
   if (event.type === "stage_dropped") {
+    state.stagedLost = null;
     state.stagingWordsSince = event.id;
     state.stagingWordsUsed = {};
   }
@@ -21757,7 +21410,8 @@ function lastStepOf(item) {
   return last ? stepKeyOf(last) : null;
 }
 function stepGuidOfItem(state, item, stage, step) {
-  return legacyStepGuid(state, item, stage, step);
+  const workflow = findVersion(state, item.workflow_version);
+  return workflow ? stepGuidAt(withBuiltInStep(workflow), stage, step) || void 0 : void 0;
 }
 var stepGuidOf = (state, item, event) => event.step_guid || stepGuidOfItem(state, item, event.stage, event.step);
 var sameStep = (a, b) => a.step_guid && b.step_guid ? a.step_guid === b.step_guid : a.stage === b.stage && a.step === b.step;
@@ -21768,7 +21422,7 @@ function ignore(state, event, item, why) {
   state.ignoredItemEvents.push({ event: event.id, at: event.at, type: event.type, work_item_id: item.work_item_id, why });
 }
 function madeOnOlderVersion(item, event) {
-  if (legacyEvent(event) || !event.workflow_version) return void 0;
+  if (!event.workflow_version) return void 0;
   const made = toSemver(event.workflow_version);
   return made === item.workflow_version ? void 0 : `made on workflow ${made}, but the work item is on ${item.workflow_version}`;
 }
@@ -22422,17 +22076,17 @@ function summaryOf(events, workItemId) {
   return skipped.length ? ["Nothing was done: every step was skipped, as Drillmaster recorded.", "", ...skipped].join("\n") : void 0;
 }
 function deliverWorkItem(item, args, workflow) {
-  const postMortem = { type: "post_mortem_written", work_item_id: item.work_item_id, author: "agent", ...args.postMortem };
+  const postMortem2 = { type: "post_mortem_written", work_item_id: item.work_item_id, author: "agent", ...args.postMortem };
   if (item.status === "delivered") {
     if (item.post_mortems.includes("agent")) throw new Refused(`Work item ${item.work_item_id} is delivered, with your post mortem: it is closed.`);
-    return { events: [postMortem], answer: { delivered: item.work_item_id, post_mortem: "recorded", note: "The work item was delivered before; your post mortem is recorded, and the work item is closed." } };
+    return { events: [postMortem2], answer: { delivered: item.work_item_id, post_mortem: "recorded", note: "The work item was delivered before; your post mortem is recorded, and the work item is closed." } };
   }
   refuseUndeliverable(item, workflow);
   if (item.key === null) {
     throw new Refused(`Work item ${item.work_item_id} has no key, so it can't be delivered. Set its key first: work_item_update({token, patch: {key}}), with the ticket's key (create the ticket, or ask Owner for its key).`);
   }
   return {
-    events: [{ type: "work_item_delivered", work_item_id: item.work_item_id, ...args.summary !== void 0 ? { summary: args.summary } : {} }, postMortem],
+    events: [{ type: "work_item_delivered", work_item_id: item.work_item_id, ...args.summary !== void 0 ? { summary: args.summary } : {} }, postMortem2],
     answer: { delivered: item.work_item_id, key: item.key, post_mortem: "recorded", ...args.summary !== void 0 ? { summary: args.summary } : {} }
   };
 }
@@ -22711,21 +22365,38 @@ var MAX_ANSWER_IN_ERROR = 300;
 var formatCaptures = (trace) => (trace.captures ?? []).map((capture) => `
   captured ${capture.name} (by the workflow's tool capture): ${capture.lines.slice(0, 10).join(" | ")}`).join("");
 var callOf = (trace) => trace.tool_use_id ? `${trace.session_id} ${trace.tool_use_id}` : void 0;
+var objectIn = (text) => {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" ? value : void 0;
+  } catch {
+    return void 0;
+  }
+};
+function holdsInput(result, start) {
+  if (start === void 0 || result === start) return true;
+  if (result === void 0) return false;
+  const [began, ended] = [objectIn(start), objectIn(result)];
+  if (began && ended) return Object.entries(began).every(([key, value]) => isDeepStrictEqual(ended[key], value));
+  return began !== void 0 && result.startsWith(start.slice(0, -1));
+}
 function withoutFinishedCalls(traces) {
-  const finished = new Set(traces.filter((trace) => (trace.hook === "PostToolUse" || trace.hook === "PostToolUseFailure") && trace.input !== void 0).map(callOf));
-  return traces.filter((trace) => trace.hook !== "PreToolUse" || callOf(trace) === void 0 || !finished.has(callOf(trace)));
+  const results = new Map(traces.filter((trace) => trace.hook === "PostToolUse" || trace.hook === "PostToolUseFailure").map((trace) => [callOf(trace), trace]));
+  return traces.filter((trace) => {
+    const result = trace.hook === "PreToolUse" && callOf(trace) !== void 0 ? results.get(callOf(trace)) : void 0;
+    return !result || !holdsInput(result.input, trace.input);
+  });
 }
 function shownTraces(traces) {
   const shown = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT));
-  const shownIds = new Set(shown.map((trace) => trace.id));
-  const leftOut = new Map(traces.filter((trace) => trace.hook === "PreToolUse" && !shownIds.has(trace.id)).map((trace) => [callOf(trace), trace.id]));
+  const beganAs = new Map(traces.filter((trace) => trace.hook === "PreToolUse").map((trace) => [callOf(trace), trace.id]));
   return {
     shown: shown.length,
     total: withoutFinishedCalls(traces).length,
-    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, callOf(trace) && leftOut.get(callOf(trace)))) : ["- none"]
+    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, trace.hook === "PreToolUse" || !callOf(trace) ? void 0 : beganAs.get(callOf(trace)))) : ["- none"]
   };
 }
-var TRACE_LINES_NOTE = "A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here: denied, or still running.";
+var TRACE_LINES_NOTE = "A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here (denied, or still running), or one whose result, on a line of its own, does not repeat its input.";
 var formatTraceLine = (trace, callId) => `- ${trace.id}${callId ? ` (call ${callId})` : ""} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ""}${trace.input ? ` ${trace.input}` : ""}${trace.agent_answers?.length ? " (Agent filled in the answers, not Owner)" : ""}${trace.error ? " (error)" : ""}${trace.exit_code !== void 0 ? ` exit ${trace.exit_code}` : ""}${formatCaptures(trace)}${trace.output ? `
   output (tail): ${trace.output.split("\n").slice(-5).join("\n  ")}` : ""}${trace.prompt ? ` Owner: "${trace.prompt}"` : ""}`;
 function buildGatePrompt(workflow, item, submission, events) {
@@ -23212,9 +22883,7 @@ var judgedValues = (judgements) => Object.fromEntries(judgements.map((judgement)
 var writtenBeforeMeasuresWereJudged = (drillmasterVersion) => drillmasterVersion === void 0 || compareVersions(drillmasterVersion, FIRST_VERSION_JUDGING_MEASURES) < 0;
 var isTokenRecord = (event) => event.type === "tokens_used" || event.type === "reviewer_used" || event.type === "session_transcript";
 var eventsOfWorkItem = (events, workItemId) => events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId && !isTokenRecord(event));
-var measureJudgementEventsOf = (events) => events.filter(
-  (event) => event.type === "post_mortem_written" && event.author === "drillmaster" && event.measured !== void 0 || event.type === "measures_judged" && event.measured !== void 0
-);
+var measureJudgementEventsOf = (events) => events.filter((event) => event.type === "measures_judged" && event.measured !== void 0);
 function judgedMeasuresOf(events) {
   const judgementsByItemId = /* @__PURE__ */ new Map();
   for (const event of measureJudgementEventsOf(events)) judgementsByItemId.set(event.work_item_id, event.measured);
@@ -23225,7 +22894,7 @@ function measureDeliveredItems(events) {
   const closings = firstClosingOf(events);
   for (const event of events) {
     if (event.type === "work_item_started") {
-      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), inputs: {}, labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} });
+      items.set(event.work_item_id, { issue: nameOf(namedOf(event)), named: namedOf(event), workflowVersion: toSemver(event.workflow_version), startedAt: event.at, startedBy: event.drillmaster_version, counts: zeroCounts(), labels: {}, passedSteps: [], rejectionsByRule: {}, rejectionsByStep: {}, redoParts: {} });
       continue;
     }
     if (event.type === "work_item_updated") {
@@ -23240,11 +22909,6 @@ function measureDeliveredItems(events) {
         if (event.changes.title) edited.named.title = event.changes.title.to;
         edited.issue = nameOf(edited.named);
       }
-      continue;
-    }
-    if (event.type === "input_set") {
-      const measured = items.get(event.work_item_id);
-      if (measured) measured.inputs[event.name] = event.value;
       continue;
     }
     if (event.type === "labels_reported") {
@@ -23296,7 +22960,6 @@ function measureDeliveredItems(events) {
         ...item.counts,
         ...measured.values
       },
-      inputs: item.inputs,
       labels: item.labels,
       passed_step_guids: item.passedSteps,
       rejections_by_rule: item.rejectionsByRule,
@@ -23349,12 +23012,7 @@ function averageMeasure(items, measure) {
 }
 var BASELINE_WINDOW = 5;
 var lastItemsWithMeasure = (items, measure) => itemsWithMeasure(items, measure).slice(-BASELINE_WINDOW);
-function labelOfItem(item, label) {
-  if (label.guid in item.labels) return item.labels[label.guid];
-  const value = label.from_input ? item.inputs[label.from_input.name] : void 0;
-  if (value === void 0) return void 0;
-  return label.from_input.option !== void 0 ? value === label.from_input.option : value === "yes";
-}
+var labelOfItem = (item, label) => item.labels[label.guid];
 function splitMeasureByLabel(items, measure, label) {
   const itemsByOption = /* @__PURE__ */ new Map();
   for (const item of itemsWithMeasure(items, measure)) {
@@ -23366,8 +23024,8 @@ function splitMeasureByLabel(items, measure, label) {
 }
 
 // src/core/repositoryLayout.ts
-var LAYOUT = 2;
-var FIRST_VERSION_OF_LAYOUT = "0.10.0";
+var LAYOUT = 3;
+var FIRST_VERSION_OF_LAYOUT = "0.30.0";
 var itemBranch = (workItemId) => `drillmaster/${workItemId}`;
 var pinFile = (folder) => `${folder}/drillmaster.json`;
 var versionsFolder = (folder) => `${folder}/workflows`;
@@ -23406,7 +23064,7 @@ function eventFolder(event) {
   return "drillmaster";
 }
 var eventFile = (folder, writer, event) => `${folder}/${eventFolder(event)}/${writer}.jsonl`;
-var isComplete = (item, deliveredBeforeJudging = /* @__PURE__ */ new Set()) => item.status !== "active" && item.post_mortems.includes("agent") && (item.status === "abandoned" || item.measures_judged || item.post_mortems.includes("drillmaster") || deliveredBeforeJudging.has(item.work_item_id));
+var isComplete = (item, deliveredBeforeJudging = /* @__PURE__ */ new Set()) => item.status !== "active" && item.post_mortems.includes("agent") && (item.status === "abandoned" || item.measures_judged || deliveredBeforeJudging.has(item.work_item_id));
 var deliveredBeforeJudgingOf = (events) => new Set(events.flatMap((event) => event.type === "work_item_delivered" && writtenBeforeMeasuresWereJudged(event.drillmaster_version) ? [event.work_item_id] : []));
 var toJsonl = (lines) => lines.map((line) => JSON.stringify(line)).join("\n") + (lines.length ? "\n" : "");
 var holdsWorkflow = (event) => (event.type === "project_initialized" || event.type === "workflow_changed") && Boolean(event.workflow);
@@ -23463,7 +23121,6 @@ function isPublishMoment(event) {
     case "project_initialized":
     case "workflow_changed":
     case "retrospective_ran":
-    case "owner_decided":
     case "work_item_delivered":
     case "work_item_abandoned":
     case "work_item_stopped":
@@ -23491,6 +23148,1180 @@ var abandonedWhere = (item) => item.abandoned?.stage == null ? "past its last st
 var artifactsOf = (events, workItemId) => events.flatMap(
   (event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "work_item_delivered") && event.work_item_id === workItemId ? event.artifacts ?? [] : []
 );
+
+// src/core/judgedMeasures.ts
+function measuresToJudge(workflow) {
+  if (workflow.measures.length === 0) return [];
+  return [
+    "The measures the workflow defines. Each counts something that should not happen. For each measure, list every occurrence on this work item that its definition counts, judged from everything recorded above, Owner's inputs included.",
+    'For each occurrence, name the work step that should have caught it ("3.1"), or null when no step of the workflow covers it; the ids of the recorded events it is about; and why it counts, in one sentence.',
+    "List each measure, with no occurrences when nothing counts.",
+    ...workflow.measures.map((measure) => `- "${measure.name}": ${measure.definition}`)
+  ];
+}
+var MEASURED_ANSWER_EXAMPLE = '"measured":[{"measure":"<its name>","occurrences":[{"step":"3.1","events":["<event id>"],"why":"<one sentence>"}]}]';
+var Occurrence = external_exports.object({ step: external_exports.unknown(), events: external_exports.array(external_exports.string()).catch([]), why: external_exports.string().catch("") });
+var MeasuredAnswer = external_exports.array(external_exports.object({ measure: external_exports.string(), occurrences: external_exports.array(Occurrence.loose()).catch([]) }).loose());
+var stepGuidOfAnswer = (workflow, step) => {
+  const stepRef = typeof step === "string" ? /^(?:step\s+)?(\d+)\.(\d+)$/.exec(step.trim()) : null;
+  return stepRef ? stepGuidAt(workflow, Number(stepRef[1]), Number(stepRef[2])) ?? null : null;
+};
+function readMeasuredAnswer(workflow, itemEventIds, measured) {
+  if (workflow.measures.length === 0) return [];
+  const parsed = MeasuredAnswer.safeParse(measured);
+  if (!parsed.success) return void 0;
+  const answered = parsed.data;
+  return workflow.measures.map((measure) => ({
+    measure: measure.name,
+    occurrences: answered.filter((candidate) => candidate.measure === measure.name).flatMap((candidate) => candidate.occurrences).map((occurrence) => ({ step_guid: stepGuidOfAnswer(workflow, occurrence.step), events: occurrence.events.filter((id) => itemEventIds.has(id)), why: occurrence.why }))
+  }));
+}
+var eventLine = (event) => event.type === "work_trace" ? `- ${event.id} ${event.hook}${event.tool ? ` ${event.tool}` : ""}${event.input ? ` ${event.input}` : ""}${event.prompt ? ` Owner: "${event.prompt}"` : ""}` : `- ${JSON.stringify(event)}`;
+var MEASURES_ATTEMPTS = 2;
+function itemsWaitingForMeasures(events) {
+  const closings = firstClosingOf(events);
+  const judged = /* @__PURE__ */ new Set();
+  const failures = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (event.type !== "measures_judged") continue;
+    if (event.measured) judged.add(event.work_item_id);
+    else failures.set(event.work_item_id, (failures.get(event.work_item_id) ?? 0) + 1);
+  }
+  return events.flatMap(
+    (event) => event.type === "work_item_delivered" && deliveryCounts(closings, event) && !writtenBeforeMeasuresWereJudged(event.drillmaster_version) && !judged.has(event.work_item_id) && (failures.get(event.work_item_id) ?? 0) < MEASURES_ATTEMPTS ? [event.work_item_id] : []
+  );
+}
+
+// src/core/ownerInputs.ts
+var TAKE_UP_TOOL = tracedToolPattern(TAKE_UP_TOOLS);
+var RETROSPECTIVE_TOOL = tracedToolPattern(["workflow_setup", "workflow_retrospective", "workflow_stage"]);
+var READ_ONLY_TOOL = tracedToolPattern(READ_ONLY_TOOLS);
+var isActingDrillmasterTool = (tool) => /(?:^|__)(work_\w+|workflow_\w+)$/.test(tool) && !READ_ONLY_TOOL.test(tool);
+var STOP_TOOL = tracedToolPattern(["work_item_stop"]);
+var WORK_CHANGING_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
+function ownerInputsOf(events) {
+  const decisionWords = new Set(events.flatMap((event) => "owner_words" in event && typeof event.owner_words === "string" ? [event.owner_words] : []));
+  const inputs = [];
+  const openBySession = /* @__PURE__ */ new Map();
+  const deliveredItems = /* @__PURE__ */ new Set();
+  const closings = firstClosingOf(events);
+  const settle2 = (sessionId) => openBySession.delete(sessionId);
+  const latestBySession = /* @__PURE__ */ new Map();
+  const takenUpBy = /* @__PURE__ */ new Map();
+  const lastOfSession = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (event.type === "work_item_delivered" && deliveryCounts(closings, event)) deliveredItems.add(event.work_item_id);
+    if ((event.type === "work_item_started" || event.type === "work_item_resumed") && event.session_id) takenUpBy.set(event.work_item_id, event.session_id);
+    if (event.type === "work_item_stopped" && !event.implicit) {
+      const sessionId = event.session_id ?? takenUpBy.get(event.work_item_id);
+      const open5 = sessionId === void 0 ? void 0 : openBySession.get(sessionId);
+      if (open5 && !open5.takesUp) {
+        open5.stopped = true;
+        Object.assign(open5.input, { role: "stop", work_item_id: null, after_delivery: false });
+      }
+      continue;
+    }
+    const before = "session_id" in event && typeof event.session_id === "string" ? lastOfSession.get(event.session_id) : void 0;
+    if (event.type === "session_bound" || event.type === "work_trace") lastOfSession.set(event.session_id, event);
+    if (event.type === "session_bound") {
+      takenUpBy.set(event.work_item_id, event.session_id);
+      const open5 = openBySession.get(event.session_id);
+      if (open5?.takesUp) {
+        open5.input.work_item_id = event.work_item_id;
+        open5.input.after_delivery = deliveredItems.has(event.work_item_id);
+        settle2(event.session_id);
+      }
+      continue;
+    }
+    if (event.type !== "work_trace") continue;
+    if (event.hook === "UserPromptSubmit") {
+      const input2 = {
+        event_id: event.id,
+        at: event.at,
+        session_id: event.session_id,
+        prompt: event.prompt ?? "",
+        role: decisionWords.has(event.id) ? "decision" : "input",
+        work_item_id: event.work_item_id,
+        stage: event.stage,
+        step_guid: event.step_guid ?? null,
+        after_delivery: event.work_item_id !== null && deliveredItems.has(event.work_item_id),
+        changed_work_after: false
+      };
+      inputs.push(input2);
+      if (input2.role === "decision") settle2(event.session_id);
+      else openBySession.set(event.session_id, { input: input2 });
+      latestBySession.set(event.session_id, input2);
+      continue;
+    }
+    if (event.hook === "PostToolUse" && WORK_CHANGING_TOOLS.test(event.tool ?? "")) {
+      const latest = latestBySession.get(event.session_id);
+      if (latest) latest.changed_work_after = true;
+    }
+    const open4 = openBySession.get(event.session_id);
+    const tookUpNothing = (event.hook === "PostToolUse" || event.hook === "PostToolUseFailure") && !(before?.type === "session_bound");
+    if (open4?.takesUp && TAKE_UP_TOOL.test(event.tool ?? "") && tookUpNothing) {
+      delete open4.takesUp;
+      open4.input.role = open4.stopped ? "stop" : "input";
+      continue;
+    }
+    if (!open4 || open4.takesUp || !event.tool || !isActingDrillmasterTool(event.tool) || STOP_TOOL.test(event.tool)) continue;
+    const takeUp2 = TAKE_UP_TOOL.exec(event.tool)?.[1];
+    if (takeUp2) {
+      open4.input.role = currentToolName(takeUp2) === "work_item_start" ? "start" : "resume";
+      open4.takesUp = open4.input.role;
+      if (event.hook === "PostToolUse" && event.work_item_id && !tookUpNothing) {
+        open4.input.work_item_id = event.work_item_id;
+        open4.input.after_delivery = deliveredItems.has(event.work_item_id);
+        settle2(event.session_id);
+      }
+    } else {
+      if (RETROSPECTIVE_TOOL.test(event.tool)) Object.assign(open4.input, { role: "retrospective", work_item_id: null, after_delivery: false });
+      settle2(event.session_id);
+    }
+  }
+  return inputs;
+}
+function takeUpsOf(events, workItemId) {
+  const lastOfSession = /* @__PURE__ */ new Map();
+  const takeUps = [];
+  for (const event of events) {
+    if (event.type !== "work_trace" && event.type !== "session_bound") continue;
+    const before = lastOfSession.get(event.session_id);
+    lastOfSession.set(event.session_id, event);
+    if (event.type !== "work_trace" || event.hook !== "PostToolUse" || event.work_item_id !== workItemId || event.error || !TAKE_UP_TOOL.test(event.tool ?? "")) continue;
+    if (before?.type === "session_bound" && before.work_item_id === workItemId) takeUps.push(event);
+  }
+  return takeUps;
+}
+function ownerKeyCandidates(events, takeUp2) {
+  const before = events.slice(0, events.indexOf(takeUp2)).filter((event) => event.type === "work_trace" && event.session_id === takeUp2.session_id);
+  const role = currentToolName(TAKE_UP_TOOL.exec(takeUp2.tool ?? "")?.[1] ?? "") === "work_item_start" ? "start" : "resume";
+  const promptIndex = before.findLastIndex((trace) => trace.hook === "UserPromptSubmit");
+  const prompt = before[promptIndex];
+  const candidates = [];
+  const input2 = prompt && ownerInputsOf(events).find((candidate) => candidate.event_id === prompt.id);
+  if (prompt && (input2?.role === "start" || input2?.role === "resume")) {
+    const asked = before.slice(0, promptIndex).findLast((trace) => trace.hook === "Stop" && trace.agent_message);
+    candidates.push({ event: prompt, kind: "chat", asked_in: asked ?? null, take_up: role });
+  }
+  const answered = before.slice(promptIndex + 1).findLast((trace) => trace.hook === "PostToolUse" && /(?:^|__)AskUserQuestion$/.test(trace.tool ?? "") && trace.answers?.length);
+  if (answered) {
+    const asked = before.findLast((trace) => trace.hook === "PreToolUse" && trace.tool_use_id !== void 0 && trace.tool_use_id === answered.tool_use_id);
+    candidates.push({ event: answered, kind: "answer", asked_in: asked ?? null, take_up: role });
+  }
+  return candidates;
+}
+var ownerKeyCandidatesOf = (events, workItemId) => takeUpsOf(events, workItemId).flatMap((takeUp2) => ownerKeyCandidates(events, takeUp2));
+
+// src/core/scoreboards.ts
+var NO_STEP_COVERS_IT = "no step covers it";
+var STEP_GONE = "a step no longer in the workflow";
+var measureNamesOf = (workflow) => [.../* @__PURE__ */ new Set([...COUNTED_MEASURE_NAMES, ...workflow.measures.map((measure) => measure.name)])];
+var definitionOf = (workflow, measure) => workflow?.measures.find((candidate) => candidate.name === measure)?.definition;
+function stepLabel(versionsNewestFirst, workflow, guid3) {
+  if (guid3 === STEP_NOT_RECORDED) return STEP_NOT_RECORDED;
+  for (const candidate of [workflow, ...versionsNewestFirst]) {
+    const ref = refOfGuid(candidate, guid3);
+    if (ref?.kind === "step") return `${ref.name} ${ref.title}`;
+  }
+  return STEP_GONE;
+}
+function scoreboardsOf(events, at) {
+  const until = at ? events.filter((event) => event.at <= at) : events;
+  const state = foldState(until);
+  const delivered = measureDeliveredItems(until);
+  const judgements = judgedMeasuresOf(until);
+  const versionsNewestFirst = [...state.versions].reverse();
+  const madeAt = /* @__PURE__ */ new Map();
+  for (const event of until) {
+    if (event.type === "project_initialized" && event.workflow) madeAt.set(event.workflow.version, { at: event.at, note: null });
+    if (event.type === "workflow_changed" && !madeAt.has(event.workflow.version)) madeAt.set(event.workflow.version, { at: event.at, note: event.staged?.note ?? null });
+  }
+  const versions = [...state.versions].sort((a, b) => compareVersions(a.version, b.version)).filter((workflow, index, all) => all.findIndex((other) => other.version === workflow.version) === index);
+  const itemsOf = (version2) => delivered.filter((item) => item.workflow_version === version2);
+  return versions.map((workflow, index) => {
+    const items = itemsOf(workflow.version);
+    const measures = measureNamesOf(workflow).map((name) => {
+      const counted = itemsWithMeasure(items, name);
+      let before = null;
+      let beforeWorkflow;
+      for (const earlier of versions.slice(0, index).reverse()) {
+        const earlierItems = itemsWithMeasure(itemsOf(earlier.version), name);
+        if (earlierItems.length === 0) continue;
+        before = { version: earlier.version, average: averageMeasure(earlierItems, name), items: earlierItems.length };
+        beforeWorkflow = earlier;
+        break;
+      }
+      const judged = !isCountedMeasure(name);
+      const leftOut = {};
+      for (const item of items) {
+        const why = item.left_out?.[name];
+        if (why) leftOut[why] = (leftOut[why] ?? 0) + 1;
+      }
+      return {
+        name,
+        kind: judged ? "judged" : "counted",
+        average: averageMeasure(counted, name),
+        items: counted.length,
+        before,
+        definition_changed: judged && before !== null && definitionOf(beforeWorkflow, name) !== definitionOf(workflow, name),
+        left_out: leftOut
+      };
+    });
+    const steps = /* @__PURE__ */ new Map();
+    const stepOf = (label) => {
+      let step = steps.get(label);
+      if (!step) steps.set(label, step = { step: label, rejections: 0, occurrences: {} });
+      return step;
+    };
+    for (const item of items) {
+      for (const [guid3, count2] of Object.entries(item.rejections_by_step)) stepOf(stepLabel(versionsNewestFirst, workflow, guid3)).rejections += count2;
+      for (const judgement of judgements.get(item.work_item_id) ?? []) {
+        for (const occurrence of judgement.occurrences) {
+          const step = stepOf(occurrence.step_guid ? stepLabel(versionsNewestFirst, workflow, occurrence.step_guid) : NO_STEP_COVERS_IT);
+          step.occurrences[judgement.measure] = (step.occurrences[judgement.measure] ?? 0) + 1;
+        }
+      }
+    }
+    const made = madeAt.get(workflow.version);
+    return {
+      version: workflow.version,
+      at: made?.at ?? null,
+      note: made?.note ?? null,
+      delivered: items.map((item) => ({ work_item_id: item.work_item_id, issue: item.issue })),
+      abandoned: Object.values(state.workItems).filter((item) => item.status === "abandoned" && item.workflow_version === workflow.version).length,
+      measures,
+      steps: [...steps.values()].sort((a, b) => a.step.localeCompare(b.step, void 0, { numeric: true }))
+    };
+  });
+}
+var scoreboardOf = (events, version2, at) => scoreboardsOf(events, at).find((scoreboard) => scoreboard.version === version2);
+function scoreboardLines(scoreboard) {
+  const leftOut = (measure) => {
+    const reasons = Object.entries(measure.left_out ?? {});
+    return reasons.length ? `; left out: ${reasons.map(([why, count2]) => `${count2} ${why}`).join(", ")}` : "";
+  };
+  const measureLine = (measure) => {
+    if (measure.average === null) return `  - ${measure.name}: no items yet${measure.before ? ` (${measure.before.version}: ${measure.before.average}, ${measure.before.items} items)` : ""}${leftOut(measure)}`;
+    const before = measure.before ? `; ${measure.before.version}: ${measure.before.average}, ${measure.before.items} items${measure.definition_changed ? ", definition changed" : ""}` : "; no version before to compare";
+    return `  - ${measure.name}: ${measure.average}, ${measure.items} items so far${before}${leftOut(measure)}`;
+  };
+  return [
+    `- workflow ${scoreboard.version}: ${scoreboard.delivered.length} items delivered${scoreboard.abandoned ? `, ${scoreboard.abandoned} abandoned` : ""}${scoreboard.note ? `; note: ${scoreboard.note}` : ""}`,
+    ...scoreboard.delivered.length ? scoreboard.measures.map(measureLine) : ["  - no work items delivered on it yet"],
+    ...scoreboard.steps.map((step) => `  - ${step.step}: ${step.rejections} rejections${Object.keys(step.occurrences).length ? `, ${Object.entries(step.occurrences).map(([measure, count2]) => `${measure} ${count2}`).join(", ")}` : ""}`)
+  ];
+}
+
+// src/core/retro.ts
+var STAGE_REVIEW_KIND = "stage_review";
+var MEASURES_REVIEW_KIND = "measures";
+var MAX_EVENTS_IN_MEASURES_PROMPT = 200;
+var MAX_ANSWER_IN_ERROR2 = 300;
+var StepInput = external_exports.object({
+  name: external_exports.string().min(1),
+  instruction: external_exports.string().min(1),
+  gate: GateKind,
+  rules: external_exports.array(external_exports.string()),
+  report: external_exports.array(external_exports.string()),
+  skippable: SkipDecider.optional(),
+  if: external_exports.string().min(1).optional()
+}).strict();
+var RuleInput = PolicyRule.omit({ guid: true }).strict();
+var NewLabel = WorkItemLabel.omit({ guid: true, from_input: true }).strict();
+var NewToolCapture = ToolCapture.omit({ guid: true }).strict();
+var ChangedCondition = external_exports.string();
+var StageRef = external_exports.union([external_exports.string().min(1), external_exports.number().int().nonnegative()]).transform(String);
+var Ref = external_exports.string().min(1);
+var WorkflowOp = external_exports.discriminatedUnion("op", [
+  external_exports.object({ op: external_exports.literal("add_stage"), name: external_exports.string().min(1), purpose: external_exports.string().min(1), if: external_exports.string().min(1).optional(), after: StageRef.optional(), steps: external_exports.array(StepInput).min(1) }).strict(),
+  external_exports.object({ op: external_exports.literal("change_stage"), stage: StageRef, name: external_exports.string().min(1).optional(), purpose: external_exports.string().min(1).optional(), if: ChangedCondition.optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_stage"), stage: StageRef }).strict(),
+  external_exports.object({ op: external_exports.literal("add_step"), stage: StageRef, after: Ref.optional(), step: StepInput }).strict(),
+  external_exports.object({
+    op: external_exports.literal("change_step"),
+    step: Ref,
+    name: external_exports.string().min(1).optional(),
+    instruction: external_exports.string().min(1).optional(),
+    gate: GateKind.optional(),
+    rules: external_exports.array(external_exports.string()).optional(),
+    report: external_exports.array(external_exports.string()).optional(),
+    skippable: external_exports.union([SkipDecider, external_exports.literal("no")]).optional(),
+    if: ChangedCondition.optional()
+  }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_step"), step: Ref }).strict(),
+  external_exports.object({ op: external_exports.literal("add_policy"), name: external_exports.string().regex(/^\S+$/), rules: external_exports.array(RuleInput) }).strict(),
+  external_exports.object({ op: external_exports.literal("add_rule"), policy: external_exports.string().min(1), rule: RuleInput }).strict(),
+  external_exports.object({ op: external_exports.literal("change_rule"), rule: Ref, text: external_exports.string().min(1).optional(), verified_by: external_exports.string().min(1).optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_rule"), rule: Ref }).strict(),
+  external_exports.object({ op: external_exports.literal("add_label"), label: NewLabel }).strict(),
+  external_exports.object({ op: external_exports.literal("change_label"), label: Ref, name: NewLabel.shape.name.optional(), description: external_exports.string().min(1).optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_label"), label: Ref }).strict(),
+  external_exports.object({ op: external_exports.literal("add_tool_capture"), capture: NewToolCapture }).strict(),
+  external_exports.object({ op: external_exports.literal("change_tool_capture"), capture: Ref, command: external_exports.string().min(1).optional(), keep: external_exports.string().min(1).optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_tool_capture"), capture: Ref }).strict(),
+  external_exports.object({ op: external_exports.literal("set_objective"), text: external_exports.string().min(1).optional(), measures: external_exports.array(external_exports.string().min(1).transform(currentMeasureName)).min(1).optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("add_measure"), measure: JudgedMeasure }).strict(),
+  external_exports.object({ op: external_exports.literal("change_measure"), measure: external_exports.string().min(1), definition: external_exports.string().min(1).optional(), show: external_exports.boolean().optional(), short: JudgedMeasure.shape.short.optional(), color: JudgedMeasure.shape.color.optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("remove_measure"), measure: external_exports.string().min(1) }).strict(),
+  external_exports.object({ op: external_exports.literal("end_experiment"), id: external_exports.number().int().positive(), outcome: external_exports.enum(["kept", "rethought"]) }).strict(),
+  // The project's own key format (issue #39): "" removes it.
+  external_exports.object({ op: external_exports.literal("set_key_pattern"), pattern: external_exports.string() }).strict()
+]);
+var InvalidChange = class extends Error {
+};
+var LEVEL_RANK = { patch: 0, minor: 1, major: 2 };
+function levelOfOp(op) {
+  switch (op.op) {
+    case "add_stage":
+    case "remove_stage":
+    case "add_step":
+    case "remove_step":
+      return "major";
+    case "change_step":
+      return op.gate !== void 0 || op.rules !== void 0 || op.skippable !== void 0 || op.if !== void 0 ? "major" : "minor";
+    case "change_stage":
+      return op.if !== void 0 ? "major" : "minor";
+    case "end_experiment":
+    case "add_measure":
+    case "change_measure":
+    case "remove_measure":
+    case "set_key_pattern":
+      return "patch";
+    default:
+      return "minor";
+  }
+}
+var changesWhatAgentDoes = (ops) => ops.some((op) => !["end_experiment", "add_measure", "change_measure", "remove_measure", "set_key_pattern"].includes(op.op));
+function levelOfOps(ops) {
+  const highest = ops.map(levelOfOp).reduce((level, opLevel) => LEVEL_RANK[opLevel] > LEVEL_RANK[level] ? opLevel : level, "patch");
+  return changesWhatAgentDoes(ops) && highest === "patch" ? "minor" : highest;
+}
+var renumberStagesAndSteps = (workflow) => ({
+  ...workflow,
+  stages: workflow.stages.map((stage, stageIndex) => ({ ...stage, n: stageIndex + 1, steps: stage.steps.map((step, stepIndex) => ({ ...step, n: stepIndex + 1 })) }))
+});
+function resolveForChange(workflow, text, kind) {
+  try {
+    return resolveRef(workflow, text, { impliedKind: kind });
+  } catch (error62) {
+    if (error62 instanceof InvalidReference) throw new InvalidChange(error62.message);
+    throw error62;
+  }
+}
+function requireStage(workflow, stageRef) {
+  const { guid: guid3 } = resolveForChange(workflow, stageRef, "stage");
+  return workflow.stages.find((stage) => stage.guid === guid3);
+}
+function requireStep(workflow, stepRef) {
+  const { guid: guid3 } = resolveForChange(workflow, stepRef, "step");
+  for (const stage of workflow.stages) {
+    const step = stage.steps.find((candidate) => candidate.guid === guid3);
+    if (step) return { stage, step };
+  }
+  throw new InvalidChange(`There is no work step ${stepRef}.`);
+}
+function requireRule(workflow, ruleRef) {
+  const { guid: guid3 } = resolveForChange(workflow, ruleRef, "rule");
+  const policy = workflow.policies.find((candidate) => candidate.rules.some((rule) => rule.guid === guid3));
+  return { policy, ruleIndex: policy.rules.findIndex((rule) => rule.guid === guid3) };
+}
+function requireToolCapture(workflow, captureRef) {
+  const { guid: guid3 } = resolveForChange(workflow, captureRef, "capture");
+  return workflow.tool_captures.find((capture) => capture.guid === guid3);
+}
+function requireMeasure(workflow, name) {
+  const measure = workflow.measures.find((candidate) => candidate.name === name);
+  if (!measure) throw new InvalidChange(`The workflow defines no measure "${name}"; it defines ${workflow.measures.map((candidate) => `"${candidate.name}"`).join(", ") || "none"}.`);
+  return measure;
+}
+function requireLabel(workflow, labelRef) {
+  const name = parseRef(labelRef, "label").name;
+  const label = workflow.labels.find((candidate) => candidate.name === name);
+  if (!label) throw new InvalidChange(`The workflow lists no label "${name}"${workflow.labels.length ? `; its labels are ${workflow.labels.map((candidate) => candidate.name).join(", ")}` : ""}.`);
+  return label;
+}
+function labelsOfItemInWords(state, item) {
+  const reported = namedLabelsOf(state, item);
+  return reported.length ? reported.map((label) => `${label.name} ${label.value}`).join(", ") : "none reported";
+}
+function setCondition(workflow, component, condition) {
+  if (condition === void 0) return;
+  if (condition.trim() === "") delete component.if;
+  else component.if = condition;
+}
+var withoutUndefined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== void 0));
+var conditionsNaming = (workflow, name) => [
+  ...workflow.stages.filter((stage) => stage.if && labelsOf(parseCondition(stage.if)).includes(name)).map((stage) => `stage ${stage.n}`),
+  ...workflow.stages.flatMap((stage) => stage.steps.filter((step) => step.if && labelsOf(parseCondition(step.if)).includes(name)).map((step) => `step ${stage.n}.${step.n}`))
+];
+function renameInConditions(workflow, from, to) {
+  for (const component of [...workflow.stages, ...workflow.stages.flatMap((stage) => stage.steps)]) {
+    if (component.if) component.if = conditionText(renameLabel(parseCondition(component.if), from, to));
+  }
+}
+var ruleRefsOf = (rules) => rules.map((ruleRef) => parseRef(ruleRef, "rule").name);
+function applyWorkflowOps(current, ops, makeGuid = newGuid) {
+  let workflow = structuredClone(current);
+  const condition = (text) => text ? { if: text } : {};
+  const newStep = (step) => ({ guid: makeGuid(), n: 0, ...step, ...condition(step.if), rules: ruleRefsOf(step.rules) });
+  for (const op of ops) {
+    switch (op.op) {
+      case "add_stage": {
+        const insertAt = op.after === void 0 ? workflow.stages.length : op.after === "0" ? 0 : requireStage(workflow, op.after).n;
+        workflow.stages.splice(insertAt, 0, { guid: makeGuid(), n: 0, name: op.name, purpose: op.purpose, ...condition(op.if), steps: op.steps.map(newStep) });
+        break;
+      }
+      case "change_stage": {
+        const { op: _op, stage: stageRef, if: condition2, ...stageChanges } = op;
+        const stage = requireStage(workflow, stageRef);
+        Object.assign(stage, withoutUndefined(stageChanges));
+        setCondition(workflow, stage, condition2);
+        break;
+      }
+      case "remove_stage": {
+        const removed = requireStage(workflow, op.stage);
+        workflow.stages = workflow.stages.filter((stage) => stage.guid !== removed.guid);
+        break;
+      }
+      case "add_step": {
+        const stage = requireStage(workflow, op.stage);
+        let insertAt = stage.steps.length;
+        if (op.after === "0") insertAt = 0;
+        else if (op.after !== void 0) {
+          const after = requireStep(workflow, op.after);
+          if (after.stage.guid !== stage.guid) throw new InvalidChange(`Work step ${op.after} is not in stage ${stage.n}.`);
+          insertAt = after.step.n;
+        }
+        stage.steps.splice(insertAt, 0, newStep(op.step));
+        break;
+      }
+      case "change_step": {
+        const { op: _op, step: stepRef, ...stepChanges } = op;
+        const { step } = requireStep(workflow, stepRef);
+        const { skippable, if: condition2, ...otherChanges } = stepChanges;
+        Object.assign(step, withoutUndefined({ ...otherChanges, rules: stepChanges.rules && ruleRefsOf(stepChanges.rules) }));
+        if (skippable === "no") delete step.skippable;
+        else if (skippable !== void 0) step.skippable = skippable;
+        setCondition(workflow, step, condition2);
+        break;
+      }
+      case "remove_step": {
+        const { stage, step: removed } = requireStep(workflow, op.step);
+        stage.steps = stage.steps.filter((step) => step.guid !== removed.guid);
+        break;
+      }
+      case "add_policy":
+        if (workflow.policies.some((policy) => policy.name === op.name)) throw new InvalidChange(`Work policy "${op.name}" already exists; add rules to it.`);
+        workflow.policies.push({ guid: makeGuid(), name: op.name, rules: op.rules.map((rule) => ({ guid: makeGuid(), ...rule })) });
+        break;
+      case "add_rule": {
+        const policy = workflow.policies.find((candidate) => candidate.name === parseRef(op.policy, "policy").name);
+        if (!policy) throw new InvalidChange(`There is no work policy "${op.policy}".`);
+        if (policy.rules.some((rule) => rule.id === op.rule.id)) throw new InvalidChange(`Rule "${policy.name} ${op.rule.id}" already exists.`);
+        policy.rules.push({ guid: makeGuid(), ...op.rule });
+        break;
+      }
+      case "change_rule": {
+        const { policy, ruleIndex } = requireRule(workflow, op.rule);
+        const rule = policy.rules[ruleIndex];
+        policy.rules[ruleIndex] = { ...rule, ...op.text ? { rule: op.text } : {}, ...op.verified_by ? { verified_by: op.verified_by } : {} };
+        break;
+      }
+      case "remove_rule": {
+        const { policy, ruleIndex } = requireRule(workflow, op.rule);
+        policy.rules.splice(ruleIndex, 1);
+        break;
+      }
+      case "add_label": {
+        if (workflow.labels.some((label) => label.name === op.label.name)) throw new InvalidChange(`Label "${op.label.name}" already exists; change it instead.`);
+        workflow.labels.push({ guid: makeGuid(), ...op.label });
+        break;
+      }
+      case "change_label": {
+        const label = requireLabel(workflow, op.label);
+        if (op.name !== void 0 && op.name !== label.name) {
+          if (workflow.labels.some((candidate) => candidate.name === op.name)) throw new InvalidChange(`Label "${op.name}" already exists.`);
+          renameInConditions(workflow, label.name, op.name);
+          label.name = op.name;
+        }
+        if (op.description !== void 0) label.description = op.description;
+        break;
+      }
+      case "remove_label": {
+        const removed = requireLabel(workflow, op.label);
+        const naming = conditionsNaming(workflow, removed.name);
+        if (naming.length) throw new InvalidChange(`Label "${removed.name}" is named in the if of ${naming.join(", ")}. Change those first.`);
+        workflow.labels = workflow.labels.filter((label) => label.guid !== removed.guid);
+        break;
+      }
+      case "add_tool_capture":
+        if (workflow.tool_captures.some((capture) => capture.name === op.capture.name)) throw new InvalidChange(`Tool capture "${op.capture.name}" already exists; change it instead.`);
+        workflow.tool_captures.push({ guid: makeGuid(), ...op.capture });
+        break;
+      case "change_tool_capture": {
+        const { op: _op, capture: captureRef, ...captureChanges } = op;
+        Object.assign(requireToolCapture(workflow, captureRef), withoutUndefined(captureChanges));
+        break;
+      }
+      case "remove_tool_capture": {
+        const removed = requireToolCapture(workflow, op.capture);
+        workflow.tool_captures = workflow.tool_captures.filter((capture) => capture.guid !== removed.guid);
+        break;
+      }
+      case "set_objective":
+        workflow.objective = { text: op.text ?? workflow.objective.text, measures: op.measures ?? workflow.objective.measures };
+        break;
+      case "add_measure":
+        if (workflow.measures.some((measure) => measure.name === op.measure.name)) throw new InvalidChange(`Measure "${op.measure.name}" already exists; change it instead.`);
+        workflow.measures.push(op.measure);
+        break;
+      case "change_measure": {
+        const { op: _op, measure: measureName, ...measureChanges } = op;
+        Object.assign(requireMeasure(workflow, measureName), withoutUndefined(measureChanges));
+        break;
+      }
+      case "remove_measure": {
+        const removed = requireMeasure(workflow, op.measure);
+        workflow.measures = workflow.measures.filter((measure) => measure !== removed);
+        break;
+      }
+      case "set_key_pattern":
+        if (op.pattern.trim() === "") delete workflow.key_pattern;
+        else workflow.key_pattern = op.pattern.trim();
+        break;
+      case "end_experiment":
+        workflow.experiments = workflow.experiments.filter((experiment) => experiment.id !== op.id);
+        break;
+    }
+    workflow = renumberStagesAndSteps(workflow);
+  }
+  const parsed = WorkflowDocument.safeParse({ ...workflow, experiments: [], version: bumpVersion(current.version, levelOfOps(ops)) });
+  if (!parsed.success) throw new InvalidChange(`The changed workflow is invalid: ${external_exports.prettifyError(parsed.error)}`);
+  return parsed.data;
+}
+var stagedTitle = (changes) => changes.length === 1 ? changes[0].change : `${changes.length} changes`;
+var WORKFLOW_OP_REFERENCE = `Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. They name what they change by reference: a stage by its number ("1"), a step by "<stage>.<step>" ("1.2"), a rule by "<policy> <rule id>" ("pr 1.1"), a work item label by its name. Stages and steps are renumbered after each operation; refer to them as they are after the previous operation.
+{"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"1","steps":[{"name":"write the tests first","instruction":"<the work to do in this step, as an order to Agent>","gate":"self","rules":["test 1.1"],"report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
+{"op":"change_stage","stage":"1","purpose":"..."}   (any of name, purpose, if ("" removes it))
+{"op":"remove_stage","stage":"2"}
+{"op":"add_step","stage":"1","after":"1.1","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","rules":["<policy> <rule id>"],"report":["..."],"skippable":"self|drillmaster|owner","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable and if are optional, see below)
+{"op":"change_step","step":"1.2","gate":"drillmaster"}   (any of name, instruction, gate, rules, report, skippable ("no" makes it unskippable), if ("" removes it))
+A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
+A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
+A step's instruction can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo step 1.1." or "If the fix changes the API, redo stage 1." Name the steps by their numbers. Agent then gets the work_item_redo call with the step, and Drillmaster's gate rejects a hand-in when the text required a redo that was not done. Renumbering does not change the text: name the steps again after you move them.
+{"op":"remove_step","step":"1.2"}
+{"op":"add_policy","name":"pr","rules":[{"id":"1.1","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
+{"op":"add_rule","policy":"pr","rule":{"id":"1.2","rule":"...","verified_by":"..."}}
+{"op":"change_rule","rule":"pr 1.1","text":"...","verified_by":"..."}   (any of text, verified_by)
+{"op":"remove_rule","rule":"pr 1.1"}
+{"op":"add_label","label":{"name":"bug","description":"<when the label is true>"}}   (Agent reports every label, true or false, with the call that moves the work item, and Drillmaster checks it)
+{"op":"change_label","label":"bug","description":"..."}   (any of name, description; a new name is written into every if that names the label)
+{"op":"remove_label","label":"bug"}   (refused while an if names it)
+{"op":"add_tool_capture","capture":{"name":"tests","command":"npm (run )?test","keep":"|~ \`^# (tests|pass|fail) \` | pattern \`# <what> <count>\`"}}   (what the trace of a Bash or PowerShell call keeps of a matching command's output, instead of its last 20 lines: command is a regular expression found anywhere in the command line (Agent often runs "cd <folder> && npm test", so don't anchor it with ^), keep a pipeline in LogQL's syntax (https://grafana.com/docs/loki/latest/logql/): line filters |= != |~ !~, | json, | logfmt, | pattern, | regexp, field filters like | count > 0, and | line_format. Add one when a gate's claim about a command's output could not be checked)
+{"op":"change_tool_capture","capture":"tests","keep":"..."}   (any of command, keep)
+{"op":"remove_tool_capture","capture":"tests"}
+{"op":"set_objective","text":"...","measures":["gate_rejections_per_item","policy friction"]}   (measures: ones Drillmaster counts, and ones the workflow defines)
+{"op":"add_measure","measure":{"name":"policy friction","short":"PF","color":"orange|rose|violet|sky","definition":"<what counts as one occurrence: something that should not happen>","show":true}}   (Drillmaster judges a defined measure on each work item delivered from then on, placing each occurrence at the step that should have caught it; show puts it on the viewer's pages. It is never judged on work items delivered before, so each version's scoreboard shows it only from then on)
+{"op":"change_measure","measure":"policy friction","definition":"..."}   (any of definition, show, short, color; work items judged before keep their judgement)
+{"op":"remove_measure","measure":"policy friction"}   (not while the objective uses it)
+{"op":"set_key_pattern","pattern":"KEE-\\\\d+"}   (the project's own key format: a new work item's key must match the pattern whole, case kept, instead of the built-in formats (a tracker key such as KEE-2132, a GitHub issue #12, or owner/repo#12); "" removes it. Keys of work items already started stay. A patch)`;
+function deliveredSinceLastRetro(state, events) {
+  const lastRetroAt = state.latestRetroId ? state.retros[state.latestRetroId].at : "";
+  return measureDeliveredItems(events).filter((item) => item.delivered_at > lastRetroAt);
+}
+function retrospectiveDue(state, events) {
+  if (!state.workflow) return null;
+  const sinceLast = deliveredSinceLastRetro(state, events).length;
+  return sinceLast >= BASELINE_WINDOW ? `${sinceLast} work items were delivered since the last retrospective` : null;
+}
+function buildStageReviewPrompt(state, events, staged, after, tools) {
+  const workflow = state.workflow;
+  const scoreboard = scoreboardOf(events, workflow.version);
+  const openItems = Object.values(state.workItems).filter((item) => item.status === "active");
+  return [
+    "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version.",
+    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate without the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
+    "",
+    "The staged changes, in order:",
+    ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"}
+   ${JSON.stringify(change.ops)}`),
+    ...staged.note ? ["", `Owner's note on the version: what Owner expects from it, or what to watch: ${staged.note}`] : [],
+    "",
+    "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
+    ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, " ")}`),
+    "",
+    `Current workflow (version ${workflow.version}):`,
+    workflowForReading(workflow),
+    "",
+    `The workflow after the staged changes (version ${after.version}):`,
+    workflowForReading(after),
+    "",
+    "Open work items:",
+    ...openItems.length ? openItems.map((item) => `- ${item.work_item_id} (${item.issue}) on workflow ${item.workflow_version}, at ${item.stage === null ? "the end" : `step ${item.stage}.${item.step}`}, labels: ${labelsOfItemInWords(state, item)}`) : ["- none"],
+    "",
+    `How the current version does so far (Owner's objective: "${workflow.objective.text}"):`,
+    ...scoreboard ? scoreboardLines(scoreboard) : ["- no scoreboard"],
+    "",
+    "Answer with JSON only:",
+    '{"review":"<what you see wrong or missing; "Nothing to add." if nothing>"}'
+  ].join("\n");
+}
+function readStageReviewAnswer(answer) {
+  const reviewAnswer = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  if (!reviewAnswer || typeof reviewAnswer.review !== "string") throw new InvalidAnswer(`Drillmaster's review has no review: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR2)}`);
+  return { review: reviewAnswer.review.trim() || "Nothing to add." };
+}
+function buildMeasuresPrompt(item, workflow, events) {
+  const startRecords = new Set(labelRecordsOf(events, item.work_item_id).filter((record2) => !record2.work_item_id));
+  const itemEvents = events.filter((event) => startRecords.has(event) || "work_item_id" in event && event.work_item_id === item.work_item_id && !isTokenRecord(event));
+  const stepLines = workflow.stages.flatMap((stage) => stage.steps.map((step) => `- ${stage.n}.${step.n} ${step.name}: ${step.instruction.replace(/\n/g, " ")}`));
+  return [
+    `You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) is delivered. Judge the workflow's measures on it: what Agent did (the work traces), what it reported, the verdicts, and what Owner had to say or correct.`,
+    "",
+    "Everything recorded for the work item, oldest first:",
+    ...itemEvents.map(eventLine).slice(-MAX_EVENTS_IN_MEASURES_PROMPT),
+    ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
+    "",
+    ...REDO_AND_GOTO_LINES,
+    "",
+    `The steps of the workflow it ran on (version ${workflow.version}):`,
+    ...stepLines.length ? stepLines : ["- none"],
+    "",
+    ...measuresToJudge(workflow),
+    "",
+    "Answer with JSON only:",
+    `{${MEASURED_ANSWER_EXAMPLE}}`
+  ].join("\n");
+}
+var REDO_AND_GOTO_LINES = [
+  `Redo and goto: a redo (redo_queued, or a hand-in, verdict or skip with "redo": true) is planned work: the work item does earlier steps again before it leaves its own step, and that work counts on the step that called the redo. A goto (work_item_goto) is a move Owner allowed in Owner's own words. Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction. A gate that rejects with a redo (a verdict with redo_steps) is a rejection, as each rejection is. What Owner said that made the redo or the goto needed is judged as Owner's words always are.`
+];
+function readMeasuresAnswer(answer, workflow, itemEventIds) {
+  const parsed = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  const measured = readMeasuredAnswer(workflow, itemEventIds, parsed?.measured);
+  if (!measured) throw new InvalidAnswer(`Drillmaster's judgement of the measures is unreadable: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR2)}`);
+  return measured;
+}
+var MAX_QUOTED_KEY_WORDS = 1e3;
+var quoted = (text) => JSON.stringify(text.length > MAX_QUOTED_KEY_WORDS ? `${text.slice(0, MAX_QUOTED_KEY_WORDS)}...` : text);
+function ownerKeyLines(candidates) {
+  if (!candidates.length) return [];
+  return [
+    "",
+    "Where Owner may have supplied the work item's key: a work item starts and resumes only by its ticket's key, and when Agent has none it creates the ticket or asks Owner for the key. A key Owner supplies in chat counts toward a measure that counts Owner's friction when Agent had asked Owner for the key, at start and at resume alike; whether Agent asked, you decide from Agent's own words below. Owner naming the key unasked, as part of the request, is no friction.",
+    ...candidates.map((candidate) => {
+      const said = candidate.kind === "chat" ? `Owner said in chat: ${quoted(candidate.event.prompt ?? "")}` : `Owner answered in AskUserQuestion: ${quoted((candidate.event.answers ?? []).map((answer) => `${answer.question} ${answer.answer}${answer.notes ? ` (${answer.notes})` : ""}`).join("; "))}`;
+      const questions = (candidate.asked_in?.asked ?? candidate.event.asked ?? []).map((question) => question.question).join("; ");
+      const asked = candidate.kind === "answer" ? `Agent's question: ${quoted(questions || candidate.asked_in?.input || "")}` : candidate.asked_in ? `Agent's message before it: ${quoted(candidate.asked_in.agent_message ?? "")}` : "No message of Agent before it was traced.";
+      return `- ${candidate.event.id}, right before the work item's ${candidate.take_up}: ${said}. ${asked}`;
+    })
+  ];
+}
+var toRetroView = (event, noted) => ({
+  retro_id: event.retro_id,
+  at: event.at,
+  work_items: event.work_items,
+  summary: event.summary ?? "",
+  ...noted ? { analysis: noted.analysis, proposals: noted.proposals } : {}
+});
+
+// src/core/deprecated/inputs.ts
+var isYesNoInput = (input2) => input2.options.length === 2 && input2.options.some((option) => option.value === "yes") && input2.options.some((option) => option.value === "no");
+var optionLabelGuid = (inputGuid, option) => guidFromSeed(`label:${inputGuid}:${option}`);
+var validName = (text) => {
+  const name = text.replace(/[^\w-]+/g, "_").replace(/^[^A-Za-z_]/, "_$&");
+  return LABEL_NAME.test(name) ? name : `_${name}`;
+};
+var asSentence = (text) => /[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`;
+var optionLabelDescription = (optionDescription, instruction, options) => [asSentence(optionDescription), instruction.trim(), `One of: ${options.join(", ")}.`].filter(Boolean).join(" ");
+function labelsOfInputs(inputs, earlier = [], listed = []) {
+  const taken = /* @__PURE__ */ new Set([...CONDITION_KEYWORDS, ...listed.map((label) => label.name), ...inputs.filter(isYesNoInput).map((input2) => input2.name)]);
+  const optionCounts = /* @__PURE__ */ new Map();
+  for (const input2 of inputs.filter((candidate) => !isYesNoInput(candidate))) for (const option of input2.options) optionCounts.set(option.value, (optionCounts.get(option.value) ?? 0) + 1);
+  const earlierName = (origin) => earlier.find((label) => label.from_input?.guid === origin.guid && label.from_input.option === origin.option)?.name;
+  return inputs.flatMap((input2) => {
+    if (isYesNoInput(input2)) {
+      return [{ guid: input2.guid, name: input2.name, description: input2.instruction, from_input: { guid: input2.guid, name: input2.name } }];
+    }
+    const values = input2.options.map((option) => option.value);
+    return input2.options.map((option) => {
+      const origin = { guid: input2.guid, name: input2.name, option: option.value, option_description: option.description, instruction: input2.instruction };
+      const plain = LABEL_NAME.test(option.value) && !taken.has(option.value) && optionCounts.get(option.value) === 1 ? option.value : validName(`${input2.name}-${option.value}`);
+      const kept = earlierName(origin);
+      const name = kept !== void 0 && !taken.has(kept) ? kept : plain;
+      taken.add(name);
+      return { guid: optionLabelGuid(input2.guid, option.value), name, description: optionLabelDescription(option.description, input2.instruction, values), from_input: origin };
+    });
+  });
+}
+
+// src/core/deprecated/oldConditions.ts
+var InvalidCondition2 = class extends Error {
+};
+var SYMBOLS = ["==", "!=", "&&", "||", "!", "(", ")", "[", "]", ","];
+function tokenize2(text) {
+  const tokens = [];
+  let at = 0;
+  while (at < text.length) {
+    const rest = text.slice(at);
+    const space = /^\s+/.exec(rest);
+    if (space) {
+      at += space[0].length;
+      continue;
+    }
+    const name = /^[A-Za-z_][\w-]*/.exec(rest);
+    if (name) {
+      tokens.push({ type: "name", text: name[0], at });
+      at += name[0].length;
+      continue;
+    }
+    const quoted2 = /^'([^']*)'|^"([^"]*)"/.exec(rest);
+    if (quoted2) {
+      tokens.push({ type: "string", text: quoted2[1] ?? quoted2[2], at });
+      at += quoted2[0].length;
+      continue;
+    }
+    const symbol2 = SYMBOLS.find((candidate) => rest.startsWith(candidate));
+    if (!symbol2) throw new InvalidCondition2(`"${text}": unexpected "${rest[0]}" at ${at + 1}.`);
+    tokens.push({ type: "symbol", text: symbol2, at });
+    at += symbol2.length;
+  }
+  return tokens;
+}
+function parseOldCondition(text) {
+  const tokens = tokenize2(text);
+  let index = 0;
+  const fail = (expected) => {
+    const token = tokens[index];
+    throw new InvalidCondition2(`"${text}": expected ${expected} ${token ? `at "${token.text}" (${token.at + 1})` : "at the end"}.`);
+  };
+  const peekSymbol = (symbol2) => tokens[index]?.type === "symbol" && tokens[index].text === symbol2;
+  const takeSymbol = (symbol2) => peekSymbol(symbol2) ? (index++, true) : false;
+  const takeString = () => tokens[index]?.type === "string" ? tokens[index++].text : fail("a quoted value");
+  const parseOr = () => {
+    let left = parseAnd();
+    while (takeSymbol("||")) left = { kind: "or", left, right: parseAnd() };
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseUnary();
+    while (takeSymbol("&&")) left = { kind: "and", left, right: parseUnary() };
+    return left;
+  };
+  const parseUnary = () => {
+    if (takeSymbol("!")) return { kind: "not", operand: parseUnary() };
+    if (takeSymbol("(")) {
+      const inner = parseOr();
+      if (!takeSymbol(")")) fail('")"');
+      return inner;
+    }
+    return parseComparison();
+  };
+  const parseComparison = () => {
+    const input2 = tokens[index]?.type === "name" ? tokens[index++].text : fail("an input name");
+    if (takeSymbol("==")) return { kind: "compare", input: input2, op: "==", values: [takeString()] };
+    if (takeSymbol("!=")) return { kind: "compare", input: input2, op: "!=", values: [takeString()] };
+    if (tokens[index]?.type === "name" && tokens[index].text === "in") {
+      index++;
+      if (!takeSymbol("[")) fail('"["');
+      const values = [takeString()];
+      while (takeSymbol(",")) values.push(takeString());
+      if (!takeSymbol("]")) fail('"]"');
+      return { kind: "compare", input: input2, op: "in", values };
+    }
+    return fail("==, != or in");
+  };
+  if (tokens.length === 0) throw new InvalidCondition2("A condition is empty.");
+  const condition = parseOr();
+  if (index < tokens.length) fail("&&, || or the end");
+  return condition;
+}
+
+// src/core/deprecated/conditionLabels.ts
+function literalOf(labels, input2, value) {
+  const yesNo = labels.find((label) => (label.from_input?.name ?? label.name) === input2 && label.from_input?.option === void 0);
+  if (yesNo) return value === "yes" ? { kind: "label", name: yesNo.name } : { kind: "not", operand: { kind: "label", name: yesNo.name } };
+  const option = labels.find((label) => label.from_input?.name === input2 && label.from_input.option === value);
+  return { kind: "label", name: option?.name ?? validName(`${input2}-${value}`) };
+}
+var negate = (condition) => condition.kind === "not" ? condition.operand : { kind: "not", operand: condition };
+function convert(old, labels) {
+  switch (old.kind) {
+    case "compare": {
+      const literals = old.values.map((value) => literalOf(labels, old.input, value));
+      const any2 = literals.slice(1).reduce((left, right) => ({ kind: "or", left, right }), literals[0]);
+      return old.op === "!=" ? negate(any2) : any2;
+    }
+    case "not":
+      return negate(convert(old.operand, labels));
+    default:
+      return { kind: old.kind, left: convert(old.left, labels), right: convert(old.right, labels) };
+  }
+}
+var isOldCondition = (text) => {
+  try {
+    parseOldCondition(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+var labelConditionOf = (text, labels) => conditionText(convert(parseOldCondition(text), labels));
+
+// src/core/deprecated/workflow.ts
+var shortNameOf = (name) => name.split(/[\s_]+/).filter((word) => word && word !== "per").map((word) => word[0].toUpperCase()).join("").replace(/[^A-Z0-9]/g, "").slice(0, 3) || "M";
+var namesOf = (list) => Array.isArray(list) ? list.map((name) => ({ name })) : list;
+function migrateWorkflow(raw, previous, report) {
+  const parts = (list, what, convert2) => {
+    if (list === void 0 || list === null) return [];
+    if (!Array.isArray(list)) {
+      if (!report) throw new Error(`The ${what}s are not a list.`);
+      report(`its ${what}s are not a list, so they are left out`);
+      return [];
+    }
+    return list.flatMap((part, index) => {
+      try {
+        if (!part || typeof part !== "object") throw new Error("it is not an object");
+        return [convert2(part, index)];
+      } catch (error62) {
+        if (!report) throw error62;
+        report(`${what} ${index + 1} could not be converted (${error62 instanceof Error ? error62.message : String(error62)}), so it is left out`);
+        return [];
+      }
+    });
+  };
+  const { storage: _storage, metrics: oldMetrics, inputs: oldInputs, ...document } = structuredClone(raw);
+  const version2 = toSemver(document.version);
+  const used = /* @__PURE__ */ new Set();
+  const guidFor = (existing, earlier, seed) => {
+    let guid3 = typeof existing === "string" && existing ? existing : earlier && !used.has(earlier) ? earlier : guidFromSeed(seed);
+    for (let attempt = 1; used.has(guid3); attempt++) guid3 = guidFromSeed(`${seed}#${attempt}`);
+    used.add(guid3);
+    return guid3;
+  };
+  const earlierStage = (name) => previous?.stages.find((stage) => stage.name === name);
+  const earlierStep = (stageName, name) => earlierStage(stageName)?.steps.find((step) => step.name === name) ?? previous?.stages.flatMap((stage) => stage.steps).find((step) => step.name === name);
+  const earlierPolicy = (name) => previous?.policies.find((policy) => policy.name === name);
+  const named = (name) => {
+    if (typeof name !== "string") throw new Error("it has no name");
+    return name;
+  };
+  const objectiveMeasures = parts(namesOf(document.objective?.measures), "measure of the objective", ({ name }) => currentMeasureName(named(name)));
+  const measures = parts(document.measures, "measure", (measure) => ({ ...measure, name: named(measure.name) }));
+  const experiments = parts(document.experiments, "experiment", (experiment) => ({ ...experiment, measure: currentMeasureName(named(experiment.measure)), ...isOldMeasureName(experiment.measure) ? { rebaseline: true } : {} }));
+  const labels = labelsOfDocument(document, oldInputs ?? oldMetrics, previous, guidFor, parts);
+  const labelCondition = (text) => typeof text === "string" && isOldCondition(text) ? labelConditionOf(text, labels.converted) : text;
+  const namesOwnerFriction = [...objectiveMeasures, ...experiments.map((experiment) => experiment.measure)].includes(OWNER_FRICTION.name);
+  return {
+    ...document,
+    version: version2,
+    ...document.objective ? { objective: { ...document.objective, measures: objectiveMeasures } } : {},
+    measures: (namesOwnerFriction && !measures.some((measure) => measure.name === OWNER_FRICTION.name) ? [...measures, { ...OWNER_FRICTION }] : measures).map((measure, index) => ({
+      short: shortNameOf(measure.name),
+      color: MEASURE_COLORS[index % MEASURE_COLORS.length],
+      ...measure
+    })),
+    stages: parts(document.stages, "stage", (stage) => ({
+      ...stage,
+      ...stage.if ? { if: labelCondition(stage.if) } : {},
+      guid: guidFor(stage.guid, earlierStage(stage.name)?.guid, `stage:${stage.name}`),
+      purpose: stage.purpose ?? "",
+      steps: parts(stage.steps, `stage ${stage.n ?? stage.name}, step`, ({ update: _update, ...step }) => ({
+        ...step,
+        ...step.if ? { if: labelCondition(step.if) } : {},
+        guid: guidFor(step.guid, earlierStep(stage.name, step.name)?.guid, `step:${stage.name}/${step.name}`),
+        instruction: step.instruction ?? "",
+        rules: (step.rules ?? []).map((ruleRef) => ruleRef.replace(/^rule\s+/, ""))
+      }))
+    })),
+    policies: parts(document.policies, "policy", (policy) => ({
+      ...policy,
+      guid: guidFor(policy.guid, earlierPolicy(policy.name)?.guid, `policy:${policy.name}`),
+      rules: parts(policy.rules, `policy ${policy.name}, rule`, (rule) => ({
+        ...rule,
+        guid: guidFor(rule.guid, earlierPolicy(policy.name)?.rules.find((candidate) => candidate.id === rule.id)?.guid, `rule:${policy.name} ${rule.id}`)
+      }))
+    })),
+    labels: labels.all,
+    tool_captures: parts(document.tool_captures, "tool capture", (capture) => ({
+      ...capture,
+      guid: guidFor(capture.guid, previous?.tool_captures.find((candidate) => candidate.name === capture.name)?.guid, `capture:${capture.name}`)
+    })),
+    experiments: experiments.map((experiment) => ({ hypothesis: "", null_hypothesis: "", baseline_sd: 0, target: null, judge_after: 3, version: version2, ...experiment }))
+  };
+}
+function labelsOfDocument(document, oldInputs, previous, guidFor, parts) {
+  if (Array.isArray(document.labels)) {
+    const all = parts(document.labels, "label", ({ set_at: _setAt, by: _by, ...label }) => {
+      const guid3 = guidFor(label.guid, previous?.labels.find((candidate) => candidate.name === label.name)?.guid, `label:${label.name}`);
+      return { ...label, guid: guid3, ...label.from_input ? { from_input: optionOriginOf(label, previous?.labels.find((candidate) => candidate.guid === guid3)) } : {} };
+    });
+    return { all, converted: all.flatMap((label) => label.from_input ? [{ ...label, from_input: label.from_input }] : []) };
+  }
+  const inputs = parts(oldInputs, "input", ({ at: _at, at_step: _atStep, set_at: _setAt, by: _by, categories, ...input2 }) => ({
+    ...input2,
+    guid: guidFor(input2.guid, previous?.labels.find((label) => label.from_input?.name === input2.name)?.from_input?.guid, `metric:${input2.name}`),
+    options: input2.options ?? categories,
+    instruction: input2.instruction ?? ""
+  }));
+  const converted = labelsOfInputs(inputs, previous?.labels).map((label) => label.guid === label.from_input.guid ? label : { ...label, guid: guidFor(label.guid, void 0, label.guid) });
+  return { all: converted, converted };
+}
+function optionOriginOf(label, earlier) {
+  const origin = label.from_input;
+  if (origin.option === void 0 || origin.option_description !== void 0 && origin.instruction !== void 0) return origin;
+  const kept = earlier?.from_input;
+  if (kept?.guid === origin.guid && kept.option === origin.option && kept.option_description !== void 0 && kept.instruction !== void 0) {
+    return { ...origin, option_description: origin.option_description ?? kept.option_description, instruction: origin.instruction ?? kept.instruction };
+  }
+  const told = label.description.replace(/\s*One of: [^]*$/, "");
+  const end = told.search(/[.!?](\s|$)/);
+  const [optionDescription, instruction] = end < 0 ? [told, ""] : [told.slice(0, told[end] === "." ? end : end + 1), told.slice(end + 1).trim()];
+  return { ...origin, option_description: origin.option_description ?? optionDescription.trim(), instruction: origin.instruction ?? instruction };
+}
+
+// src/core/deprecated/before029.ts
+var before029 = {
+  release: "0.29.0",
+  since: "0.30.0",
+  workflow: migrateWorkflow,
+  event(event) {
+    switch (event.type) {
+      case "post_mortem_written":
+        return postMortem(event);
+      case "change_staged": {
+        const { open_items: _openItems, ...staged } = event;
+        if (!staged.ops) return staged;
+        const ops = currentOps(staged.ops);
+        return ops && { ...staged, ops };
+      }
+      case "stage_rebased": {
+        if (!event.ops) return event;
+        const rewritten = event.ops.map((change) => ({ ...change, ops: currentOps(change.ops) }));
+        return rewritten.every((change) => change.ops) ? { ...event, ops: rewritten } : void 0;
+      }
+      case "stage_asked": {
+        const { open_items: _openItems, ...staging } = event.staging;
+        if (!staging.ops) return { ...event, staging };
+        const ops = currentOps(staging.ops);
+        return ops && { ...event, staging: { ...staging, ops } };
+      }
+      default:
+        return event;
+    }
+  }
+};
+var asFeedbackList = (value) => {
+  if (Array.isArray(value)) return value;
+  return typeof value === "string" && value.trim() ? [{ refs: [], text: value }] : [];
+};
+var inputRefs = (entries) => entries.map((entry) => ({ ...entry, refs: (entry.refs ?? []).map((mention) => mention.ref.startsWith("metric ") ? { ...mention, ref: `input ${mention.ref.slice("metric ".length)}` } : mention) }));
+function postMortem(event) {
+  const { keep, change, free_text: freeText, experiment_reflections: _reflections, author, measured, judged_through: judgedThrough, ...rest } = event;
+  if (author === "drillmaster") {
+    return { ...rest, type: "measures_judged", measured: measured ?? [], ...judgedThrough ? { judged_through: judgedThrough } : {} };
+  }
+  return { ...rest, author, keep: inputRefs(asFeedbackList(keep)), change: inputRefs([...asFeedbackList(change), ...asFeedbackList(freeText)]) };
+}
+var withoutUpdate = (step) => {
+  if (!step || typeof step !== "object") return step;
+  const { update: _update, ...rest } = step;
+  return rest;
+};
+function currentOps(ops) {
+  const current = ops.map((raw) => {
+    const op = raw;
+    if (op?.op === "add_step") return { ...op, step: withoutUpdate(op.step) };
+    if (op?.op === "add_stage" && Array.isArray(op.steps)) return { ...op, steps: op.steps.map(withoutUpdate) };
+    return op?.op === "change_step" ? withoutUpdate(op) : op;
+  });
+  const conditions = (op) => [op?.if, op?.step?.if, ...Array.isArray(op?.steps) ? op.steps.map((step) => step?.if) : []];
+  return current.every((op) => WorkflowOp.safeParse(op).success && !conditions(op).some((text) => typeof text === "string" && isOldCondition(text))) ? current : void 0;
+}
+
+// src/core/deprecated/index.ts
+var CONVERSIONS = [before029];
+var TYPES = {
+  project_initialized: true,
+  workflow_changed: true,
+  session_registered: true,
+  session_transcript: true,
+  tokens_used: true,
+  reviewer_used: true,
+  work_item_started: true,
+  work_item_resumed: true,
+  work_item_updated: true,
+  work_item_update_told: true,
+  redo_queued: true,
+  work_item_goto: true,
+  step_skip_requested: true,
+  step_skip_decided: true,
+  session_bound: true,
+  work_trace: true,
+  work_reported: true,
+  gate_submitted: true,
+  gate_verdict: true,
+  review_failed: true,
+  work_item_delivered: true,
+  work_item_abandoned: true,
+  work_item_stopped: true,
+  take_up_refused: true,
+  work_item_edited: true,
+  labels_reported: true,
+  labels_checked: true,
+  labels_needed: true,
+  post_mortem_written: true,
+  measures_judged: true,
+  retrospective_noted: true,
+  retrospective_ran: true,
+  owner_asked: true,
+  owner_commented: true,
+  owner_words_judged: true,
+  change_staged: true,
+  stage_rebased: true,
+  stage_handed_in: true,
+  stage_decided: true,
+  stage_dropped: true,
+  stage_noted: true,
+  stage_advised: true,
+  stage_asked: true,
+  stage_ask_answered: true,
+  deprecated: true
+};
+function deprecate(written) {
+  const text = (value) => typeof value === "string" ? value : void 0;
+  const old = written;
+  const about = Object.fromEntries(
+    Object.entries({ work_item_id: text(old.work_item_id), session_id: text(old.session_id), workflow_version: text(old.workflow_version) }).filter(([, value]) => value !== void 0)
+  );
+  return { id: written.id, at: written.at, ...written.writer !== void 0 ? { writer: written.writer } : {}, type: "deprecated", was: String(old.type), about, written: old };
+}
+var SEMVER2 = /^\d+\.\d+\.\d+$/;
+var isWorkflowEvent = (event) => event.type === "project_initialized" || event.type === "workflow_changed";
+var writtenBefore = (event, release2) => !event.drillmaster_version || !SEMVER2.test(event.drillmaster_version) || compareVersions(event.drillmaster_version, release2) < 0;
+var LogConverter = class {
+  constructor(conversions = CONVERSIONS) {
+    this.conversions = conversions;
+  }
+  conversions;
+  /** The staging events with no form now, and those made on them, each with the version whose conversion ended it. */
+  endedStaging = /* @__PURE__ */ new Map();
+  versionsOf = [];
+  /** The parts of workflow documents that no conversion could read, for Owner. */
+  problems = [];
+  all(written) {
+    this.versionsOf = [/* @__PURE__ */ new Map(), ...this.conversions.map(() => /* @__PURE__ */ new Map())];
+    this.problems = [];
+    this.endedStaging.clear();
+    const latest = this.conversions.map(() => void 0);
+    const documents = /* @__PURE__ */ new Map();
+    for (const event of written) {
+      if (!isWorkflowEvent(event) || !event.workflow) continue;
+      let document = event.workflow;
+      const keep = (stage) => {
+        const version2 = versionOf(document);
+        if (version2 !== void 0 && !this.versionsOf[stage].has(version2)) this.versionsOf[stage].set(version2, document);
+      };
+      keep(0);
+      this.conversions.forEach((conversion, index) => {
+        let readable = true;
+        if (conversion.workflow && writtenBefore(event, conversion.release)) {
+          const converted = this.converted(conversion, document, latest[index]);
+          readable = converted !== void 0;
+          document = converted ?? document;
+        }
+        if (readable) latest[index] = document;
+        keep(index + 1);
+      });
+      if (document !== event.workflow) documents.set(event.id, document);
+    }
+    const convertAll = () => written.map((event) => documents.has(event.id) ? { ...event, workflow: documents.get(event.id) } : this.next(event));
+    for (; ; ) {
+      const ended = this.endedStaging.size;
+      const converted = convertAll();
+      if (this.endedStaging.size === ended) return converted;
+    }
+  }
+  /** Whether an event, arriving, changes what others convert to: the log is then converted again as a whole. */
+  changesOthers(written) {
+    return isWorkflowEvent(written) || isStagingEvent(written) && this.next(written).type === "deprecated";
+  }
+  next(written) {
+    if (isWorkflowEvent(written)) return written;
+    if (this.madeOnEnded(written)) return deprecate(written);
+    let event = written;
+    for (const [index, conversion] of this.conversions.entries()) {
+      if (!conversion.event || !writtenBefore(written, conversion.release)) continue;
+      try {
+        event = conversion.event(event, {
+          before: (version2) => this.version(index, version2),
+          after: (version2) => this.version(index + 1, version2)
+        });
+      } catch {
+        event = void 0;
+      }
+      if (!event) {
+        if (isStagingEvent(written) && written.type !== "stage_dropped") this.endedStaging.set(written.id, conversion.since ?? conversion.release);
+        return deprecate(written);
+      }
+    }
+    return Object.hasOwn(TYPES, event.type) ? event : deprecate(written);
+  }
+  /**
+   * Whether a staging event continues a staged change of which a part has no form now. The staged
+   * change is dropped as a whole, also what was added to it, its hand-in and Owner's yes to it: that
+   * was a yes to all of it. A drop ends it, and so does what is staged after the upgrade.
+   */
+  madeOnEnded(event) {
+    if (!isStagingEvent(event) || event.type === "stage_dropped" || !event.base) return false;
+    const since = this.endedStaging.get(event.base);
+    if (since === void 0 || !writtenBefore(event, since)) return false;
+    this.endedStaging.set(event.id, since);
+    return true;
+  }
+  version(stage, version2) {
+    return version2 === void 0 ? void 0 : this.versionsOf[stage]?.get(toSemver(version2));
+  }
+  converted(conversion, document, previous) {
+    const report = (problem) => {
+      this.problems.push(`workflow ${versionOf(document) ?? "(no version)"}: ${problem}`);
+    };
+    try {
+      return conversion.workflow(document, previous, report);
+    } catch (error62) {
+      report(`it could not be read in the form of ${conversion.release}, so it is used as it was written: ${error62 instanceof Error ? error62.message : String(error62)}`);
+      return void 0;
+    }
+  }
+};
+var versionOf = (document) => document.version === void 0 || document.version === null ? void 0 : toSemver(document.version);
+var convertLog = (written) => new LogConverter().all(written);
+
+// src/pins.ts
+var UPGRADE_SKILL = "/drillmaster:upgrade";
+var majorOf = (version2) => version2.split(".")[0];
+function pinStanding(pinnedVersion2) {
+  const order = compareVersions(pinnedVersion2, VERSION);
+  if (order === 0) return "current";
+  if (order > 0) return "newer";
+  return majorOf(pinnedVersion2) === majorOf(VERSION) ? "behind" : "other major";
+}
+var TOOLS_FOR_ANY_PIN = /* @__PURE__ */ new Set(["workflow_get", "workflow_find", "work_item_find", "query_logs"]);
+var READS_THAT_WORK = `Until then only the reads work (${[...TOOLS_FOR_ANY_PIN].join(", ")}, and the viewer).`;
+function wayForward(pinnedVersion2) {
+  if (pinStanding(pinnedVersion2) === "newer") return 'Update the plugin as the Drillmaster README says ("Upgrading"), then start a new session.';
+  return `Owner types ${UPGRADE_SKILL} in this session. It needs a network connection. Then update the plugin on each other machine (Drillmaster README, "Upgrading").`;
+}
+function heldBecause(pinnedVersion2) {
+  const standing = pinStanding(pinnedVersion2);
+  if (standing === "current") return void 0;
+  if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}`;
+  return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}`;
+}
+var refusalUnderPin = (pinnedVersion2) => `Drillmaster takes no work now: ${heldBecause(pinnedVersion2)}. ${wayForward(pinnedVersion2)} ${READS_THAT_WORK}`;
+var pinNotice = (pinnedVersion2) => `${refusalUnderPin(pinnedVersion2)} Drillmaster still records this session, on this machine, and writes nothing to the Drillmaster repository.`;
+var isUpgradeCommand = (words) => /^\/drillmaster:upgrade(\s|$)/.test(words.trim());
 
 // src/adapters/gitRepository.ts
 import { spawn } from "node:child_process";
@@ -23719,30 +24550,38 @@ var GitRepository = class {
    * are laid on top of the remote's branch and pushed again: writers never share an event file, so
    * this never conflicts. Files `addOnly` matches (version files, which writers share) are added
    * only where the remote lacks them; the remote's files that `stale` matches and this branch no
-   * longer has are deleted.
+   * longer has are deleted. `afterFetch` runs once the remote's branch is fetched again, before
+   * anything is laid on it: what it throws stops the push.
    */
-  async push(branch, ownsFile, { addOnly, stale } = {}) {
+  async push(branch, ownsFile, { afterFetch, ...onTop } = {}) {
     for (let attempt = 1; attempt <= PUSH_ATTEMPTS; attempt++) {
       const pushed = await this.git({ args: ["push", "--quiet", "origin", `refs/heads/${branch}:refs/heads/${branch}`], allowFailure: true });
       if (pushed.ok) return;
       const fetched = await this.git({ args: ["fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], allowFailure: true });
-      const remoteTip = fetched.ok ? await this.tip(`refs/remotes/origin/${branch}`) : null;
-      const localTip = await this.tip(`refs/heads/${branch}`);
-      if (!remoteTip || !localTip) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`);
-      const local = await this.filesUnder(localTip);
-      const localPaths = new Set(local.map((file2) => file2.path));
-      const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file2) => file2.path));
-      const ours = local.filter((file2) => ownsFile(file2.path) || addOnly?.(file2.path) && !remotePaths.has(file2.path));
-      const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : [];
-      const tree = await this.buildTree(remoteTip, ours, removed);
-      if (tree === await this.treeOf(remoteTip)) {
-        await this.git({ args: ["update-ref", `refs/heads/${branch}`, remoteTip] });
-        return;
-      }
-      const commit = (await this.git({ args: ["commit-tree", tree, "-p", remoteTip, "-m", `Drillmaster: ${branch} on top of the remote`] })).stdout.trim();
-      await this.git({ args: ["update-ref", `refs/heads/${branch}`, commit] });
+      if (!fetched.ok || !await this.tip(`refs/remotes/origin/${branch}`) || !await this.tip(`refs/heads/${branch}`)) throw new GitError(`Could not push ${branch}: ${pushed.stderr.trim()}`);
+      await afterFetch?.();
+      if (!await this.layOnTop(branch, ownsFile, onTop)) return;
     }
     throw new GitError(`Could not push ${branch} after ${PUSH_ATTEMPTS} attempts.`);
+  }
+  /**
+   * Makes the local branch the fetched remote one with this writer's own files on top, as `push`
+   * says, and pushes nothing. False when the remote has them all: the local branch is then the remote's.
+   */
+  async layOnTop(branch, ownsFile, { addOnly, stale } = {}) {
+    const remoteTip = await this.tip(`refs/remotes/origin/${branch}`);
+    const localTip = await this.tip(`refs/heads/${branch}`);
+    if (!remoteTip || !localTip) throw new GitError(`There is no fetched and local ${branch} to bring together.`);
+    const local = await this.filesUnder(localTip);
+    const localPaths = new Set(local.map((file2) => file2.path));
+    const remotePaths = new Set((await this.filesUnder(remoteTip)).map((file2) => file2.path));
+    const ours = local.filter((file2) => ownsFile(file2.path) || addOnly?.(file2.path) && !remotePaths.has(file2.path));
+    const removed = stale ? [...remotePaths].filter((filePath) => stale(filePath) && !localPaths.has(filePath)) : [];
+    const tree = await this.buildTree(remoteTip, ours, removed);
+    const missing = tree !== await this.treeOf(remoteTip);
+    const commit = missing ? (await this.git({ args: ["commit-tree", tree, "-p", remoteTip, "-m", `Drillmaster: ${branch} on top of the remote`] })).stdout.trim() : remoteTip;
+    await this.git({ args: ["update-ref", `refs/heads/${branch}`, commit] });
+    return missing;
   }
   async deleteBranch(branch) {
     await this.git({ args: ["update-ref", "-d", `refs/heads/${branch}`], allowFailure: true });
@@ -23883,18 +24722,28 @@ var RepositoryConflict = class extends Error {
 };
 var RepositoryLayoutTooNew = class extends RepositoryConflict {
 };
+var PinnedToAnotherVersion = class extends RepositoryConflict {
+  constructor(pin) {
+    super(`Drillmaster leaves the Drillmaster repository as it is: ${heldBecause(pin) ?? `the project is pinned to Drillmaster ${pin}`}.`);
+    this.pin = pin;
+  }
+  pin;
+};
 var NoClone = class extends Error {
 };
 var pinJson = (pin) => JSON.stringify(pin, null, 2) + "\n";
+var versionOf2 = (pin) => typeof pin?.drillmaster_version === "string" ? pin.drillmaster_version : void 0;
 var RepositoryPublisher = class _RepositoryPublisher {
-  constructor(cloneDir, place, writer, gitOptions = {}) {
+  constructor(cloneDir, place, writer, { version: version2 = VERSION, ...gitOptions } = {}) {
     this.place = place;
     this.writer = writer;
+    this.version = version2;
     this.git = new GitRepository(cloneDir, place.url, gitOptions);
   }
   place;
   writer;
   git;
+  version;
   static forProject(projectsRoot, projectKey, place, writer) {
     return new _RepositoryPublisher(path2.join(projectsRoot, projectKey, "repository.git"), place, writer);
   }
@@ -23922,35 +24771,60 @@ var RepositoryPublisher = class _RepositoryPublisher {
       );
     }
   }
+  /** Refuses to write under a pin of another version. A repository with no pin holds nothing back. */
+  refuseOtherPin(pin) {
+    const pinned = versionOf2(pin);
+    if (pinned !== void 0 && compareVersions(pinned, this.version) !== 0) throw new PinnedToAnotherVersion(pinned);
+  }
+  /** The one check before a write, on the pin as just fetched (round 34, D5); returns that pin. */
+  async fence() {
+    const pin = await this.remotePin();
+    this.refuseOtherPin(pin);
+    this.refuseNewer(layoutOfPin(pin && pinJson(pin)));
+    return pin;
+  }
+  afterFetch = async () => void await this.fence();
+  /** The same when only an item's branch was fetched again: the pin is on main. */
+  fetchMainAndFence = async () => {
+    await this.git.fetch();
+    await this.fence();
+  };
+  /** The check before a read: a newer pin's data may be in a form this build doesn't know. Returns the pin. */
+  refuseToReadNewer(pinText) {
+    const pinned = pinText ? versionOf2(JSON.parse(pinText)) : void 0;
+    if (pinned !== void 0 && compareVersions(pinned, this.version) > 0) throw new PinnedToAnotherVersion(pinned);
+    this.refuseNewer(layoutOfPin(pinText));
+    return pinned;
+  }
   /**
-   * Changes the pin file by setting only this change's fields in the file main has. When another
-   * machine pushed first, its pin stands and the change is made again on top of it.
+   * Changes the pin file by setting only this change's fields in the file main has. `check` refuses
+   * the pin each attempt fetched. When another machine pushed first, its pin stands, and the change
+   * is checked and made again on top of it.
    */
-  async changePin(change, message) {
+  async changePin(check2, change, message) {
     for (let attempt = 1; attempt <= PIN_ATTEMPTS; attempt++) {
       await this.mainAsTheRemoteHasIt();
       const pin = await this.remotePin() ?? {};
-      this.refuseNewer(layoutOfPin(pinJson(pin)));
+      check2(pin);
       const next = change(pin);
       if (pinJson(next) === pinJson(pin)) return;
       const onLocalMain = await this.git.readFile(`refs/heads/${MAIN2}`, pinFile(this.place.folder));
       if (onLocalMain === pinJson(next) && await this.git.tryPush(MAIN2)) return;
       await this.git.writeFiles(MAIN2, { [pinFile(this.place.folder)]: pinJson(next) }, message);
       if (await this.git.tryPush(MAIN2)) return;
-      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
+      await this.git.fetch();
+      await this.git.layOnTop(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
     }
     throw new RepositoryConflict(`The pin of folder "${this.place.folder}" kept changing on another machine; try again.`);
   }
   /**
-   * Refuses a repository in a newer layout and moves one in an older layout to this one's mark,
-   * before anything else is written. Returns false when main has no pin yet (no setup).
+   * Checks the fence and moves a repository in an older layout to this one's mark, before anything
+   * else is written. Returns false when main has no pin yet (no setup).
    */
   async layoutKnown() {
-    const pin = await this.remotePin();
+    const pin = await this.fence();
     if (!pin) return false;
-    const layout = layoutOfPin(pinJson(pin));
-    this.refuseNewer(layout);
-    if (layout < LAYOUT) await this.changePin((current) => ({ ...current, layout: LAYOUT }), `${this.place.folder}: layout ${LAYOUT}`);
+    if (layoutOfPin(pinJson(pin)) < LAYOUT) await this.changePin((current) => this.refuseOtherPin(current), (current) => ({ ...current, layout: LAYOUT }), `${this.place.folder}: layout ${LAYOUT}`);
     return true;
   }
   /** Starts the project's folder on main with the pin and its first workflow version, refusing a folder that has a project already. */
@@ -23994,40 +24868,42 @@ var RepositoryPublisher = class _RepositoryPublisher {
       }
       await this.git.writeFiles(MAIN2, { [nextFile]: workflowJson(next) }, message);
       if (await this.git.tryPush(MAIN2)) return;
-      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: (filePath) => this.isVersionFile(filePath) && filePath !== nextFile });
+      await this.git.fetch();
+      await this.git.layOnTop(MAIN2, this.ownsEventFile, { addOnly: (filePath) => this.isVersionFile(filePath) && filePath !== nextFile });
     }
     throw new RepositoryConflict(`Main kept moving on another machine while workflow ${next.version} was pushed; try again.`);
   }
-  /**
-   * Refuses a pin that moves back, one too old to know the repository's layout, or a repository this
-   * Drillmaster doesn't know, writing nothing.
-   */
-  /** Checks the pin may move to this version, from a fetch that worked; returns the pin it saw. */
+  /** Refuses a move of `pin` that goes back, one to a version too old for the layout, and a repository in a newer layout. */
+  refuseMove(pin, to) {
+    const layout = layoutOfPin(pinJson(pin));
+    this.refuseNewer(layout);
+    if (compareVersions(to, FIRST_VERSION_OF_LAYOUT) < 0) {
+      throw new RepositoryConflict(`Drillmaster ${to} doesn't know layout ${LAYOUT} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`);
+    }
+    const back = refusesPinMove(versionOf2(pin), to);
+    if (back) throw new RepositoryConflict(back);
+  }
+  /** Checks the pin may move to this version, from a fetch that worked, writing nothing; returns the pin it saw. */
   async checkPin(drillmasterVersion) {
     await this.git.ensureClone();
     await this.git.fetch();
     const pin = await this.remotePin() ?? {};
-    const layout = layoutOfPin(pinJson(pin));
-    this.refuseNewer(layout);
-    if (layout >= LAYOUT && compareVersions(drillmasterVersion, FIRST_VERSION_OF_LAYOUT) < 0) {
-      throw new RepositoryConflict(`Drillmaster ${drillmasterVersion} doesn't know layout ${layout} of folder "${this.place.folder}": pin ${FIRST_VERSION_OF_LAYOUT} or later.`);
-    }
-    const back = refusesPinMove(typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0, drillmasterVersion);
-    if (back) throw new RepositoryConflict(back);
-    return typeof pin.drillmaster_version === "string" ? pin.drillmaster_version : void 0;
+    this.refuseMove(pin, drillmasterVersion);
+    return versionOf2(pin);
   }
-  /** Pins a Drillmaster version, keeping the layout; never one too old to know the repository's layout. */
+  /**
+   * The upgrade (round 34, D7): pins a Drillmaster version and marks its layout, in one commit. The
+   * move is checked on the pin each attempt fetched, so of two at the same time the higher one stays.
+   */
   async pushPin(drillmasterVersion) {
-    await this.checkPin(drillmasterVersion);
-    await this.changePin((pin) => ({ ...pin, drillmaster_version: drillmasterVersion }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`);
+    await this.changePin((pin) => this.refuseMove(pin, drillmasterVersion), (pin) => ({ ...pin, drillmaster_version: drillmasterVersion, layout: LAYOUT }), `${this.place.folder}: Drillmaster ${drillmasterVersion}`);
   }
   /** The pin on the remote's main: fetched now, or as last fetched when the remote can't be reached. */
   async readPin() {
     await this.git.ensureClone();
     await this.git.fetch().catch(() => {
     });
-    const version2 = (await this.remotePin())?.drillmaster_version;
-    return typeof version2 === "string" ? version2 : void 0;
+    return versionOf2(await this.remotePin());
   }
   /**
    * The pin on the remote's main, read without taking any lock: main is fetched only into
@@ -24046,8 +24922,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     }
     if (!commit && strict) throw new GitError(`A fetch of main from ${this.place.url} worked, but named no commit of main, twice.`);
     const text = await this.git.readFile(commit ?? REMOTE_MAIN, pinFile(this.place.folder));
-    const version2 = text ? JSON.parse(text).drillmaster_version : void 0;
-    return typeof version2 === "string" ? version2 : void 0;
+    return text ? versionOf2(JSON.parse(text)) : void 0;
   }
   /**
    * The version files the remote's main has, by path, with their blob ids. Only the remote's count:
@@ -24060,15 +24935,17 @@ var RepositoryPublisher = class _RepositoryPublisher {
   /**
    * Writes this writer's events in the repository's layout, with the version files main lacks. A
    * repository in layout 1 is marked first, then this writer's old files go in the same commit as
-   * its new ones. Offline, it goes by main as last fetched; with nothing fetched, it writes nothing.
+   * its new ones. A failed fetch throws, and nothing is written: without it nothing tells whether the
+   * pin moved (round 34, D5).
+   * `events` are the events as they were written, so old ones stay as they are (round 34, D10);
+   * `state` is the state the log folds from them in the forms of now.
    */
-  async publish(events, readArtifact = async () => void 0) {
+  async publish(events, readArtifact = async () => void 0, state = foldState(convertLog(events))) {
     await this.git.ensureClone();
-    await this.git.fetch().catch(() => {
-    });
+    await this.git.fetch();
     if (!await this.layoutKnown()) return;
     const folder = this.place.folder;
-    const files = filesOfWriter(events, foldState(events), folder, this.writer, await this.versionBlobs());
+    const files = filesOfWriter(events, state, folder, this.writer, await this.versionBlobs());
     const treePaths = /* @__PURE__ */ new Map();
     const pathsOn = async (ref) => {
       if (!treePaths.has(ref)) treePaths.set(ref, await this.git.tip(ref) ? new Set((await this.git.filesUnder(ref, `${folder}/items`)).map((file2) => file2.path)) : /* @__PURE__ */ new Set());
@@ -24095,7 +24972,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     const moving = await this.git.tip(`refs/heads/${MAIN2}`) !== null && (await this.git.filesUnder(`refs/heads/${MAIN2}`, folder)).some((file2) => staleOnMain(file2.path));
     const message = moving ? `Drillmaster: project events, moved to layout ${LAYOUT}` : "Drillmaster: project events";
     await this.git.writeFiles(MAIN2, onMain, message, { under: folder, stale: staleOnMain });
-    if (await this.isAhead(MAIN2)) await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain });
+    if (await this.isAhead(MAIN2)) await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, stale: staleOnMain, afterFetch: this.afterFetch });
     for (const entry of merged) if (entry.complete && await this.git.tip(`refs/heads/${entry.branch}`)) await this.git.deleteBranch(entry.branch);
     for (const entry of files.items) {
       if (merged.includes(entry)) continue;
@@ -24104,10 +24981,10 @@ var RepositoryPublisher = class _RepositoryPublisher {
       const stale = isStaleInItem(entry.folder, this.writer, entry.files);
       const where = entry.item.stage === null ? "past its last work step" : `at work step ${entry.item.stage}.${entry.item.step}`;
       await this.git.writeFiles(entry.branch, itemFiles, `${workItemId} (${entry.item.issue}) ${where}`, { under: entry.folder, stale });
-      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale });
+      if (await this.isAhead(entry.branch)) await this.git.push(entry.branch, this.ownsEventFile, { stale, afterFetch: this.fetchMainAndFence });
       if (!entry.complete) continue;
       await this.git.squashMerge(entry.branch, entry.folder, mergeMessage(entry.item));
-      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile });
+      await this.git.push(MAIN2, this.ownsEventFile, { addOnly: this.isVersionFile, afterFetch: this.afterFetch });
       await this.git.deleteBranch(entry.branch);
     }
   }
@@ -24124,27 +25001,29 @@ var RepositoryPublisher = class _RepositoryPublisher {
    * event of the same writer wait for the next import, so each writer's events still come in order.
    */
   async importEvents() {
-    return (await this.importKeyedEvents()).map((keyed) => keyed.event);
+    return (await this.importKeyedEvents()).events.map((keyed) => keyed.event);
   }
-  /** The import, with where each event sits in the repository. */
+  /** The import, with where each event sits in the repository, and the pin the fetch brought. A newer pin throws. */
   async importKeyedEvents() {
     await this.git.ensureClone();
     await this.git.fetch();
-    this.refuseNewer(layoutOfPin(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder))));
+    const pin = this.refuseToReadNewer(await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder)));
     const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder));
     this.waitingFor = read.waitingFor;
-    return read.events;
+    return { ...read, pin };
   }
   /**
    * Every event of the clone as it is, without network: local branches and fetched ones (issue
    * #68). Any git error throws, as does a clone that isn't there or a layout this Drillmaster
-   * doesn't know. Events of this writer's own files that wait for a version file are reported.
+   * doesn't know. A newer pin doesn't: what was fetched before it moved still loads, for the reads
+   * that work under any pin. Events of this writer's own files that wait for a version file are reported.
    */
   async localEvents() {
     if (!this.git.hasClone()) throw new NoClone(`There is no clone of ${this.place.url} on this machine yet.`);
     const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(this.place.folder)) ?? await this.git.readFile(`refs/heads/${MAIN2}`, pinFile(this.place.folder));
     this.refuseNewer(layoutOfPin(pinText));
-    return this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }));
+    const read = await this.eventsOf(await this.git.readJsonlEntries(this.place.folder, { strict: true }));
+    return { ...read, pin: pinText ? versionOf2(JSON.parse(pinText)) : void 0 };
   }
   /** Clones the repository when this machine has no clone of it yet. */
   ensureClone() {
@@ -24203,7 +25082,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
     await this.git.fetch();
     const folder = this.place.folder;
     const pinText = await this.git.readFile(REMOTE_MAIN, pinFile(folder));
-    const pinVersion = pinText ? JSON.parse(pinText).drillmaster_version : void 0;
+    const pin = pinText ? versionOf2(JSON.parse(pinText)) : void 0;
     const refsOf = (workItemId) => [REMOTE_MAIN, ...workItemId ? [`refs/remotes/origin/${itemBranch(workItemId)}`] : []];
     const commits = new Map((await this.git.refs({ remoteOnly: true })).map(({ ref, commit }) => [ref, commit]));
     const listings = /* @__PURE__ */ new Map();
@@ -24242,7 +25121,7 @@ var RepositoryPublisher = class _RepositoryPublisher {
       }
       artifactBlobs.set(`${workItemId}/${name}`, found);
     }
-    return { pin: typeof pinVersion === "string" ? pinVersion : void 0, ids, artifactBlobs };
+    return { pin, ids, artifactBlobs };
   }
   /** An artifact's bytes from the clone: main, then the remote's, then the item's branch, local and fetched. */
   async readArtifact(workItemId, name) {
@@ -25023,30 +25902,6 @@ function portsFromEnv(env = process.env) {
   };
 }
 
-// src/pins.ts
-var UPGRADE_SKILL = "/drillmaster:upgrade";
-var majorOf = (version2) => version2.split(".")[0];
-function pinStanding(pinnedVersion2) {
-  const order = compareVersions(pinnedVersion2, VERSION);
-  if (order === 0) return "current";
-  if (order > 0) return "newer";
-  return majorOf(pinnedVersion2) === majorOf(VERSION) ? "behind" : "other major";
-}
-function pinNotice(pinnedVersion2) {
-  if (pinStanding(pinnedVersion2) !== "behind") return `Drillmaster writes nothing to the Drillmaster repository: ${heldBecause(pinnedVersion2)}.`;
-  return [
-    `Drillmaster ${VERSION} serves this project, which is pinned to Drillmaster ${pinnedVersion2}. Until the pin moves, Drillmaster keeps its events on this machine and writes nothing to the Drillmaster repository, and workflow changes wait.`,
-    `To move it: first update the plugin in every worktree and on every machine that works on this project, and close sessions still on an older plugin (Drillmaster README, "Upgrading"). Then Owner types ${UPGRADE_SKILL}.`
-  ].join(" ");
-}
-function heldBecause(pinnedVersion2) {
-  const standing = pinStanding(pinnedVersion2);
-  if (standing === "current") return void 0;
-  if (standing === "newer") return `the project is pinned to Drillmaster ${pinnedVersion2}, newer than this ${VERSION}: update the plugin as the Drillmaster README says ("Upgrading")`;
-  return `the project is pinned to Drillmaster ${pinnedVersion2}, and this server is ${VERSION}: Owner moves the pin by typing ${UPGRADE_SKILL}`;
-}
-var isUpgradeCommand = (words) => /^\/drillmaster:upgrade(\s|$)/.test(words.trim());
-
 // src/projectServer.ts
 var CannotServeProject = class extends Error {
 };
@@ -25269,7 +26124,6 @@ export {
   namesOfTool,
   tracedToolPattern,
   TAKE_UP_TOOLS,
-  READ_ONLY_TOOLS,
   GATE_TOOL,
   InvalidReference,
   stepName,
@@ -25278,7 +26132,6 @@ export {
   resolveRef,
   refOfGuid,
   stepGuidAt,
-  newGuid,
   guidFromSeed,
   parseCondition,
   labelsOf,
@@ -25286,29 +26139,14 @@ export {
   conditionInWords,
   describeLabelsOf,
   mapLabels,
-  renameLabel,
-  labelsOfInputs,
+  parsePipeline,
+  runPipeline,
   toSemver,
   bumpVersion,
   compareVersions,
   refusesPinMove,
-  legacyIsOldCondition,
-  legacyLabelConditionOf,
-  legacyOpWithoutUpdate,
-  legacyOpsHoldUpdate,
-  legacyRefusalOfRemovedSetting,
-  parsePipeline,
-  runPipeline,
-  GateKind,
-  SkipDecider,
-  PolicyRule,
-  WorkItemLabel,
-  ToolCapture,
   MEASURE_COLORS,
-  JudgedMeasure,
-  WorkflowDocument,
   parseWorkflowZero,
-  workflowForReading,
   findRule,
   upgradeEventsOf,
   questionKeyOf,
@@ -25317,7 +26155,7 @@ export {
   replay,
   applyEvent,
   withTrace,
-  isStagingEvent,
+  stagingBaseOf,
   stepKeyOf,
   lastStepOf,
   transcriptKey,
@@ -25402,7 +26240,6 @@ export {
   whyInAdvanceDoesNotCount,
   readOwnerWordsAnswer,
   readUndecidedReasons,
-  extractFirstJsonObject,
   LABELS_REVIEW_KIND,
   labelRecordsOf,
   itemJoiningStartRecord,
@@ -25417,12 +26254,9 @@ export {
   tokensByItem,
   COUNTED_MEASURES,
   FIRST_VERSION_COUNTING_TOKENS,
-  COUNTED_MEASURE_NAMES,
-  isCountedMeasure,
   currentMeasureName,
   redoPartOf,
   STEP_NOT_RECORDED,
-  writtenBeforeMeasuresWereJudged,
   isTokenRecord,
   eventsOfWorkItem,
   measureJudgementEventsOf,
@@ -25430,23 +26264,49 @@ export {
   measureDeliveredItems,
   tokenMeasuresOf,
   rejectionsByRule,
-  itemsWithMeasure,
   averageMeasure,
-  BASELINE_WINDOW,
   lastItemsWithMeasure,
   splitMeasureByLabel,
   gitBlobId,
   eventFolder,
   isPublishMoment,
+  itemsWaitingForMeasures,
+  ownerInputsOf,
+  ownerKeyCandidatesOf,
+  stepLabel,
+  scoreboardsOf,
+  scoreboardOf,
+  scoreboardLines,
+  STAGE_REVIEW_KIND,
+  MEASURES_REVIEW_KIND,
+  WorkflowOp,
+  InvalidChange,
+  levelOfOps,
+  applyWorkflowOps,
+  stagedTitle,
+  WORKFLOW_OP_REFERENCE,
+  deliveredSinceLastRetro,
+  retrospectiveDue,
+  buildStageReviewPrompt,
+  readStageReviewAnswer,
+  buildMeasuresPrompt,
+  readMeasuresAnswer,
+  toRetroView,
+  CONVERSIONS,
+  isWorkflowEvent,
+  LogConverter,
+  UPGRADE_SKILL,
+  pinStanding,
+  TOOLS_FOR_ANY_PIN,
+  heldBecause,
+  refusalUnderPin,
+  pinNotice,
+  isUpgradeCommand,
   RepositoryConflict,
+  PinnedToAnotherVersion,
   RepositoryPublisher,
   ReviewerFailure,
   UnavailableReviewer,
-  UPGRADE_SKILL,
-  pinStanding,
-  pinNotice,
-  heldBecause,
-  isUpgradeCommand,
   repositoryOptionsFromEnv,
   portsFromEnv,
   claimInfoFile,

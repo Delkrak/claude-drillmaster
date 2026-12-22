@@ -469,7 +469,10 @@ function checkVersions(log: QueryLog, versions: readonly string[] | undefined) {
 function checkSessions(log: QueryLog, sessions: readonly string[] | undefined) {
   if (!sessions) return
   const lastAt = new Map<string, string>()
-  for (const event of log.events) if (event.session_id) lastAt.set(event.session_id, event.at)
+  for (const event of log.events) {
+    const session = event.type === 'deprecated' ? event.about.session_id : event.session_id
+    if (session) lastAt.set(session, event.at)
+  }
   for (const session of sessions) {
     if (lastAt.has(session)) continue
     const latest = [...lastAt.entries()].sort((a, b) => b[1].localeCompare(a[1])).slice(0, 10).map(([id]) => id)
@@ -530,12 +533,8 @@ function notRecordsOf(log: QueryLog, ids: readonly string[], matched: readonly M
   })
 }
 
-const LEGACY_TYPES: ReadonlySet<string> = new Set(['retrospective_planned', 'plan_decided', 'owner_decided', 'complaints_grouped', 'owner_inputs_judged', 'friction_placed'])
-
 function whyNoRecord(event: DrillmasterEvent): string {
-  if (LEGACY_TYPES.has(event.type)) return 'a legacy record'
-  if (event.type === 'retrospective_ran' && event.summary === undefined) return 'a legacy record (a retrospective from before 0.24)'
-  if (event.type === 'post_mortem_written' && event.author === 'drillmaster') return "a legacy record (Drillmaster's post mortem; its judged measures, if any, are a measures_judged record)"
+  if (event.type === 'retrospective_ran' && event.summary === undefined) return 'a retrospective from before 0.24, which has no summary'
   if (event.type === 'work_trace') {
     if (event.hook === 'PreToolUse') return "a PreToolUse trace: the call's record is its PostToolUse trace's tool_call"
     return `a ${event.hook} trace, which gives no record of its own`

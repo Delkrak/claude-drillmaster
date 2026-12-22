@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyWorkflowOps } from '../../src/core/retro.js'
 import { describeWorkflowChange, stepUnchanged } from '../../src/core/updates.js'
-import { migrateWorkflow } from '../../src/core/workflow.js'
+import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import { WORKFLOW_3 } from '../helpers.js'
 
 const guidOf = (stage: number, step: number) => WORKFLOW_3.stages[stage - 1]!.steps[step - 1]!.guid

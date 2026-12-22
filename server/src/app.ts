@@ -6,10 +6,9 @@ import path from 'node:path'
 import { z } from 'zod'
 import { ACCEPTED_ARTIFACTS, InvalidArtifact, isArtifactName, MAX_ARTIFACT_BYTES, readArtifactFromWorkFolder } from './adapters/artifacts.js'
 import { defaultFolderOf, projectKey, readArtifactsAllowed } from './adapters/projects.js'
-import { RepositoryConflict, RepositoryPublisher, type KeyedEvent } from './adapters/repositoryPublisher.js'
+import { PinnedToAnotherVersion, RepositoryConflict, RepositoryPublisher, type KeyedEvent } from './adapters/repositoryPublisher.js'
 import { strictlyIncreasing } from './core/eventOrder.js'
 import { gitBlobId, isPublishMoment } from './core/repositoryLayout.js'
-import { compareVersions as compareSemver } from './core/versions.js'
 import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { ANSWER_LIMIT, COUNT_BY, DECIDERS, MAX_LIMIT as MAX_QUERY_LIMIT, OWNER_WORD_ROLES, queryLog, QueryRefused, type LogQuery } from './core/logQuery.js'
@@ -38,8 +37,8 @@ import {
   WorkflowOp,
 } from './core/retro.js'
 import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion, stagedAskEffect } from './core/stage.js'
+import type { Conversion } from './core/deprecated/index.js'
 import { upgradeEventsOf } from './core/placement.js'
-import { legacyOpsHoldUpdate, legacyRefusalOfRemovedSetting } from './core/legacy/workflowSettings.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfQuote } from './core/stagingWords.js'
 import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, itemGotoQuestion, redoGateQuestion, redoRemoveQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
@@ -95,7 +94,8 @@ import { workingSecondsOf } from './core/workingTime.js'
 import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
-import { heldBecause, isUpgradeCommand, pinNotice, UPGRADE_SKILL } from './pins.js'
+import { compareVersions } from './core/versions.js'
+import { heldBecause, isUpgradeCommand, pinNotice, refusalUnderPin, TOOLS_FOR_ANY_PIN, UPGRADE_SKILL } from './pins.js'
 import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
 import { VERSION } from './version.js'
@@ -156,6 +156,8 @@ export interface DrillmasterOptions {
   mayTrim?: () => boolean
   /** How long a session start waits for the read of the project's pin. Default: 5 s (tests make it short). */
   pinReadAtSessionStartMs?: number
+  /** The conversions of old data, for the tests of a conversion to come. Default: this release's. */
+  conversions?: readonly Conversion[]
 }
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -269,6 +271,21 @@ export function refusalOfOldCall(toolName: string, toolArgs: unknown): string | 
   if (args.action === 'amend') return `workflow_stage has no amend action now: call ${PATCH_CALL}, giving only what changes.`
   const outside = PATCHED_FIELDS.filter((field) => field in args)
   if (args.action === 'patch' && outside.length) return `A patch takes what changes in \`patch\`: ${PATCH_CALL}, not ${outside.join(', ')} beside it.`
+  return refusalOfRemovedSetting(args)
+}
+
+/** Why a workflow_stage call is refused for a setting 0.29.0 removed (round 33, D6): the change setting `open_items`, and the step setting `update`. */
+function refusalOfRemovedSetting(args: Record<string, unknown>): string | undefined {
+  const patch = args.patch && typeof args.patch === 'object' ? (args.patch as Record<string, unknown>) : {}
+  if ('open_items' in args || 'open_items' in patch) {
+    return 'Not staged: the change setting `open_items` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once and stays on its step; leave `open_items` out.'
+  }
+  const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : [])
+  const ops = [...listOf(args.ops), ...listOf(patch.ops), ...listOf(args.changes).flatMap((change) => listOf(change?.ops))]
+  const holdsUpdate = (step: unknown) => Boolean(step) && typeof step === 'object' && 'update' in (step as object)
+  if (ops.some((op) => (op?.op === 'change_step' && holdsUpdate(op)) || (op?.op === 'add_step' && holdsUpdate(op.step)) || (op?.op === 'add_stage' && listOf(op.steps).some(holdsUpdate)))) {
+    return 'Not staged: the step setting `update` was removed in Drillmaster 0.29.0. Each open work item moves to the newest workflow version at once; leave `update` out of the step.'
+  }
   return undefined
 }
 
@@ -888,8 +905,8 @@ export class Drillmaster {
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
   private readonly pinByProject = new Map<string, string | null>()
-  /** The pin as last read or moved here. An import clears `pinByProject`, to have it read again, but not this. */
-  private readonly lastReadPinByProject = new Map<string, string | null>()
+  /** How many times a project's pin was kept: a read that began before another ended never puts an older pin back. */
+  private readonly pinsKeptByProject = new Map<string, number>()
   /**
    * By project, the sessions whose start had no answer from the pin's read in time, each with
    * whether that read has finished: once it has, the session's next prompt tells the pin's notice.
@@ -937,7 +954,7 @@ export class Drillmaster {
       // A server that writes to repositories asks the project's place when it loads: a page may ask
       // for a project before any call of it tells where its repository is.
       const source = project ? this.sourceOf(project) : this.options.repositories ? this.sourceOfKey(projectId) : undefined
-      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1', source)
+      log = new ProjectLog(this.ports.store, projectId, this.options.checkLog ?? process.env.DRILLMASTER_CHECK_LOG === '1', source, this.options.conversions)
       this.logs.set(projectId, log)
     }
     return log
@@ -987,6 +1004,8 @@ export class Drillmaster {
       read: async ({ clone }) => {
         if (clone) await publisher.ensureClone()
         const read = await publisher.localEvents()
+        // The pin of the clone holds until a fetch brings another (round 34, D6): no call waits for a fetch to know it.
+        if (!this.pinByProject.has(project.key)) this.keepPin(project.key, read.pin ?? null)
         const placeFile = this.placeFile(project.key)
         if (!(await readFile(placeFile).then(() => true, () => false))) await writeFile(placeFile, JSON.stringify(project.repository) + '\n')
         if (read.waitingFor.length) {
@@ -1048,11 +1067,12 @@ export class Drillmaster {
    * Moves each open work item on an older workflow version to the newest (round 33, D1): one
    * work_item_updated each. Runs inside the project lock: at the start of each turn, so before each
    * work item call and each hook, after a workflow change, and after an import that brought events.
-   * A log not loaded yet is left alone. Returns the work item ids it moved.
+   * A log not loaded yet is left alone, and so is a
+   * project whose pin is not this build's version (round 34, D6). Returns the work item ids it moved.
    */
   private async bringUpToDate(project: ProjectRef): Promise<string[]> {
     const log = this.logOf(project.key)
-    if (!log.loaded) return []
+    if (!log.loaded || this.otherPinOf(project)) return []
     const updates = upgradeEventsOf(await log.state())
     for (const update of updates) await this.appendEvent(project, update)
     // A queued step whose `if` is false leaves the redo queue by its condition, here where the active step is found (round 33, D13).
@@ -1140,13 +1160,21 @@ export class Drillmaster {
 
   private keepPin(projectKey: string, pin: string | null) {
     this.pinByProject.set(projectKey, pin)
-    this.lastReadPinByProject.set(projectKey, pin)
+    this.pinsKeptByProject.set(projectKey, (this.pinsKeptByProject.get(projectKey) ?? 0) + 1)
+  }
+
+  /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
+  private otherPinOf(project: ProjectRef): string | undefined {
+    if (!this.publisherFor(project)) return undefined
+    const pin = this.pinByProject.get(project.key)
+    return pin && heldBecause(pin) ? pin : undefined
   }
 
   /**
    * Why this server writes nothing to the project's Drillmaster repository now: a pin behind this
    * build (older builds can't read what it writes, and the pin invites them), newer than it, or not
-   * known. Undefined when it may write. Read on first use and again after each sync.
+   * known. Undefined when it may write. Each read of the repository keeps the pin it found; the
+   * publisher checks it once more, on the pin it just fetched (round 34, D5).
    */
   private async repositoryHoldOf(project: ProjectRef, publisher: RepositoryPublisher): Promise<{ reason: string; problem: boolean } | undefined> {
     if (!this.pinByProject.has(project.key)) {
@@ -1156,9 +1184,8 @@ export class Drillmaster {
         return { reason: `its pin could not be read (${error instanceof Error ? error.message : String(error)})`, problem: true }
       }
     }
-    const pin = this.pinByProject.get(project.key)
-    const reason = pin ? heldBecause(pin) : undefined
-    return reason ? { reason, problem: false } : undefined
+    const pin = this.otherPinOf(project)
+    return pin ? { reason: heldBecause(pin)!, problem: false } : undefined
   }
 
   /**
@@ -1177,19 +1204,16 @@ export class Drillmaster {
         try {
           this.keepPin(project.key, (await publisher.readPin()) ?? null)
         } catch {
-          // Not known now: the next publish reads it again, and says why if it still can't.
-          this.pinByProject.delete(project.key)
-          this.lastReadPinByProject.delete(project.key)
+          // The pin as last read stands, as it does offline.
         }
       }).finally(() => {
         state.readDone = true
-        const pin = this.lastReadPinByProject.get(project.key)
-        if (!(pin && heldBecause(pin))) this.forgetFinishedMissedPinNotices(project.key)
+        if (!this.otherPinOf(project)) this.forgetFinishedMissedPinNotices(project.key)
       }),
     )
     await Promise.race([read, new Promise((resolve) => setTimeout(resolve, this.options.pinReadAtSessionStartMs ?? PIN_READ_AT_SESSION_START_MS).unref())])
-    const pin = this.pinByProject.get(project.key)
-    const notice = pin && heldBecause(pin) ? pinNotice(pin) : undefined
+    const pin = this.otherPinOf(project)
+    const notice = pin ? pinNotice(pin) : undefined
     if (!state.readDone && !notice && sessionId) {
       const missed = this.missedPinNoticeByProject.get(project.key) ?? new Map<string, { readDone: boolean }>()
       missed.set(sessionId, state)
@@ -1214,9 +1238,8 @@ export class Drillmaster {
     if (!state?.readDone) return undefined
     missed!.delete(sessionId!)
     if (missed!.size === 0) this.missedPinNoticeByProject.delete(project.key)
-    // Not the cached pin: the start's own import, or a sync, may have cleared it since the read.
-    const pin = this.lastReadPinByProject.get(project.key)
-    return pin && heldBecause(pin) ? pinNotice(pin) : undefined
+    const pin = this.otherPinOf(project)
+    return pin ? pinNotice(pin) : undefined
   }
 
   /** A failure is kept to tell Agent, and the next publish retries it; a pin that holds writes skips it quietly. */
@@ -1230,22 +1253,30 @@ export class Drillmaster {
           if (hold.problem) this.repositoryProblemByProject.set(project.key, hold.reason)
           return
         }
-        const log = this.logOf(project.key)
-        const events = await log.events()
-        // A log that couldn't read the repository would publish without its history: never (issue #68).
-        if (!log.loaded) return
-        try {
-          await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
-          this.repositoryProblemByProject.delete(project.key)
-        } catch (error) {
-          this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
-          return
-        }
-        await this.trimPushed(project, publisher).catch((error: unknown) => {
-          this.repositoryProblemByProject.set(project.key, `taking pushed events off this machine failed: ${error instanceof Error ? error.message : String(error)}`)
-        })
+        await this.publishNow(project, publisher)
       }),
     )
+  }
+
+  /** Publishes the log and takes off this machine what the remote has, inside the repository chain. Says whether it published. */
+  private async publishNow(project: ProjectRef, publisher: RepositoryPublisher): Promise<boolean> {
+    const log = this.logOf(project.key)
+    const { events, state } = await log.writtenSnapshot()
+    // A log that couldn't read the repository would publish without its history: never (issue #68).
+    if (!log.loaded) return false
+    try {
+      await publisher.publish(events, (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name), state)
+      this.repositoryProblemByProject.delete(project.key)
+    } catch (error) {
+      // Another machine moved the pin: no failure, the events wait here (round 34, D5).
+      if (error instanceof PinnedToAnotherVersion) this.keepPin(project.key, error.pin)
+      else this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
+      return false
+    }
+    await this.trimPushed(project, publisher).catch((error: unknown) => {
+      this.repositoryProblemByProject.set(project.key, `taking pushed events off this machine failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+    return true
   }
 
   /** An artifact's bytes: the file kept on this machine, or else the clone's (issue #68). */
@@ -1264,7 +1295,7 @@ export class Drillmaster {
   /**
    * After a publish, takes off this machine what the remote has (issue #68): the buffer's events
    * found in their files on the fetched remote, and the artifacts whose blob it has. Only while
-   * this server may write, after a fetch that saw a pin of at least this version. Artifacts go in a
+   * this server may write, after a fetch that saw a pin of this version. Artifacts go in a
    * task of their own, under the project lock, which nothing in the repository chain takes.
    */
   private async trimPushed(project: ProjectRef, publisher: RepositoryPublisher) {
@@ -1275,7 +1306,7 @@ export class Drillmaster {
     const localArtifacts = await this.ports.artifacts.list(project.key)
     if (buffer.length === 0 && localArtifacts.length === 0) return
     const remote = await publisher.checkRemote(buffer, localArtifacts)
-    if (!remote.pin || compareSemver(remote.pin, VERSION) < 0) return
+    if (!remote.pin || heldBecause(remote.pin)) return
     if (this.options.mayTrim && !this.options.mayTrim()) return
     if (remote.ids.size) {
       await this.noteFirstTrim(project, log, buffer)
@@ -1325,6 +1356,9 @@ export class Drillmaster {
     const notes: string[] = []
     const log = this.logOf(project.key)
     if (!log.loaded && log.loadProblem) notes.push(log.notLoadedMessage())
+    if (log.conversionProblems.length) {
+      notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join('; ')}. The log keeps it as it was written.`)
+    }
     const kept = this.keptOnMachineByProject.get(project.key)
     if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)
     if (this.options.repositories && this.publisherFor(project)) {
@@ -1361,26 +1395,14 @@ export class Drillmaster {
     return this.inRepositoryChain(project, async () => {
       // Never back, never below the repository's layout: the publisher's own rule for every pin. From
       // the pin a fetch that worked shows, never from the clone as last fetched (round 30, D5e).
-      const from =
-        (await publisher.checkPin(VERSION).catch((error: unknown) => {
-          if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
-          throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
-        })) ?? null
-      if (from !== VERSION) await publisher.pushPin(VERSION)
+      const nothingMoved = (error: unknown) => {
+        if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
+        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
+      }
+      const from = (await publisher.checkPin(VERSION).catch(nothingMoved)) ?? null
+      if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved)
       this.keepPin(project.key, VERSION)
-      let published = true
-      try {
-        await publisher.publish(await this.logOf(project.key).events(), (workItemId, name) => this.artifactBytes(project, publisher, workItemId, name))
-        this.repositoryProblemByProject.delete(project.key)
-      } catch (error) {
-        published = false
-        this.repositoryProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
-      }
-      if (published) {
-        await this.trimPushed(project, publisher).catch((error: unknown) => {
-          this.repositoryProblemByProject.set(project.key, `taking pushed events off this machine failed: ${error instanceof Error ? error.message : String(error)}`)
-        })
-      }
+      const published = await this.publishNow(project, publisher)
       return { from, to: VERSION, moved: from !== VERSION, published }
     })
   }
@@ -1407,14 +1429,26 @@ export class Drillmaster {
     const publisher = project && this.publisherFor(project)
     if (!project || !publisher) return
     let imported: KeyedEvent[]
+    const keptBefore = this.pinsKeptByProject.get(project.key)
+    // The fetch may have brought a pin another machine moved: it counts at once (round 34, D5).
+    const keepFetched = (pin: string | undefined) => {
+      const now = this.pinByProject.get(project.key)
+      if (this.pinsKeptByProject.get(project.key) !== keptBefore && now && (!pin || compareVersions(pin, now) < 0)) return
+      this.keepPin(project.key, pin ?? null)
+    }
     try {
-      imported = await publisher.importKeyedEvents()
-      // The fetch may have brought a pin another machine moved.
-      this.pinByProject.delete(project.key)
+      const read = await publisher.importKeyedEvents()
+      imported = read.events
+      keepFetched(read.pin)
       if (publisher.waitingFor.length) {
         this.importProblemByProject.set(project.key, `main doesn't have ${publisher.waitingFor.join(', ')} yet, so the import holds back each machine's events from its first workflow change that names one`)
       } else this.importProblemByProject.delete(project.key)
     } catch (error) {
+      if (error instanceof PinnedToAnotherVersion) {
+        keepFetched(error.pin)
+        this.importProblemByProject.delete(project.key)
+        return
+      }
       this.importProblemByProject.set(project.key, error instanceof Error ? error.message : String(error))
       return
     }
@@ -1602,7 +1636,11 @@ export class Drillmaster {
     const answer = await this.withProjectLock(projectDir, async (projectId, project) => {
       const events = await this.logOf(projectId).events()
       const state = foldState(events)
-      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice, storeNotes } : {}
+      const otherPin = this.otherPinOf(project)
+      const words = (payload as HookPayload).prompt
+      // The upgrade command itself is about to end it: that prompt gets the usual reminder.
+      const held = otherPin && !(typeof words === 'string' && isUpgradeCommand(words)) ? refusalUnderPin(otherPin) : undefined
+      const context = hookEvent === 'SessionStart' ? { retrospectiveDue: retrospectiveDue(state, events), repositoryProblem: this.repositoryProblemOf(projectId), pinNotice: notice, storeNotes } : { held: lateNotice ? undefined : held }
       if (hookEvent === 'SessionStart') this.runInBackground(() => this.importFromRepository(projectDir))
       this.projectDirsSeen.add(projectDir)
       const outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false, context)
@@ -1610,7 +1648,8 @@ export class Drillmaster {
       // A project not imported here yet has no brief, but the pin's notice still reaches Owner.
       const output = notice && !outcome.output ? { systemMessage: notice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${notice} Tell Owner.` } } : outcome.output
       const withPin = lateNotice ? withLatePinNotice(output, lateNotice) : output
-      const upgradeLine = this.upgradeLineOf(projectId, state, hookEvent, payload as HookPayload)
+      // The upgrade line tells Agent to call Drillmaster, which takes no work under another pin.
+      const upgradeLine = otherPin ? undefined : this.upgradeLineOf(projectId, state, hookEvent, payload as HookPayload)
       return { stored: outcome.events.length, output: upgradeLine ? withUpgradeLine(withPin, hookEvent, upgradeLine) : withPin }
     })
     // Once the hook's events are stored, apart from its answer (issue #69): the tokens the session's
@@ -1735,14 +1774,14 @@ export class Drillmaster {
     try {
       const oldCall = refusalOfOldCall(toolName, toolArgs)
       if (oldCall) throw new UserError(oldCall)
-      const removedSetting = toolName === 'workflow_stage' ? legacyRefusalOfRemovedSetting(toolArgs) : undefined
-      if (removedSetting) throw new UserError(removedSetting)
       // A log that couldn't read the repository answers nothing from a partial state (issue #68).
       const project = this.resolve(projectDir)
       if (project) {
         const log = this.logOf(project.key)
         await log.events()
         if (!log.loaded) throw new UserError(log.notLoadedMessage(), 503)
+        const otherPin = this.otherPinOf(project)
+        if (otherPin && !TOOLS_FOR_ANY_PIN.has(toolName)) throw new UserError(refusalUnderPin(otherPin), 409)
         // A work item call, also one that only reads, finds each open item on the newest version (round 33, D1).
         if (toolName.startsWith('work_item_')) await this.withLockOn(project, async () => {})
       }
@@ -2599,7 +2638,8 @@ export class Drillmaster {
     if (project) {
       const log = this.logOf(project.key)
       await log.events()
-      if (!log.loaded) return
+      // Nor under a pin of another version (round 34, D6).
+      if (!log.loaded || this.otherPinOf(project)) return
     }
     const inFlight = this.measuresInFlight.get(projectDir) ?? new Set<string>()
     this.measuresInFlight.set(projectDir, inFlight)
@@ -2761,7 +2801,11 @@ export class Drillmaster {
     const staged = state.staged
     const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
     const asking = this.waitingQuestion(state)
-    if (!staged || !state.workflow) return { staged: null, ...asking, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
+    // An older Drillmaster staged it, in a form that is gone (round 34, D2).
+    const lost = state.stagedLost
+      ? { dropped_in_upgrade: `A change staged with an older Drillmaster could not be kept, so the staged change was dropped. Tell Owner. query_logs({ids: ["${state.stagedLost.event}"]}) and query_logs({kinds: ["deprecated"]}) show what it was; stage it again with Owner's yes.` }
+      : {}
+    if (!staged || !state.workflow) return { staged: null, ...asking, ...lost, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
     const base = findVersion(state, staged.base_version) ?? state.workflow
     const moved = staged.base_version !== state.workflow.version
     let after: { version: string; level: string } | { error: string }
@@ -2773,6 +2817,7 @@ export class Drillmaster {
     }
     const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
     return {
+      ...lost,
       changes: staged.changes.map((change, index) => ({ n: index + 1, change: change.change, purpose: change.purpose, level: levelOf(change.ops), ops: change.ops })),
       staged_on: staged.base_version,
       ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level }),
@@ -2976,8 +3021,6 @@ export class Drillmaster {
       const ownItem = sessionId ? heldItemOf(upgraded, sessionId) : undefined
       const notice = ownItem ? upgradeNoticeOf(upgraded, ownItem) : undefined
       if (ownItem && notice) await this.appendEvent(project, updateToldEvent(ownItem))
-      // A change staged before 0.29.0 can hold the step setting `update`: it applied without it (D6).
-      const dropped = staged.changes.filter((change) => legacyOpsHoldUpdate(change.ops)).map((change) => change.change)
       return {
         hand_in: handIn.n,
         workflow_version: next.version,
@@ -2987,7 +3030,6 @@ export class Drillmaster {
         ...(staged.advice ? { redo_advice: staged.advice } : {}),
         ...(moved.length ? { note: `Open work items (${moved.join(', ')}) moved to workflow ${next.version}, each on its step.` } : {}),
         ...(notice ? { upgrade_notice: { ...notice, text: renderUpgradeNotice(notice) } } : {}),
-        ...(dropped.length ? { dropped_settings: `The step setting \`update\` was removed in Drillmaster 0.29.0; it was dropped from ${dropped.map((change) => `"${change}"`).join(', ')}.` } : {}),
       }
     })
   }
@@ -3010,10 +3052,16 @@ export class Drillmaster {
     if (!publisher) return
     await this.inRepositoryChain(project, async () => {
       const hold = await this.repositoryHoldOf(project, publisher)
-      if (hold) throw new UserError(`This server writes nothing to the Drillmaster repository while ${hold.reason}. Owner's approval stands: once that is done, apply again.`, 409)
+      const otherPin = this.otherPinOf(project)
+      if (otherPin) throw new PinnedToAnotherVersion(otherPin)
+      if (hold) throw new UserError(`Drillmaster writes nothing to the Drillmaster repository now: ${hold.reason}. Owner's approval stands: apply again once that is solved.`, 409)
       await publisher.pushWorkflow(current, next, message)
     }).catch((error: unknown) => {
       if (error instanceof UserError) throw error
+      if (error instanceof PinnedToAnotherVersion) {
+        this.keepPin(project.key, error.pin)
+        throw new UserError(`${refusalUnderPin(error.pin)} Owner's approval stands: apply again after that.`, 409)
+      }
       const reason = error instanceof Error ? error.message : String(error)
       throw new UserError(`The Drillmaster repository didn't take workflow ${next.version}, so it doesn't apply: ${reason}. Owner's approval stands: once the repository takes it, apply again.`, 409)
     })

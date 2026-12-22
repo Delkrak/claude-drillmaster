@@ -8,8 +8,8 @@ import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, reviewOf, tempDir, testPorts } from '../helpers.js'
 
 // A server whose pin is behind its build (Keeper: pinned 0.4.0, served by a newer plugin) serves
-// and records, but writes nothing to the Drillmaster repository: older builds can't read what it
-// writes, and the pin still invites them.
+// and records sessions, but takes no work and writes nothing to the Drillmaster repository: older
+// builds can't read what it writes, and the pin still invites them.
 
 export let root: Awaited<ReturnType<typeof tempDir>>
 export let drillmasterRepository: string

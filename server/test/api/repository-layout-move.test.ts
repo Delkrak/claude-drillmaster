@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RepositoryConflict, RepositoryLayoutTooNew, RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
+import { PinnedToAnotherVersion, RepositoryConflict, RepositoryLayoutTooNew, RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { workflowJson } from '../../src/core/repositoryLayout.js'
+import { VERSION } from '../../src/version.js'
 import { tempDir } from '../helpers.js'
 import { useRepositoryTimeout } from '../repositoryTimeout.js'
 
@@ -17,7 +18,15 @@ const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd,
 const filesOnMain = () => git(remote, 'ls-tree', '-r', '--name-only', 'main', 'shop').split('\n').filter(Boolean).sort()
 const show = (filePath: string) => git(remote, 'show', `main:${filePath}`)
 const place = () => ({ url: remote, folder: 'shop' })
-const publisher = (writer: string) => new RepositoryPublisher(path.join(root.dir, `clone-${writer}`), place(), writer)
+/** A publisher of the version the repository pins: the pin is a fence (round 34, D5). */
+const pinned = () => {
+  try {
+    return (JSON.parse(show('shop/drillmaster.json')) as { drillmaster_version: string }).drillmaster_version
+  } catch {
+    return VERSION
+  }
+}
+const publisher = (writer: string, version = pinned()) => new RepositoryPublisher(path.join(root.dir, `clone-${writer}`), place(), writer, { version })
 
 const workflow = (version: string) => ({ version, objective: { text: 'ship', measures: [] }, stages: [], policies: [] }) as never
 let clock = 0
@@ -91,9 +100,9 @@ describe('an existing repository moves to the new layout on its own', () => {
       'shop/workflows/0.0.0.json',
       'shop/workflows/1.0.0.json',
     ])
-    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.9.0', layout: 2 })
+    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.9.0', layout: 3 })
     const log = git(remote, 'log', '--format=%s', 'main').split('\n')
-    expect(log).toEqual(['Drillmaster: project events, moved to layout 2', 'shop: layout 2', 'layout 1'])
+    expect(log).toEqual(['Drillmaster: project events, moved to layout 3', 'shop: layout 3', 'layout 1'])
     const moved = git(remote, 'show', '--name-status', '--no-renames', '--format=', 'main').split('\n').sort()
     expect(moved).toEqual(expect.arrayContaining(['D\tshop/project/w_a.jsonl', 'D\tshop/workflow.json', 'D\tshop/items/wi_1/w_a.jsonl', 'A\tshop/workflows/0.0.0.json', 'A\tshop/workflow/w_a.jsonl', 'A\tshop/items/wi_1/traces/w_a.jsonl']))
 
@@ -173,7 +182,7 @@ describe('the workflow versions on main', () => {
     await publisher('w_a').pushWorkflow(workflow('1.0.0'), workflow('9.0.0'), 'workflow 9.0.0')
     await publisher('w_a').pushWorkflow(workflow('9.0.0'), workflow('10.0.0'), 'workflow 10.0.0')
     await expect(publisher('w_a').pushWorkflow(workflow('9.0.0'), workflow('9.1.0'), 'x')).rejects.toThrow(/version 10.0.0, not 9.0.0/)
-    expect(JSON.parse(show('shop/drillmaster.json'))).toMatchObject({ layout: 2 })
+    expect(JSON.parse(show('shop/drillmaster.json'))).toMatchObject({ layout: 3 })
   })
 
   it('refuses the second machine that makes the same next version, and never replaces its file', async () => {
@@ -202,13 +211,13 @@ describe('the workflow versions on main', () => {
 
 describe('the layout marker in the pin file', () => {
   it('keeps the layout when the pin changes, and refuses a version from before the layout', async () => {
-    await publisher('w_a').setUp(workflow('0.0.0'), '0.10.0')
-    await publisher('w_a').pushPin('0.10.3')
-    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.10.3', layout: 2 })
-    await expect(publisher('w_a').pushPin('0.9.0')).rejects.toThrow(/Drillmaster 0.9.0 doesn't know layout 2 .* pin 0.10.0 or later/)
+    await publisher('w_a').setUp(workflow('0.0.0'), '0.30.0')
+    await publisher('w_a').pushPin('0.30.3')
+    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.30.3', layout: 3 })
+    await expect(publisher('w_a').pushPin('0.29.0')).rejects.toThrow(/Drillmaster 0.29.0 doesn't know layout 3 .* pin 0.30.0 or later/)
   })
 
-  it('keeps both a pin change and the layout marker that race each other', async () => {
+  it('writes no layout marker once another machine moved the pin in between', async () => {
     await layoutOne()
     const marking = publisher('w_a')
     // Another machine pins a new version after this one read the pin, just before its push lands.
@@ -222,21 +231,65 @@ describe('the layout marker in the pin file', () => {
       }
       return tryPush(branch)
     }
-    await marking.publish([])
+    await expect(marking.publish([])).rejects.toBeInstanceOf(PinnedToAnotherVersion)
     expect(raced).toBe(true)
-    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.10.1', layout: 2 })
+    expect(JSON.parse(show('shop/drillmaster.json'))).toEqual({ drillmaster_version: '0.10.1' })
+  })
+
+  it('leaves the push of a publish undone when the pin moved after its fetch', async () => {
+    await publisher('w_a').setUp(workflow('0.0.0'), '0.30.0')
+    const late = publisher('w_a', '0.30.0')
+    const gitOf = (late as unknown as { git: { push: (...args: unknown[]) => Promise<void> } }).git
+    const push = gitOf.push.bind(gitOf)
+    gitOf.push = async (...args) => {
+      gitOf.push = push
+      await commitByHand({ 'shop/drillmaster.json': JSON.stringify({ drillmaster_version: '0.31.0', layout: 3 }, null, 2) + '\n' }, 'pin 0.31.0')
+      return push(...args)
+    }
+    await expect(late.publish([event('w_a', { type: 'session_registered', session_id: 's1', source: 'startup' })])).rejects.toBeInstanceOf(PinnedToAnotherVersion)
+    expect(filesOnMain()).not.toContain('shop/sessions/w_a.jsonl')
+    // Nor a workflow version, nor an import.
+    await expect(publisher('w_a', '0.30.0').pushWorkflow(workflow('0.0.0'), workflow('1.0.0'), 'x')).rejects.toBeInstanceOf(PinnedToAnotherVersion)
+    await expect(publisher('w_a', '0.30.0').importEvents()).rejects.toBeInstanceOf(PinnedToAnotherVersion)
+  })
+
+  it('upgrades in one commit, again after a stop before the push, and never back when two upgrade at once (T7)', async () => {
+    await layoutOne()
+    const pinOnMain = () => JSON.parse(show('shop/drillmaster.json')) as Record<string, unknown>
+    const tryPushOf = (one: RepositoryPublisher) => (one as unknown as { git: { tryPush: (branch: string) => Promise<boolean> } }).git
+    const stopped = publisher('w_a', '0.30.0')
+    tryPushOf(stopped).tryPush = async () => {
+      throw new Error('stopped')
+    }
+    await expect(stopped.pushPin('0.30.0')).rejects.toThrow('stopped')
+    expect(pinOnMain()).toEqual({ drillmaster_version: '0.9.0' })
+    await publisher('w_a', '0.30.0').pushPin('0.30.0')
+    expect(pinOnMain()).toEqual({ drillmaster_version: '0.30.0', layout: 3 })
+    expect(git(remote, 'rev-list', '--count', 'main')).toBe('2')
+
+    // Two upgrades at once: the higher one lands between the other's fetch and its push.
+    const lower = publisher('w_b', '0.31.0')
+    const gitOf = tryPushOf(lower)
+    const tryPush = gitOf.tryPush.bind(gitOf)
+    gitOf.tryPush = async (branch) => {
+      gitOf.tryPush = tryPush
+      await publisher('w_a', '0.32.0').pushPin('0.32.0')
+      return tryPush(branch)
+    }
+    await expect(lower.pushPin('0.31.0')).rejects.toThrow(/never moves back/)
+    expect(pinOnMain()).toEqual({ drillmaster_version: '0.32.0', layout: 3 })
   })
 
   it('writes nothing to, and reads nothing from, a repository in a newer layout', async () => {
     await commitByHand(
-      { 'shop/drillmaster.json': JSON.stringify({ drillmaster_version: '0.12.0', layout: 3 }, null, 2) + '\n', 'shop/future/w_x.jsonl': '{"id":"x1","at":"2026-12-10T00:00:00.000Z","type":"session_registered"}\n' },
-      'layout 3',
+      { 'shop/drillmaster.json': JSON.stringify({ drillmaster_version: '0.32.0', layout: 4 }, null, 2) + '\n', 'shop/future/w_x.jsonl': '{"id":"x1","at":"2026-12-10T00:00:00.000Z","type":"session_registered"}\n' },
+      'layout 4',
     )
     const tip = git(remote, 'rev-parse', 'main')
     const ours = [event('w_a', { type: 'session_registered', session_id: 's1', source: 'startup' })]
     await expect(publisher('w_a').publish(ours)).rejects.toBeInstanceOf(RepositoryLayoutTooNew)
-    await expect(publisher('w_a').pushWorkflow(workflow('0.0.0'), workflow('1.0.0'), 'x')).rejects.toThrow(/layout 3, newer than layout 2 .* writes nothing there/)
-    await expect(publisher('w_a').pushPin('0.12.0')).rejects.toBeInstanceOf(RepositoryLayoutTooNew)
+    await expect(publisher('w_a').pushWorkflow(workflow('0.0.0'), workflow('1.0.0'), 'x')).rejects.toThrow(/layout 4, newer than layout 3 .* writes nothing there/)
+    await expect(publisher('w_a').pushPin('0.32.0')).rejects.toBeInstanceOf(RepositoryLayoutTooNew)
     await expect(publisher('w_a').importEvents()).rejects.toBeInstanceOf(RepositoryLayoutTooNew)
     expect(git(remote, 'rev-parse', 'main')).toBe(tip)
   })

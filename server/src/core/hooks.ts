@@ -143,8 +143,10 @@ export interface HookContext {
   retrospectiveDue?: string | null
   /** Why the last push to the Drillmaster repository failed, if it did. */
   repositoryProblem?: string
-  /** The project's pin holds this server's writes: shown to Owner, and told to Agent. */
+  /** The project's pin is not this server's version, so it takes no work: shown to Owner, and told to Agent. */
   pinNotice?: string
+  /** The same, as the refusal says it, for the reminder at a prompt (round 34, D6). */
+  held?: string
   /** What Owner is told once about where this machine keeps events (issue #68), each line as it is. */
   storeNotes?: string[]
 }
@@ -232,7 +234,7 @@ export function handleHook(state: ProjectState, hookEvent: string, payload: Hook
   events.push(trace)
 
   if (hookEvent === 'SessionStart') return { events, output: briefSession(state, item, context, sessionId) }
-  if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId) }
+  if (hookEvent === 'UserPromptSubmit') return { events, output: questionsWaiting(state, workItemId, context.held) }
   return { events }
 }
 
@@ -264,7 +266,7 @@ const OWNER_DECIDES =
   "Owner decides Owner gates, skips and hand-ins of the staged change (a hand-in by the workflow version it makes, or its number) in Owner's own words, in chat or in answers to your own questions: Drillmaster reads what Owner said, and records what Owner accepted or rejected, when work_item_status is called (for a hand-in, workflow_stage show or apply; for your question to stage a change, any workflow_stage call)."
 
 /** A reminder, while decisions wait for Owner: Owner's message may decide one, and Drillmaster reads it when asked to. */
-function questionsWaiting(state: ProjectState, workItemId: string | null) {
+function questionsWaiting(state: ProjectState, workItemId: string | null, held?: string) {
   const waiting = pendingOwnerQuestions(state).filter((question) => ('work_item_id' in question ? question.work_item_id === workItemId : true))
   if (waiting.length === 0) return undefined
   // The staged change's questions (a hand-in, Agent's question to stage an edit) are read by workflow_stage, not work_item_status.
@@ -276,7 +278,7 @@ function questionsWaiting(state: ProjectState, workItemId: string | null) {
   return {
     hookSpecificOutput: {
       hookEventName: 'UserPromptSubmit',
-      additionalContext: `Drillmaster: ${waiting.length} decision${waiting.length > 1 ? 's wait' : ' waits'} for Owner (${asks}). Drillmaster reads Owner's words, and records what Owner accepted or rejected, when ${call} is called.`,
+      additionalContext: `Drillmaster: ${waiting.length} decision${waiting.length > 1 ? 's wait' : ' waits'} for Owner (${asks}). ${held ?? `Drillmaster reads Owner's words, and records what Owner accepted or rejected, when ${call} is called.`}`,
     },
   }
 }
@@ -351,6 +353,11 @@ function holdingLine(state: ProjectState, item: WorkItemState | undefined, sessi
 
 function briefSession(state: ProjectState, item: WorkItemState | undefined, context: HookContext, sessionId: string) {
   const workflow = state.workflow!
+  if (context.pinNotice) {
+    // No work is possible: nothing here tells Agent to start or go on (round 34, D6).
+    const told = [`Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`, `${context.pinNotice} Tell Owner.`, ...(context.storeNotes ?? []).map((note) => `${note} Tell Owner.`)]
+    return { systemMessage: context.pinNotice, hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: told.join('\n') } }
+  }
   const holding = holdingLine(state, item, sessionId)
   const lines = [
     `Drillmaster runs this project (workflow version ${workflow.version}). Owner's objective: "${workflow.objective.text}".`,
@@ -389,6 +396,5 @@ function briefSession(state: ProjectState, item: WorkItemState | undefined, cont
   if (workflow.stages.length === 0) {
     lines.push('The workflow has no work stages yet: do your best, and Owner will step in where needed. The workflow grows from that.')
   }
-  if (context.pinNotice) lines.push(`${context.pinNotice} Tell Owner.`)
-  return { ...(context.pinNotice ? { systemMessage: context.pinNotice } : {}), hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
+  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: lines.join('\n') } }
 }
