@@ -149,8 +149,7 @@ const styles = stylex.create({
   specBox: {
     marginTop: 0,
     marginBottom: space.lg,
-    marginLeft: '76px',
-    marginRight: space.xl,
+    marginInline: space.xl,
     paddingBlock: space.lg,
     paddingInline: space.lg,
     backgroundColor: colors.ground,

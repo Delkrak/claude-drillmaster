@@ -249,7 +249,8 @@ test('lists the changes to the workflow, numbers first, and opens one to why it 
   const detail = page.getByTestId('change-detail')
   await expect(detail).toContainText('quote the failing test output')
   await expect(detail).not.toContainText(/hypothesis|experiment|Removes the friction from #2/)
-  await expect(detail).toContainText('changedstep build "reproduce the bug with a failing test"reproduce the bug with a failing test')
+  // A step's reference says its name, so the name is there once; a rule's text stands beside its reference.
+  await expect(detail.getByTestId('edit')).toHaveText(['changedstep build "reproduce the bug with a failing test"', 'changedstep test "show the bug is fixed"', 'changedrule test 1.2a bug fix starts with a test that fails because of the bug'])
 })
 
 test("ranks Drillmaster's tools by complaints, and opens one to every complaint with its work item", async ({ page }) => {
@@ -372,8 +373,7 @@ test('the pinned reading line names the open step once its head has scrolled out
   // Scroll down to the last rule of run the tests so the step head leaves the viewport.
   await runTests.getByTestId('rule').last().scrollIntoViewIfNeeded()
   await expect(page.getByTestId('reading-line')).toBeVisible()
-  await expect(page.getByTestId('reading-line')).toContainText('1 build')
-  await expect(page.getByTestId('reading-line')).toContainText('run the tests')
+  await expect(page.getByTestId('reading-line')).toHaveText(/^\s*build\s*>\s*run the tests/)
 })
 
 test('the process page shows no tool captures, has a key for drawn symbols only, and uses sand only for Owner approvals', async ({ page }) => {
@@ -554,6 +554,9 @@ test('the policies page reads cleanly by policy group, folds out rule details, f
   await page.getByTestId('policy-rule').first().click()
   const detail = page.getByTestId('policy-rule-detail').first()
   await expect(detail).toBeVisible()
+  // The details start where the rule's own text does.
+  const nameBox = (await page.getByTestId('policy-rule-name').first().boundingBox())!
+  expect(Math.abs((await detail.boundingBox())!.x - nameBox.x)).toBeLessThanOrEqual(1)
   await expect(detail.getByTestId('rule-checked-by')).toContainText('reading the spec')
   await detail.getByRole('button', { name: /history of/i }).click()
   await expect(page.getByTestId('step-history-modal')).toBeVisible()

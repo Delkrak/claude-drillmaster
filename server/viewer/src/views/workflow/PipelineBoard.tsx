@@ -258,7 +258,6 @@ const styles = stylex.create({
     minWidth: 0,
   },
   stageSub: {
-    paddingLeft: '36px',
     marginTop: '2px',
     fontSize: '12px',
     fontWeight: font.weightMedium,
@@ -268,7 +267,8 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   stageSubCollapsible: {
-    paddingLeft: '58px',
+    // Under the stage's name, past the chevron and its gap.
+    paddingLeft: '22px',
   },
   stepRowSingleWithSub: {
     minHeight: '60px',
@@ -406,7 +406,6 @@ const styles = stylex.create({
     display: 'flex',
     alignItems: 'center',
     paddingBlock: '8px',
-    paddingLeft: '42px',
     fontSize: font.sizeSm,
     fontWeight: font.weightMedium,
     color: colors.dim,
@@ -471,10 +470,9 @@ const styles = stylex.create({
     minWidth: 0,
   },
   stepNameBtn: {
-    display: 'inline-grid',
-    gridTemplateColumns: '34px auto',
-    columnGap: space.sm,
+    display: 'inline-flex',
     alignItems: 'center',
+    minWidth: 0,
     paddingBlock: '2px',
     paddingInline: '6px',
     marginBlock: '-2px',
@@ -507,7 +505,6 @@ const styles = stylex.create({
     fontWeight: font.weightMedium,
   },
   stepStatusNote: {
-    paddingLeft: '42px',
     fontSize: font.sizeXs,
     fontWeight: font.weightMedium,
     color: colors.dim,

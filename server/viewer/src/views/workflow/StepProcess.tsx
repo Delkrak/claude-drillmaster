@@ -1664,7 +1664,6 @@ export function StageSteps({
           return (
             <StepRow
               key={row.step.guid}
-              stageN={stage.n}
               stageName={stage.name}
               step={row.step}
               trackSpec={spec}
@@ -1684,7 +1683,6 @@ export function StageSteps({
 }
 
 function StepRow({
-  stageN,
   stageName,
   step,
   trackSpec,
@@ -1696,7 +1694,6 @@ function StepRow({
   highlight,
   readingLineTop,
 }: {
-  stageN: number
   stageName: string
   step: ShownStep
   trackSpec: TrackSpec
@@ -1840,7 +1837,7 @@ function StepRow({
                 data-testid="reading-line"
               >
                 <span {...stylex.props(styles.readingStage)}>
-                  {stageN} {stageName}
+                  {stageName}
                 </span>
                 <span {...stylex.props(styles.readingSep)} aria-hidden>
                   &gt;
