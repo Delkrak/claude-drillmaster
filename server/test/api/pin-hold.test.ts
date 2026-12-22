@@ -1,9 +1,11 @@
 import path from 'node:path'
+import { projectKey } from '../../src/adapters/projects.js'
+import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { describe, expect, it } from 'vitest'
 import { VERSION } from '../../src/version.js'
 import { stageAndApply } from '../helpers.js'
 import { useRepositoryTimeout } from '../repositoryTimeout.js'
-import { drillmasterRepository, filesOnMain, git, machine, MAJOR, MINOR, newProject, pin, root, scripted, textOf, timeIt, work } from './pinHoldWorld.js'
+import { drillmasterRepository, filesOnMain, git, machine, MAJOR, MINOR, newProject, pin, root, scripted, textOf, timeIt, work, place } from './pinHoldWorld.js'
 
 useRepositoryTimeout()
 
@@ -37,8 +39,11 @@ describe('a server whose pin is behind its build', () => {
     await behind.idle()
     expect(pinOnMain()).toEqual({ drillmaster_version: '0.4.0' })
     expect(filesOnMain().filter((file) => file.includes('w_l'))).toEqual([])
-    await behind.hook(work, 'UserPromptSubmit', { session_id: 's_l', prompt: '/drillmaster:upgrade' })
-    expect(await behind.movePin(work)).toMatchObject({ from: '0.4.0', to: VERSION, moved: true, published: true })
+    await RepositoryPublisher.forProject(path.join(root.dir, 'home-w_l', 'projects'), projectKey(place()), place(), 'w_l').pushPin(VERSION)
+    await behind.hook(work, 'SessionStart', { session_id: 's_l2', source: 'startup' })
+    await behind.idle()
+    expect((await stageAndApply(behind, scripted, work, timeIt(6), { sessionId: 's_l2' })).isError).toBeUndefined()
+    await behind.idle()
     expect(pinOnMain()).toEqual({ drillmaster_version: VERSION, layout: 3 })
     expect(filesOnMain().some((file) => file.includes('w_l'))).toBe(true)
   })
@@ -67,7 +72,7 @@ describe('a server whose pin is behind its build', () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
     await current.hook(work, 'SessionStart', { session_id: 's_d2', source: 'startup' })
     await current.idle()
-    await expect(stageAndApply(current, scripted, work, timeIt(3), { sessionId: 's_d2' })).rejects.toThrow(/newer than this .*Update the plugin/)
+    await expect(stageAndApply(current, scripted, work, timeIt(3), { sessionId: 's_d2' })).rejects.toThrow(/newer than this .*Owner types \/drillmaster:upgrade in this session/)
   })
 
   it('counts a repository with no pin file as current, as before', async () => {

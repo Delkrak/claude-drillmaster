@@ -117,7 +117,7 @@ describe('drillmaster upgrade', () => {
     await pin(VERSION)
   }, 60_000)
 
-  it('moves no pin when another server took the project over while it waited for the old one', async () => {
+  it('stops a server that took the project over while it waited for the old one too, and then moves the pin', async () => {
     await pin('0.3.0')
     // Its work outlasts the other's start, a node process that takes seconds under load.
     const server = await stoppingStandIn({ workMs: 10_000 })
@@ -129,9 +129,11 @@ describe('drillmaster upgrade', () => {
       other = await stoppingStandIn({ workMs: 100 })
     })()
     try {
-      await expect(upgradeProject(work, env)).rejects.toThrow(/no Claude Code session open in this project.*Nothing moved|Nothing moved.*no Claude Code session open/s)
-      expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: '0.3.0' })
+      const upgraded = upgradeProject(work, env)
       await takeOver
+      expect(await upgraded).toMatchObject({ from: '0.3.0', version: VERSION, stopped: true })
+      expect(await exitedBy(other!.exit)).toBe(true)
+      expect(JSON.parse(git(place.url, 'show', 'main:shop/drillmaster.json'))).toMatchObject({ drillmaster_version: VERSION })
     } finally {
       await takeOver.catch(() => {})
       // An upgrade that failed otherwise may have left it running: the test fails with its own error.

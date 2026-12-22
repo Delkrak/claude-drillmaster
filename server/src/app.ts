@@ -94,6 +94,7 @@ import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { compareVersions } from './core/versions.js'
+import { keepLocalPin, localPin } from './localPin.js'
 import { heldBecause, isUpgradeCommand, pinNotice, refusalUnderPin, TOOLS_FOR_ANY_PIN, UPGRADE_SKILL } from './pins.js'
 import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
@@ -1012,7 +1013,11 @@ export class Drillmaster {
         if (clone) await publisher.ensureClone()
         const read = await publisher.localEvents()
         // The pin of the clone holds until a fetch brings another (round 34, D6): no call waits for a fetch to know it.
-        if (!this.pinByProject.has(project.key)) this.keepPin(project.key, read.pin ?? null)
+        // A read without the clone's lock may have found a newer one since (round 36, D2): the pin never goes back.
+        if (!this.pinByProject.has(project.key)) {
+          const known = localPin(this.options.repositories!.projectsRoot, project.key)
+          this.keepPin(project.key, read.pin && known && compareVersions(known, read.pin) > 0 ? known : (read.pin ?? null))
+        }
         const placeFile = this.placeFile(project.key)
         if (!(await readFile(placeFile).then(() => true, () => false))) await writeFile(placeFile, JSON.stringify(project.repository) + '\n')
         if (read.waitingFor.length) {
@@ -1195,6 +1200,8 @@ export class Drillmaster {
   private keepPin(projectKey: string, pin: string | null) {
     this.pinByProject.set(projectKey, pin)
     this.pinsKeptByProject.set(projectKey, (this.pinsKeptByProject.get(projectKey) ?? 0) + 1)
+    // The sessions on this machine follow the pin by this file (round 36, D2).
+    if (pin && this.options.repositories) keepLocalPin(this.options.repositories.projectsRoot, projectKey, pin)
   }
 
   /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
@@ -1414,35 +1421,6 @@ export class Drillmaster {
    * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
    * Never back. What the hold kept is published at once, and this server serves on.
    */
-  async movePin(projectDir: string) {
-    const project = this.projectOf(projectDir)
-    const publisher = this.publisherFor(project)
-    if (!publisher) throw new UserError('This project has no Drillmaster repository to pin a version in.', 409)
-    const log = this.logOf(project.key)
-    const events = await log.events()
-    // The pin never moves before a publish that can't run (issue #68).
-    if (!log.loaded) throw new UserError(`${log.notLoadedMessage()} Nothing moved.`, 503)
-    const latest = events.findLast((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit')
-    const words = latest?.type === 'work_trace' ? wordsOfTrace(latest) : undefined
-    if (!words || !isUpgradeCommand(words)) {
-      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : ''
-      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403)
-    }
-    return this.inRepositoryChain(project, async () => {
-      // Never back, never below the repository's layout: the publisher's own rule for every pin. From
-      // the pin a fetch that worked shows, never from the clone as last fetched (round 30, D5e).
-      const nothingMoved = (error: unknown) => {
-        if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
-        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
-      }
-      const from = (await publisher.checkPin(VERSION).catch(nothingMoved)) ?? null
-      if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved)
-      this.keepPin(project.key, VERSION)
-      const published = await this.publishNow(project, publisher)
-      return { from, to: VERSION, moved: from !== VERSION, published }
-    })
-  }
-
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs: number, onTick?: () => void) {
     const timer = setInterval(() => {

@@ -8,6 +8,7 @@ import { projectKey } from '../../src/adapters/projects.js'
 import { stopProjectServer } from '../../src/projectServer.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, pinByHand, tempDir } from '../helpers.js'
+import { noteOwnerCommand } from '../../src/ownerCommand.js'
 import { OLD_UPGRADE_COMMAND } from '../oldNames.js'
 import { useRepositoryTimeout } from '../repositoryTimeout.js'
 
@@ -45,7 +46,7 @@ beforeAll(async () => {
       command: process.execPath,
       args: ['--import', 'tsx', path.join(SERVER_DIR, 'src', 'cli.ts'), 'mcp'],
       cwd: SERVER_DIR,
-      env: { ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, DRILLMASTER_REVIEWER: 'none', DRILLMASTER_BROWSER: 'none' },
+      env: { ...(process.env as Record<string, string>), DRILLMASTER_HOME: home.dir, CLAUDE_PROJECT_DIR: project.dir, DRILLMASTER_REVIEWER: 'none', DRILLMASTER_BROWSER: 'none', DRILLMASTER_CLAUDE: path.join(import.meta.dirname, '..', 'fakeClaude.mjs') },
       stderr: 'pipe',
     }),
   )
@@ -172,34 +173,36 @@ describe('stdio MCP shim', () => {
   }, STOP_TEST_TIMEOUT_MS)
 })
 
-describe("the upgrade tool, answered by the plugin's own shim", () => {
+describe("the upgrade tool, answered by the session's bridge", () => {
   const place = () => ({ url: drillmasterRepository, folder: 'shim' })
   const pin = (version: string) => pinByHand(drillmasterRepository, 'shim', version, home.dir)
   const pinOnMain = () => JSON.parse(execFileSync('git', ['show', 'main:shim/drillmaster.json'], { cwd: drillmasterRepository, encoding: 'utf8' })) as { drillmaster_version: string }
-  const ownerTypes = async (prompt: string) => {
-    const { url } = JSON.parse(await readFile(serverInfoFile(), 'utf8')) as { url: string }
-    await fetch(`${url}/hooks/UserPromptSubmit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project: project.dir, payload: { session_id: 'shim-s1', prompt } }) })
+  let calls = 0
+  /** What the hooks note when Owner types `prompt` and Agent calls the tool, and then that call. */
+  const upgradeAfter = async (prompt: string) => {
+    const id = `toolu_${++calls}`
+    const note = (event: string, payload: object) => noteOwnerCommand(path.join(home.dir, 'projects'), key(), event, { session_id: 'shim-s1', ...payload })
+    note('UserPromptSubmit', { prompt })
+    note('PreToolUse', { tool_name: 'mcp__plugin_drillmaster_drillmaster__drillmaster_upgrade', tool_use_id: id })
+    return client.callTool({ name: 'drillmaster_upgrade', arguments: {}, _meta: { 'claudecode/toolUseId': id } })
   }
   const [MAJOR, MINOR] = VERSION.split('.').map(Number) as [number, number]
 
   it('says there is nothing to move when the pin is this version', async () => {
-    const result = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
-    expect(text(result)).toMatch(/already pinned to Drillmaster .*Nothing to move/)
+    expect(text(await upgradeAfter('/drillmaster:upgrade'))).toMatch(/Nothing to move: this project is pinned to Drillmaster .*the newest in this plugin's own folder/)
   })
 
   it("moves a pin behind this version only when Owner's latest message is the command, and serves on", async () => {
     await pin('0.4.0')
     for (const words of ['what does upgrade do?', OLD_UPGRADE_COMMAND]) {
-      await ownerTypes(words)
-      const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      const refused = await upgradeAfter(words)
       expect(refused.isError).toBe(true)
-      expect(text(refused)).toMatch(/only when Owner's latest message is the command \/drillmaster:upgrade/)
+      expect(text(refused)).toMatch(/only when Owner's latest message in this session is the command \/drillmaster:upgrade/)
       expect(pinOnMain().drillmaster_version).toBe('0.4.0')
     }
-    await ownerTypes('/drillmaster:upgrade')
-    const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    const moved = await upgradeAfter('/drillmaster:upgrade now')
     expect(moved.isError).toBeFalsy()
-    expect(text(moved)).toMatch(new RegExp(`Moved this project's pin from Drillmaster 0\\.4\\.0 to ${VERSION.replace(/\./g, '\\.')}.*no restart is needed`))
+    expect(text(moved)).toMatch(new RegExp(`Upgraded this project from Drillmaster 0\\.4\\.0 to ${VERSION.replace(/\./g, '\\.')}.*without a restart`))
     expect(pinOnMain().drillmaster_version).toBe(VERSION)
     expect(JSON.parse(text(await client.callTool({ name: 'workflow_get', arguments: {} })))).toMatchObject({ kind: 'overview' })
   })
@@ -208,15 +211,16 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     await pin(`${MAJOR}.${MINOR + 1}.0`)
     expect(await stopServer()).toMatchObject({ stopped: true, exited: true })
     const started = Date.now()
-    const upgrade = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    const upgrade = await upgradeAfter('/drillmaster:upgrade')
     expect(upgrade.isError).toBe(true)
-    expect(text(upgrade)).toMatch(/Nothing moved\. This project is pinned to Drillmaster .*newer than this plugin's .*Update the plugin/)
+    expect(text(upgrade)).toMatch(/Nothing moved: this project is pinned to Drillmaster .*, which is not on this machine, and the newest in this plugin's own folder/)
     const tool = await client.callTool({ name: 'workflow_get', arguments: {} })
     expect(tool.isError).toBe(true)
     expect(text(tool)).toMatch(/newer than this plugin's/)
     expect(Date.now() - started).toBeLessThan(10_000)
     expect((await client.listTools()).tools.map((t) => t.name)).toContain('drillmaster_upgrade')
     await pin(VERSION)
+    await rm(path.join(home.dir, 'projects', key(), 'pin.json'), { force: true })
   }, STOP_TEST_TIMEOUT_MS)
 
   it('says it could not read the pin, and moves nothing, when the fetch fails: never "already pinned" from an old view', async () => {
@@ -224,7 +228,7 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     await client.callTool({ name: 'workflow_get', arguments: {} })
     execFileSync('git', ['remote', 'set-url', 'origin', path.join(home.dir, 'nowhere.git')], { cwd: cloneDir() })
     try {
-      const result = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      const result = await upgradeAfter('/drillmaster:upgrade')
       expect(result.isError).toBe(true)
       expect(text(result)).toMatch(/could not read the pin in .*Nothing moved\./s)
       expect(pinOnMain().drillmaster_version).toBe('0.4.0')
@@ -240,8 +244,7 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     await mkdir(path.dirname(lock), { recursive: true })
     await writeFile(lock, '')
     try {
-      await ownerTypes('/drillmaster:upgrade')
-      const refused = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+      const refused = await upgradeAfter('/drillmaster:upgrade')
       expect(refused.isError).toBe(true)
       expect(text(refused)).toMatch(/main\.lock is a lock file\. If no Drillmaster server and no git runs for this project.*delete it.*Nothing moved\./s)
       expect(text(refused)).not.toMatch(/Update the plugin/)
@@ -249,10 +252,9 @@ describe("the upgrade tool, answered by the plugin's own shim", () => {
     } finally {
       await rm(lock, { force: true })
     }
-    await ownerTypes('/drillmaster:upgrade')
-    const moved = await client.callTool({ name: 'drillmaster_upgrade', arguments: {} })
+    const moved = await upgradeAfter('/drillmaster:upgrade')
     expect(moved.isError).toBeFalsy()
-    expect(text(moved)).toMatch(/Moved this project's pin from Drillmaster 0\.4\.0/)
+    expect(text(moved)).toMatch(/Upgraded this project from Drillmaster 0\.4\.0/)
   })
 })
 

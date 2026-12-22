@@ -76,7 +76,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 
 ### The bridge
 
-- 🟥 **D1. The connection of a session is a bridge.** `cli.js mcp` starts the MCP program of the pinned
+- 🟩 **D1. The connection of a session is a bridge.** `cli.js mcp` starts the MCP program of the pinned
   build as a child process, and passes the messages both ways.
   - The builds are in folders side by side: `<plugin cache>/<version>/`. The bridge takes the folder
     whose name is the pin. The pin must be a plain version number, and the folder must hold that
@@ -89,7 +89,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
     bridge must carry every later build, so a test holds its small contract with the child.
   - No such folder (another computer, a `--plugin-dir` session): as today. The session uses its own
     build, and is refused if the pin is a different version.
-- 🟥 **D2. The pin gets a small local file,** `pin.json` in the project's folder of the Drillmaster home.
+- 🟩 **D2. The pin gets a small local file,** `pin.json` in the project's folder of the Drillmaster home.
   Every read of the pin from the repository writes it, the read before a server start included
   (`pinnedVersion`), and so do the upgrade and setup. It is replaced as a whole, and never read half.
   - It never goes back to a lower version, as the pin does not. So a slow read cannot undo a newer one.
@@ -103,7 +103,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
     start, as today. Offline with no clone: its own build.
   - A folder without `.drillmaster`, and a repository without a pin: its own build. After a setup in
     the same session, the file is there and the rule applies.
-- 🟥 **D3. The change is between two calls, and loses none.**
+- 🟩 **D3. The change is between two calls, and loses none.**
   - The new child gets the same start messages as the old one. The old child ends only when it has
     answered all its calls. Calls of subagents can run at the same time.
   - If the new child does not start, the session says why, and the next call tries again.
@@ -112,7 +112,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
     moved, and sends the call one time more. A call that a server may have received is never sent again.
   - A child of 0.31.0 cannot say "not sent". There the call fails with a message, and Agent repeats it.
     The bridge holds calls during an upgrade (D6), so this is only possible in the moment it starts.
-- 🟥 **D4. A session is told one time that it changed.** The first answer after the change says to Agent:
+- 🟩 **D4. A session is told one time that it changed.** The first answer after the change says to Agent:
   the version, that work goes on, and that the tool descriptions it has can be older. It asks Agent to
   tell Owner one line: "Drillmaster is now 0.33.0 in this session. `/reload-plugins` also loads its new
   commands; work does not need it."
@@ -121,7 +121,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 
 ### The upgrade command
 
-- 🟥 **D5. Owner's command counts in the session where Owner typed it.** The hooks note it, so it needs no
+- 🟩 **D5. Owner's command counts in the session where Owner typed it.** The hooks note it, so it needs no
   server. This also works on a computer where no server can run (D10).
   - The prompt hook sees `/drillmaster:upgrade` as the first word, and writes a note: this session, this
     time. It holds no text of Owner. Owner's next prompt in that session deletes it.
@@ -136,7 +136,7 @@ inside the desktop app) where it says "desktop build". We did not test inside th
     system reminder, a task notification, a message of another session. Their exact forms are recorded
     from real sessions first. An unknown form counts as Owner's prompt, so it can only refuse.
   - A program message is never the command, also if it contains it.
-- 🟥 **D6. `/drillmaster:upgrade` does all of it.** The bridge does these steps, and says what it did:
+- 🟩 **D6. `/drillmaster:upgrade` does all of it.** The bridge does these steps, and says what it did:
   1. Check the note of D5. Nothing is downloaded before this.
   2. Get the plugin: `claude plugin marketplace update`, then `claude plugin update`, in the project's
      folder and with the scope of its install. The program is `DRILLMASTER_CLAUDE` or `claude`.
@@ -165,13 +165,13 @@ inside the desktop app) where it says "desktop build". We did not test inside th
   - `claude` not found: the answer gives the commands for a terminal.
   - A `--plugin-dir` session downloads nothing. It moves the pin to its own version, as today.
   - Another major version: as today, only from a terminal.
-- 🟥 **D7. "Nothing to move" is said only when it is true:** the pin is the newest version of the
+- 🟩 **D7. "Nothing to move" is said only when it is true:** the pin is the newest version of the
   marketplace, and this session uses it. The answer names both. If the marketplace could not be
   reached, it says that too.
 
 ### Hooks and servers
 
-- 🟥 **D8. A hook event is never lost in the gap.** The gap can be as long as a gate review, so a short
+- 🟩 **D8. A hook event is never lost in the gap.** The gap can be as long as a gate review, so a short
   retry is not enough. When a hook finds no server, it writes the event with its time to a folder of the
   project in the Drillmaster home.
   - Only when the connection was refused. After a timeout the server may have the event already.
@@ -187,18 +187,18 @@ inside the desktop app) where it says "desktop build". We did not test inside th
     upgrade.
   - Secrets are removed before the file is written, with the same function as in the server. The file is
     deleted when it is stored.
-- 🟥 **D9. An older or newer plugin never replaces the server of the pin** (Q1). The hooks and the bridge
+- 🟩 **D9. An older or newer plugin never replaces the server of the pin** (Q1). The hooks and the bridge
   use the build of the pin, also when an old session is resumed or compacted after an upgrade.
   - If the pinned build is not on this computer, it is as today: a newer plugin starts its own server,
     which takes no work until the upgrade.
-- 🟥 **D10. The fence for other computers stays** (round 34, D5). A computer without the pinned build
+- 🟩 **D10. The fence for other computers stays** (round 34, D5). A computer without the pinned build
   neither writes to the repository nor imports. The refusal says: type `/drillmaster:upgrade` here (Q2).
   - If a still newer version is available at that moment, the command moves the project to it. The
     answer says that the first computer must then type the command too.
 
 ### Texts
 
-- 🟥 **D11.** The README section "Upgrading" becomes: type the command; type it on each other computer. It
+- 🟩 **D11.** The README section "Upgrading" becomes: type the command; type it on each other computer. It
   names the last step for 0.31.0 (Q3). The `upgrade` skill, the notices of `pins.ts` and the tool's
   description say the same. The terminal commands stay as the way out when `claude` is not found.
 
@@ -210,45 +210,45 @@ inside the desktop app) where it says "desktop build". We did not test inside th
 
 ## Tests, written first
 
-- 🟥 **T1. Bridge.** With two builds in a scratch cache: the child is the pinned build; a pin that moves
+- 🟩 **T1. Bridge.** With two builds in a scratch cache: the child is the pinned build; a pin that moves
   changes it before the next call, also when an import of another computer's move brought it; calls
   that run are all answered; the start messages are given again; the tool list is announced; a child
   that cannot start is said, and the next call works. (D1, D3)
-- 🟥 **T2. Contract.** The bridge of the committed bundle carries a build of 0.31.0 and a made-up later
+- 🟩 **T2. Contract.** The bridge of the committed bundle carries a build of 0.31.0 and a made-up later
   build. A pin such as `../x`, and a folder with another version inside, are refused. The files that the
   hooks of 0.32.0 write (note, event, mark) are kept as fixtures, and each later build reads them.
   (D1, D5, D6, D8)
-- 🟥 **T3. The local pin.** No file, no clone, offline, no `.drillmaster`, setup in the session, a
+- 🟩 **T3. The local pin.** No file, no clone, offline, no `.drillmaster`, setup in the session, a
   publish that fails after the pin moved, and a slow read that ends after the move. Also: the file is
   old, another computer moved the pin, and the new plugin was installed by hand: the session works,
   also when the old build is 0.31.0. (D2)
-- 🟥 **T4. Owner's words.** The command counts when another session has a newer prompt, when a system
+- 🟩 **T4. Owner's words.** The command counts when another session has a newer prompt, when a system
   reminder follows it, after `/clear`, and with no server. It does not count when Owner said something
   else after it in the same session, when only another session typed it, when a message of another
   session contains it, for the call of a subagent, or a second time after an upgrade that is done. (D5)
-- 🟥 **T5. Upgrade.** With a stand-in for `claude`: all of D6, each step that fails, a wrong "already at the
+- 🟩 **T5. Upgrade.** With a stand-in for `claude`: all of D6, each step that fails, a wrong "already at the
   latest version", no `claude`, `--plugin-dir`, a crash that leaves the mark, two upgrades at one time,
   a call that waits more than 5 minutes, a session that starts during the upgrade, and the command typed
   again. No download without Owner's command. (D6, D7)
-- 🟥 **T6. Three sessions.** B has a gate review that runs, and C makes a call while the server stops. A
+- 🟩 **T6. Three sessions.** B has a gate review that runs, and C makes a call while the server stops. A
   upgrades. B's review is stored, C's call runs on the new version, B's next hand-in works with the
   same token, and no event is missing or double. Again with an open 0.31.0 session as C, which
   starts an old server during the wait: the upgrade still completes. (D3, D6)
-- 🟥 **T7. Gap.** Hooks that fire while no server runs are stored one time, in order, with their own time.
+- 🟩 **T7. Gap.** Hooks that fire while no server runs are stored one time, in order, with their own time.
   Also: a file that is written after the server started, a stop halfway in the first
   prompt of a new session, and a secret in a prompt. (D8)
-- 🟥 **T8. The pinned build.** A new session on a newer plugin works on the pinned build, and does not
+- 🟩 **T8. The pinned build.** A new session on a newer plugin works on the pinned build, and does not
   replace its server. An old session that is resumed or compacted after an upgrade gets the normal
   brief. Without the pinned build it is refused as today. (D9)
-- 🟥 **T9. Fence.** The tests of round 34 for other computers pass. On the second computer, with no server
+- 🟩 **T9. Fence.** The tests of round 34 for other computers pass. On the second computer, with no server
   running, the command lets it work again. (D10)
 
 ## Build order
 
-1. 🟥 Hook events in the gap: D8 with T7.
-2. 🟥 The local pin, the bridge and the rule of the pinned build: D1 to D4, D9 with T1, T2, T3, T8.
-3. 🟥 Owner's note, and the full command: D5, D6, D7, D10 with T4, T5, T6, T9.
-4. 🟥 A sandbox that can show an upgrade. `sandbox.mjs` starts Claude with `--plugin-dir`, and there D6
+1. 🟩 Hook events in the gap: D8 with T7.
+2. 🟩 The local pin, the bridge and the rule of the pinned build: D1 to D4, D9 with T1, T2, T3, T8.
+3. 🟩 Owner's note, and the full command: D5, D6, D7, D10 with T4, T5, T6, T9.
+4. 🟩 A sandbox that can show an upgrade. `sandbox.mjs` starts Claude with `--plugin-dir`, and there D6
    downloads nothing. The new option makes a sandbox with its own Claude config, a local marketplace and
    two versions, as in our experiment.
 5. 🟥 Texts (D11), version 0.32.0, the bundle, and a draft PR that closes #105.

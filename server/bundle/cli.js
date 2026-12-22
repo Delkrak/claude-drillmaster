@@ -2,10 +2,42 @@
 import { createRequire as __drillmasterRequire } from 'node:module'; const require = __drillmasterRequire(import.meta.url);
 import {
   ACCEPTED_ARTIFACTS,
+  CONVERSIONS,
+  CannotServeProject,
+  InvalidArtifact,
+  LogConverter,
+  MAX_ARTIFACT_BYTES,
+  PinnedToAnotherVersion,
+  RepositoryConflict,
+  RepositoryPublisher,
+  ReviewerFailure,
+  UnavailableReviewer,
+  buildForSession,
+  cannotServeReason,
+  claimInfoFile,
+  claudeProgram,
+  eventFolder,
+  findOrStartProjectServer,
+  gitBlobId,
+  isArtifactName,
+  isPublishMoment,
+  isWorkflowEvent,
+  nodeClaimPorts,
+  nodeWatchPorts,
+  ownCliCommand,
+  pinnedVersion,
+  portsFromEnv,
+  projectsRootOf,
+  readArtifactFromWorkFolder,
+  removeInfoFileOf,
+  repositoryOptionsFromEnv,
+  upgradeProject,
+  watchClaim
+} from "./chunk-INLW4QOD.js";
+import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
   BUILT_IN_STEP_NAME,
-  CONVERSIONS,
   COUNTED_MEASURES,
   COUNTED_MEASURE_NAMES,
   DELIVER_LINE,
@@ -15,14 +47,11 @@ import {
   GateKind,
   ITEM_MOVES,
   InvalidAnswer,
-  InvalidArtifact,
   InvalidKey,
   InvalidReference,
   JudgedMeasure,
   LABELS_REVIEW_KIND,
   LabelsNeeded,
-  LogConverter,
-  MAX_ARTIFACT_BYTES,
   MEASURE_COLORS,
   MIGRATION_STAGE_GUID,
   MIGRATION_STEP_GUID,
@@ -30,13 +59,9 @@ import {
   OLD_TOOL_NAMES,
   ONE_ITEM_PER_SESSION,
   OWNER_WORDS_REVIEW_KIND,
-  PinnedToAnotherVersion,
   PolicyRule,
   READ_ONLY_TOOLS,
   Refused,
-  RepositoryConflict,
-  RepositoryPublisher,
-  ReviewerFailure,
   SKIP_REVIEW_KIND,
   STEP_NOT_RECORDED,
   SessionHoldsItem,
@@ -45,11 +70,13 @@ import {
   TOOLS_FOR_ANY_PIN,
   ToolCapture,
   UPGRADE_SKILL,
-  UnavailableReviewer,
+  VERSION,
   WORK_ITEM_ID_PATTERN,
   WorkItemLabel,
   WorkflowDocument,
   WorkflowQueryError,
+  __commonJS,
+  __toESM,
   _enum,
   _null,
   abandonedItemsWithKey,
@@ -62,12 +89,11 @@ import {
   boolean,
   buildGatePrompt,
   buildLabelsPrompt,
+  buildOf,
   buildOwnerWordsPrompt,
   buildSkipPrompt,
   bumpVersion,
-  cannotServeReason,
   changedLabels,
-  claimInfoFile,
   compareVersions,
   conditionInWords,
   conditionText,
@@ -77,17 +103,16 @@ import {
   currentToolName,
   custom,
   decideSkip,
+  defaultFolderOf,
   deliverWorkItem,
   deliveryCounts,
   describeLabelsOf,
   describeMove,
   describeWait,
   discriminatedUnion,
-  eventFolder,
   eventsOfWorkItem,
   external_exports,
   extractFirstJsonObject,
-  findOrStartProjectServer,
   findVersion,
   findWorkItemByTokenHash,
   firstApplyingPosition,
@@ -95,7 +120,6 @@ import {
   foldState,
   forStepField,
   gateOfQueued,
-  gitBlobId,
   gotoSnapshotOf,
   guidFromSeed,
   handInGate,
@@ -103,23 +127,22 @@ import {
   heldItemOf,
   heldNameOf,
   holdingOf,
+  inBundle,
   inSession,
   intersection,
-  isArtifactName,
   isCountedMeasure,
   isGuid,
   isLongPrompt,
   isOldToolName,
   isOpen,
-  isPublishMoment,
   isTokenRecord,
   isUpgradeCommand,
-  isWorkflowEvent,
   iso_exports,
   itemJoiningStartRecord,
   itemLine,
   itemsWithMeasure,
   judgedMeasuresOf,
+  keepLocalPin,
   keyHolders,
   labelNameOf,
   labelRecordsOf,
@@ -132,6 +155,7 @@ import {
   lastMoveOf,
   lastStepOf,
   literal,
+  localPin,
   looseObject,
   mapLabels,
   measureDeliveredItems,
@@ -143,13 +167,13 @@ import {
   namesOfTool,
   newGuid,
   nextPosition,
-  nodeClaimPorts,
-  nodeWatchPorts,
   number,
   object,
   openItemsWithKey,
   optional,
   outsideSessionStages,
+  ownBuild,
+  ownerCommandOf,
   ownerWordsIn,
   parseCondition,
   parseNewKey,
@@ -160,20 +184,20 @@ import {
   partsOfReplies,
   patchOfLabels,
   pinNotice,
-  pinStanding,
-  pinnedVersion,
   planGoto,
   planRedo,
   policiesInOrder,
-  portsFromEnv,
   positionOfRef,
   preprocess,
+  projectKey,
+  projectServerInfoFile,
+  projectToServe,
   questionKeyOf,
   queueConditionSkipsOf,
   queueLine,
   queueOf,
   queuedByGateOf,
-  readArtifactFromWorkFolder,
+  readArtifactsAllowed,
   readGateAnswer,
   readLabelsAnswer,
   readOwnerWordsAnswer,
@@ -182,6 +206,8 @@ import {
   readable,
   record,
   recordReport,
+  redactSecretText,
+  redactTokens,
   redoHeadOf,
   redoPartOf,
   redoStepsOf,
@@ -193,10 +219,9 @@ import {
   refuseIfSessionHolds,
   registerFold,
   rejectionsByRule,
-  removeInfoFileOf,
   renameLabel,
   replay,
-  repositoryOptionsFromEnv,
+  requestJson,
   requestSkip,
   resolveRef,
   resolveTextRef,
@@ -205,6 +230,8 @@ import {
   ruleNamesOf,
   rulesOfStep,
   runPipeline,
+  runningProjectServer,
+  runningProjectServerOf,
   safeParse,
   sameKey,
   sessionStagesOf,
@@ -234,13 +261,12 @@ import {
   transcriptKey,
   union,
   unknown,
+  upgradeEnded,
   upgradeEventsOf,
-  upgradeProject,
   versionsIn,
   viewWorkflow,
   waitingForLabelsOf,
   waitsOnOwner,
-  watchClaim,
   whereItemIs,
   whyInAdvanceDoesNotCount,
   withBuiltInStep,
@@ -248,7 +274,6 @@ import {
   withNames,
   withTrace,
   withoutWorkItemId,
-  wordsOfTrace,
   workReportsOf,
   workTracesOf,
   workflowForReading,
@@ -257,22 +282,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-KR5YVGMH.js";
-import {
-  VERSION,
-  __commonJS,
-  __toESM,
-  defaultFolderOf,
-  projectKey,
-  projectServerInfoFile,
-  projectToServe,
-  readArtifactsAllowed,
-  redactSecretText,
-  redactTokens,
-  requestJson,
-  runningProjectServer,
-  runningProjectServerOf
-} from "./chunk-YSQTUX3R.js";
+} from "./chunk-KJ6EBPNJ.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -3503,8 +3513,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path5) {
-      let input = path5;
+    function removeDotSegments(path6) {
+      let input = path6;
       const output = [];
       let nextSlash = -1;
       let len = 0;
@@ -3578,11 +3588,11 @@ var require_utils = __commonJS({
       }
       return output.join("");
     }
-    function removeDotSegmentsRelative(path5) {
-      if (path5 === "" || path5[0] === "/") {
-        return removeDotSegments(path5);
+    function removeDotSegmentsRelative(path6) {
+      if (path6 === "" || path6[0] === "/") {
+        return removeDotSegments(path6);
       }
-      const segments = path5.split("/");
+      const segments = path6.split("/");
       const last = segments.length - 1;
       const output = [];
       let trailingDirectory = false;
@@ -3945,8 +3955,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path5 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path5 && path5 !== "/" ? path5 : void 0;
+        const path6 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path6 && path6 !== "/" ? path6 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -4283,11 +4293,11 @@ var require_fast_uri = __commonJS({
     var URI_PARSE = /^(?:([^#/:?]+):)?(?:\/\/((?:([^#/?@]*)@)?(\[[^#/?\]]+\]|[^#/:?]*)(?::(\d*))?))?([^#?]*)(?:\?([^#]*))?(?:#((?:.|[\n\r])*))?/u;
     var AUTHORITY_PREFIX = /^(?:[^#/:?]+:)?\/\/([^/?#]*)/;
     var AUTHORITY_INTRODUCER_REGION = /^(?:[^#/:?]+:)?([/\\\t\n\r]*)/;
-    function getParseError(parsed, matches) {
-      if (matches[2] !== void 0 && parsed.path && parsed.path[0] !== "/") {
+    function getParseError(parsed2, matches) {
+      if (matches[2] !== void 0 && parsed2.path && parsed2.path[0] !== "/") {
         return 'URI path must start with "/" when authority is present.';
       }
-      if (typeof parsed.port === "number" && (parsed.port < 0 || parsed.port > 65535)) {
+      if (typeof parsed2.port === "number" && (parsed2.port < 0 || parsed2.port > 65535)) {
         return "URI port is malformed.";
       }
       return void 0;
@@ -4310,30 +4320,30 @@ var require_fast_uri = __commonJS({
       const host = matches[4];
       return hasMalformedPercentEncoding(matches[3]) || host !== void 0 && !isIPLiteral(host) && hasMalformedPercentEncoding(host) || hasMalformedPercentEncoding(matches[6]) || hasMalformedPercentEncoding(matches[7]) || hasMalformedPercentEncoding(matches[8]);
     }
-    function canonicalizeHost(parsed, options, schemeHandler, isIP) {
-      if (hasForbiddenDomainHost(parsed, options, schemeHandler, isIP)) {
-        parsed.error = parsed.error || MALFORMED_HOST_ERROR;
+    function canonicalizeHost(parsed2, options, schemeHandler, isIP) {
+      if (hasForbiddenDomainHost(parsed2, options, schemeHandler, isIP)) {
+        parsed2.error = parsed2.error || MALFORMED_HOST_ERROR;
         return true;
       }
-      if (!options.unicodeSupport && (!schemeHandler || !schemeHandler.unicodeSupport) && parsed.host && !isIPLiteral(parsed.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && isIP === false && nonSimpleDomain(parsed.host)) {
+      if (!options.unicodeSupport && (!schemeHandler || !schemeHandler.unicodeSupport) && parsed2.host && !isIPLiteral(parsed2.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && isIP === false && nonSimpleDomain(parsed2.host)) {
         let url;
         try {
-          url = new URL("http://" + parsed.host);
+          url = new URL("http://" + parsed2.host);
         } catch (e) {
-          parsed.error = parsed.error || "Host's domain name can not be converted to ASCII: " + e;
+          parsed2.error = parsed2.error || "Host's domain name can not be converted to ASCII: " + e;
           return true;
         }
         if (!isHostOnlyURL(url)) {
-          parsed.error = parsed.error || MALFORMED_HOST_ERROR;
+          parsed2.error = parsed2.error || MALFORMED_HOST_ERROR;
           return true;
         }
-        parsed.host = url.hostname;
+        parsed2.host = url.hostname;
       }
       return false;
     }
-    function hasForbiddenDomainHost(parsed, options, schemeHandler, isIP) {
+    function hasForbiddenDomainHost(parsed2, options, schemeHandler, isIP) {
       return Boolean(
-        parsed.host && isIP === false && !isIPLiteral(parsed.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && FORBIDDEN_DOMAIN_HOST_CHARACTER.test(parsed.host)
+        parsed2.host && isIP === false && !isIPLiteral(parsed2.host) && (options.domainHost || schemeHandler && schemeHandler.domainHost) && FORBIDDEN_DOMAIN_HOST_CHARACTER.test(parsed2.host)
       );
     }
     function isHostOnlyURL(url) {
@@ -4341,7 +4351,7 @@ var require_fast_uri = __commonJS({
     }
     function parseWithStatus(uri, opts) {
       const options = Object.assign({}, opts);
-      const parsed = {
+      const parsed2 = {
         scheme: void 0,
         userinfo: void 0,
         host: "",
@@ -4366,7 +4376,7 @@ var require_fast_uri = __commonJS({
       }
       const authorityMatch = uri.match(AUTHORITY_PREFIX);
       if (authorityMatch !== null && authorityMatch[1].indexOf("\\") !== -1) {
-        parsed.error = "URI authority must not contain a literal backslash.";
+        parsed2.error = "URI authority must not contain a literal backslash.";
         malformedAuthorityOrPort = true;
       }
       const introducerMatch = uri.match(AUTHORITY_INTRODUCER_REGION);
@@ -4375,104 +4385,104 @@ var require_fast_uri = __commonJS({
         const normalizedRegion = region.replace(/[\t\n\r]/g, "");
         if (normalizedRegion.length >= 2) {
           if (normalizedRegion.slice(0, 2) !== "//") {
-            parsed.error = parsed.error || "URI authority must not contain a literal backslash.";
+            parsed2.error = parsed2.error || "URI authority must not contain a literal backslash.";
             malformedAuthorityOrPort = true;
           } else if (region.length !== normalizedRegion.length) {
-            parsed.error = parsed.error || "URI authority introducer must not contain whitespace.";
+            parsed2.error = parsed2.error || "URI authority introducer must not contain whitespace.";
             malformedAuthorityOrPort = true;
           }
         }
       }
       const matches = uri.match(URI_PARSE);
       if (matches) {
-        parsed.scheme = matches[1];
-        parsed.userinfo = matches[3];
-        parsed.host = matches[4];
-        parsed.port = parseInt(matches[5], 10);
-        parsed.path = matches[6] || "";
-        parsed.query = matches[7];
-        parsed.fragment = matches[8];
-        if (parsed.scheme !== void 0) {
-          if (VALID_SCHEME.test(parsed.scheme)) {
-            parsed.scheme = parsed.scheme.toLowerCase();
+        parsed2.scheme = matches[1];
+        parsed2.userinfo = matches[3];
+        parsed2.host = matches[4];
+        parsed2.port = parseInt(matches[5], 10);
+        parsed2.path = matches[6] || "";
+        parsed2.query = matches[7];
+        parsed2.fragment = matches[8];
+        if (parsed2.scheme !== void 0) {
+          if (VALID_SCHEME.test(parsed2.scheme)) {
+            parsed2.scheme = parsed2.scheme.toLowerCase();
           } else {
-            parsed.error = parsed.error || MALFORMED_SCHEME_ERROR;
+            parsed2.error = parsed2.error || MALFORMED_SCHEME_ERROR;
             malformedScheme = true;
           }
         }
         malformedPercentEncoding = hasMalformedComponentPercentEncoding(matches);
         if (malformedPercentEncoding) {
-          parsed.error = parsed.error || "URI contains malformed percent-encoding.";
+          parsed2.error = parsed2.error || "URI contains malformed percent-encoding.";
         }
-        if (isNaN(parsed.port)) {
-          parsed.port = matches[5];
+        if (isNaN(parsed2.port)) {
+          parsed2.port = matches[5];
         }
-        const parseError = getParseError(parsed, matches);
+        const parseError = getParseError(parsed2, matches);
         if (parseError !== void 0) {
-          parsed.error = parsed.error || parseError;
+          parsed2.error = parsed2.error || parseError;
           malformedAuthorityOrPort = true;
         }
-        if (parsed.host) {
-          const ipv4result = isIPv4(parsed.host);
+        if (parsed2.host) {
+          const ipv4result = isIPv4(parsed2.host);
           if (ipv4result === false) {
-            const bracketedIPLiteral = isIPLiteral(parsed.host);
-            const hasIPLiteralBracket = parsed.host.indexOf("[") !== -1 || parsed.host.indexOf("]") !== -1;
-            const ipv6result = normalizeIPv6(parsed.host);
+            const bracketedIPLiteral = isIPLiteral(parsed2.host);
+            const hasIPLiteralBracket = parsed2.host.indexOf("[") !== -1 || parsed2.host.indexOf("]") !== -1;
+            const ipv6result = normalizeIPv6(parsed2.host);
             isIP = ipv6result.isIPV6 || ipv6result.isIPVFuture === true;
             malformedIPLiteral = hasIPLiteralBracket && (!bracketedIPLiteral || ipv6result.error === true);
-            parsed.host = isIP ? ipv6result.host : ipv6result.host.toLowerCase();
+            parsed2.host = isIP ? ipv6result.host : ipv6result.host.toLowerCase();
             if (malformedIPLiteral) {
-              parsed.error = parsed.error || MALFORMED_HOST_ERROR;
+              parsed2.error = parsed2.error || MALFORMED_HOST_ERROR;
               malformedAuthorityOrPort = true;
             }
           } else {
             isIP = true;
           }
         }
-        if (parsed.scheme === void 0 && parsed.userinfo === void 0 && parsed.host === void 0 && parsed.port === void 0 && parsed.query === void 0 && !parsed.path) {
-          parsed.reference = "same-document";
-        } else if (parsed.scheme === void 0) {
-          parsed.reference = "relative";
-        } else if (parsed.fragment === void 0) {
-          parsed.reference = "absolute";
+        if (parsed2.scheme === void 0 && parsed2.userinfo === void 0 && parsed2.host === void 0 && parsed2.port === void 0 && parsed2.query === void 0 && !parsed2.path) {
+          parsed2.reference = "same-document";
+        } else if (parsed2.scheme === void 0) {
+          parsed2.reference = "relative";
+        } else if (parsed2.fragment === void 0) {
+          parsed2.reference = "absolute";
         } else {
-          parsed.reference = "uri";
+          parsed2.reference = "uri";
         }
-        if (options.reference && options.reference !== "suffix" && options.reference !== parsed.reference) {
-          parsed.error = parsed.error || "URI is not a " + options.reference + " reference.";
+        if (options.reference && options.reference !== "suffix" && options.reference !== parsed2.reference) {
+          parsed2.error = parsed2.error || "URI is not a " + options.reference + " reference.";
         }
-        const schemeHandler = getSchemeHandler(options.scheme || parsed.scheme);
+        const schemeHandler = getSchemeHandler(options.scheme || parsed2.scheme);
         if (!malformedIPLiteral) {
-          malformedHost = canonicalizeHost(parsed, options, schemeHandler, isIP);
+          malformedHost = canonicalizeHost(parsed2, options, schemeHandler, isIP);
         }
-        if (uri.indexOf("%") !== -1 && parsed.host !== void 0 && !malformedIPLiteral) {
-          let host = isIP ? parsed.host : normalizePercentEncoding(parsed.host, true);
+        if (uri.indexOf("%") !== -1 && parsed2.host !== void 0 && !malformedIPLiteral) {
+          let host = isIP ? parsed2.host : normalizePercentEncoding(parsed2.host, true);
           if (!isIP) {
             host = normalizePercentEncoding(host.toLowerCase());
           }
-          parsed.host = isIP || options.scheme !== "null" ? reescapeHostDelimiters(host, isIP) : host;
+          parsed2.host = isIP || options.scheme !== "null" ? reescapeHostDelimiters(host, isIP) : host;
         }
         if (!schemeHandler || schemeHandler && !schemeHandler.skipNormalize) {
-          if (parsed.path) {
-            parsed.path = normalizePathEncoding(parsed.path);
+          if (parsed2.path) {
+            parsed2.path = normalizePathEncoding(parsed2.path);
           }
-          if (parsed.query) {
-            parsed.query = normalizeQueryFragmentEncoding(parsed.query);
+          if (parsed2.query) {
+            parsed2.query = normalizeQueryFragmentEncoding(parsed2.query);
           }
-          if (parsed.fragment) {
-            parsed.fragment = normalizeQueryFragmentEncoding(parsed.fragment);
+          if (parsed2.fragment) {
+            parsed2.fragment = normalizeQueryFragmentEncoding(parsed2.fragment);
           }
         }
         if (schemeHandler && schemeHandler.parse) {
-          schemeHandler.parse(parsed, options);
-          if (schemeHandler === SCHEMES.urn && parsed.nid === void 0) {
+          schemeHandler.parse(parsed2, options);
+          if (schemeHandler === SCHEMES.urn && parsed2.nid === void 0) {
             malformedSchemeSpecific = true;
           }
         }
       } else {
-        parsed.error = parsed.error || "URI can not be parsed.";
+        parsed2.error = parsed2.error || "URI can not be parsed.";
       }
-      return { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
+      return { parsed: parsed2, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
     }
     function parse2(uri, opts) {
       return parseWithStatus(uri, opts).parsed;
@@ -4481,9 +4491,9 @@ var require_fast_uri = __commonJS({
       return normalizeStringWithStatus(uri, opts).normalized;
     }
     function normalizeStringWithStatus(uri, opts) {
-      const { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme } = parseWithStatus(uri, opts);
+      const { parsed: parsed2, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme } = parseWithStatus(uri, opts);
       return {
-        normalized: malformedAuthorityOrPort || malformedPercentEncoding || malformedSchemeSpecific || malformedHost || malformedScheme ? uri : serialize(parsed, opts),
+        normalized: malformedAuthorityOrPort || malformedPercentEncoding || malformedSchemeSpecific || malformedHost || malformedScheme ? uri : serialize(parsed2, opts),
         malformedAuthorityOrPort,
         malformedPercentEncoding,
         malformedSchemeSpecific,
@@ -8025,9 +8035,9 @@ var MeasuredAnswer = external_exports.array(external_exports.object({ measure: e
 var stepGuidOfAnswer = (workflow, step) => typeof step === "string" ? stepNamed(workflow, step)?.guid ?? null : null;
 function readMeasuredAnswer(workflow, itemEventIds, measured) {
   if (workflow.measures.length === 0) return [];
-  const parsed = MeasuredAnswer.safeParse(measured);
-  if (!parsed.success) return void 0;
-  const answered = parsed.data;
+  const parsed2 = MeasuredAnswer.safeParse(measured);
+  if (!parsed2.success) return void 0;
+  const answered = parsed2.data;
   return workflow.measures.map((measure) => ({
     measure: measure.name,
     occurrences: answered.filter((candidate) => candidate.measure === measure.name).flatMap((candidate) => candidate.occurrences).map((occurrence) => ({ step_guid: stepGuidOfAnswer(workflow, occurrence.step), events: occurrence.events.filter((id) => itemEventIds.has(id)), why: occurrence.why }))
@@ -8536,9 +8546,9 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
     workflow = renumberStagesAndSteps(workflow);
     storeTexts(workflow);
   }
-  const parsed = WorkflowDocument.safeParse({ ...workflow, experiments: [], version: bumpVersion(current.version, levelOfChange(current, workflow, ops)) });
-  if (!parsed.success) throw new InvalidChange(`The changed workflow is invalid: ${external_exports.prettifyError(parsed.error)}`);
-  return parsed.data;
+  const parsed2 = WorkflowDocument.safeParse({ ...workflow, experiments: [], version: bumpVersion(current.version, levelOfChange(current, workflow, ops)) });
+  if (!parsed2.success) throw new InvalidChange(`The changed workflow is invalid: ${external_exports.prettifyError(parsed2.error)}`);
+  return parsed2.data;
 }
 var stagedTitle = (changes) => changes.length === 1 ? changes[0].change : `${changes.length} changes`;
 var WRITING_RULES = `Write steps and policies so that each holds one thing:
@@ -8650,8 +8660,8 @@ var REDO_AND_GOTO_LINES = [
   `Redo and goto: a redo (redo_queued, or a hand-in, verdict or skip with "redo": true) is planned work: the work item does earlier steps again before it leaves its own step, and that work counts on the step that called the redo. A goto (work_item_goto) is a move Owner allowed in Owner's own words. Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction. A gate that rejects with a redo (a verdict with redo_steps) is a rejection, as each rejection is. What Owner said that made the redo or the goto needed is judged as Owner's words always are.`
 ];
 function readMeasuresAnswer(answer, workflow, itemEventIds) {
-  const parsed = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
-  const measured = readMeasuredAnswer(workflow, itemEventIds, parsed?.measured);
+  const parsed2 = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  const measured = readMeasuredAnswer(workflow, itemEventIds, parsed2?.measured);
   if (!measured) throw new InvalidAnswer(`Drillmaster's judgement of the measures is unreadable: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`);
   return measured;
 }
@@ -9449,11 +9459,11 @@ function stagedViews(state) {
 }
 function alternativeOf(workflow, condition) {
   if (!condition) return null;
-  const parsed = parseCondition(condition);
-  const name = parsed.kind === "label" ? parsed.name : parsed.kind === "not" && parsed.operand.kind === "label" ? parsed.operand.name : void 0;
+  const parsed2 = parseCondition(condition);
+  const name = parsed2.kind === "label" ? parsed2.name : parsed2.kind === "not" && parsed2.operand.kind === "label" ? parsed2.operand.name : void 0;
   if (name === void 0) return null;
   const label = workflow.labels.find((candidate) => candidate.name === name);
-  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed) };
+  return { input: label?.from_input?.name ?? name, value: conditionInWords(parsed2) };
 }
 var conditionTextInWords = (condition) => condition ? conditionInWords(parseCondition(condition)) : null;
 function workflowPageView(events, at) {
@@ -11278,14 +11288,14 @@ function contextOf(log) {
   return { itemLabel, stepOf: stepOf3, ruleLabel, out, versionDocs, newestFirst: newestFirst2 };
 }
 var STAGING_TYPES = RECORD_GROUPS.staging;
-function cutTexts(value, limit, cut, path5) {
+function cutTexts(value, limit, cut, path6) {
   if (typeof value === "string") {
     if (value.length <= limit) return value;
-    cut[path5] ??= value.length;
+    cut[path6] ??= value.length;
     return `${value.slice(0, limit)}...`;
   }
-  if (Array.isArray(value)) return value.map((entry, index) => cutTexts(entry, limit, cut, `${path5}[${index}]`));
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cutTexts(entry, limit, cut, path5 ? `${path5}.${key}` : key)]));
+  if (Array.isArray(value)) return value.map((entry, index) => cutTexts(entry, limit, cut, `${path6}[${index}]`));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, cutTexts(entry, limit, cut, path6 ? `${path6}.${key}` : key)]));
   return value;
 }
 var sizeInAnswer = (value) => {
@@ -12159,20 +12169,20 @@ function readTranscriptChunk(chunk, mark, options) {
   let lastUsage = mark.last_usage;
   for (const line of text.split("\n")) {
     if (!line.includes(ASSISTANT_LINE)) continue;
-    let parsed;
+    let parsed2;
     try {
-      parsed = JSON.parse(line);
+      parsed2 = JSON.parse(line);
     } catch {
       continue;
     }
-    if (parsed.type !== "assistant" || !parsed.message || typeof parsed.message.id !== "string" || !parsed.message.usage) continue;
-    const model = typeof parsed.message.model === "string" ? parsed.message.model : "";
+    if (parsed2.type !== "assistant" || !parsed2.message || typeof parsed2.message.id !== "string" || !parsed2.message.usage) continue;
+    const model = typeof parsed2.message.model === "string" ? parsed2.message.model : "";
     if (!model || model === SYNTHETIC_MODEL) continue;
-    if (options.ownTranscript && parsed.isSidechain === true) continue;
-    const at = typeof parsed.timestamp === "string" ? parsed.timestamp : "";
+    if (options.ownTranscript && parsed2.isSidechain === true) continue;
+    const at = typeof parsed2.timestamp === "string" ? parsed2.timestamp : "";
     if (options.notBefore && at && at < options.notBefore) continue;
-    const usage = tokensOfUsage(parsed.message.usage);
-    const id = parsed.message.id;
+    const usage = tokensOfUsage(parsed2.message.usage);
+    const id = parsed2.message.id;
     const counted = id === lastId && lastUsage ? increase(usage, lastUsage) : usage;
     if (id === lastId && lastUsage) lastUsage = maxOf(lastUsage, usage);
     else {
@@ -12185,7 +12195,7 @@ function readTranscriptChunk(chunk, mark, options) {
       message_id: id,
       at,
       model,
-      speed: parsed.message.usage.speed === "fast" ? "fast" : "standard",
+      speed: parsed2.message.usage.speed === "fast" ? "fast" : "standard",
       ...isLongPrompt(model, prompt) ? { tier: "long" } : {},
       usage: counted
     });
@@ -13831,7 +13841,10 @@ var Drillmaster = class {
       read: async ({ clone }) => {
         if (clone) await publisher.ensureClone();
         const read = await publisher.localEvents();
-        if (!this.pinByProject.has(project2.key)) this.keepPin(project2.key, read.pin ?? null);
+        if (!this.pinByProject.has(project2.key)) {
+          const known = localPin(this.options.repositories.projectsRoot, project2.key);
+          this.keepPin(project2.key, read.pin && known && compareVersions(known, read.pin) > 0 ? known : read.pin ?? null);
+        }
         const placeFile = this.placeFile(project2.key);
         if (!await readFile(placeFile).then(() => true, () => false)) await writeFile(placeFile, JSON.stringify(project2.repository) + "\n");
         if (read.waitingFor.length) {
@@ -13998,6 +14011,7 @@ var Drillmaster = class {
   keepPin(projectKey2, pin) {
     this.pinByProject.set(projectKey2, pin);
     this.pinsKeptByProject.set(projectKey2, (this.pinsKeptByProject.get(projectKey2) ?? 0) + 1);
+    if (pin && this.options.repositories) keepLocalPin(this.options.repositories.projectsRoot, projectKey2, pin);
   }
   /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
   otherPinOf(project2) {
@@ -14200,31 +14214,6 @@ var Drillmaster = class {
    * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
    * Never back. What the hold kept is published at once, and this server serves on.
    */
-  async movePin(projectDir) {
-    const project2 = this.projectOf(projectDir);
-    const publisher = this.publisherFor(project2);
-    if (!publisher) throw new UserError("This project has no Drillmaster repository to pin a version in.", 409);
-    const log = this.logOf(project2.key);
-    const events = await log.events();
-    if (!log.loaded) throw new UserError(`${log.notLoadedMessage()} Nothing moved.`, 503);
-    const latest = events.findLast((event) => event.type === "work_trace" && event.hook === "UserPromptSubmit");
-    const words2 = latest?.type === "work_trace" ? wordsOfTrace(latest) : void 0;
-    if (!words2 || !isUpgradeCommand(words2)) {
-      const said = words2 ? `; Owner's latest message is "${words2.length > 80 ? `${words2.slice(0, 80)}...` : words2}"` : "";
-      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403);
-    }
-    return this.inRepositoryChain(project2, async () => {
-      const nothingMoved = (error) => {
-        if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409);
-        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503);
-      };
-      const from = await publisher.checkPin(VERSION).catch(nothingMoved) ?? null;
-      if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved);
-      this.keepPin(project2.key, VERSION);
-      const published = await this.publishNow(project2, publisher);
-      return { from, to: VERSION, moved: from !== VERSION, published };
-    });
-  }
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs, onTick) {
     const timer = setInterval(() => {
@@ -16131,9 +16120,9 @@ function stepOfRef(workflow, stepRef2) {
   return positionOfRef(workflow, stepRef2);
 }
 function parseToolArgs(schema, toolArgs) {
-  const parsed = schema.safeParse(toolArgs ?? {});
-  if (!parsed.success) throw new UserError(external_exports.prettifyError(parsed.error));
-  return parsed.data;
+  const parsed2 = schema.safeParse(toolArgs ?? {});
+  if (!parsed2.success) throw new UserError(external_exports.prettifyError(parsed2.error));
+  return parsed2.data;
 }
 function withSubmissionsLinked(events, stored) {
   return events.map((event) => () => {
@@ -16393,10 +16382,6 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
           }, body.define_measures ?? []);
           return sendJson(response, 201, { workflow, project: project2.key });
         }
-        case "POST /projects/pin": {
-          const body = await readJsonBody(request);
-          return sendJson(response, 200, await app.movePin(requireServedProjectDir(body.project)));
-        }
         case "GET /tools":
           return sendJson(response, 200, { tools: app.tools() });
         case "POST /tools/call": {
@@ -16416,7 +16401,15 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
 }
 async function listen(app, port = 0, servedProject, stop) {
   const streams = /* @__PURE__ */ new Set();
-  const server = http.createServer(createRequestHandler(app, servedProject, streams, stop));
+  const handle = createRequestHandler(app, servedProject, streams, stop);
+  const unanswered = /* @__PURE__ */ new Set();
+  let closing = false;
+  const server = http.createServer((request, response) => {
+    unanswered.add(response);
+    response.on("close", () => unanswered.delete(response));
+    if (closing) response.setHeader("connection", "close");
+    void handle(request, response);
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => resolve());
@@ -16427,6 +16420,8 @@ async function listen(app, port = 0, servedProject, stop) {
     url: `http://127.0.0.1:${boundPort}`,
     close: () => new Promise((resolve) => {
       for (const stream of streams) stream.end();
+      closing = true;
+      for (const response of unanswered) if (!response.headersSent) response.setHeader("connection", "close");
       server.close(() => resolve());
     })
   };
@@ -16490,6 +16485,334 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   process.on("SIGINT", () => void stopServer?.(true));
   process.on("SIGTERM", () => void stopServer?.(true));
   if (stopAsked) void stopServer(true);
+}
+
+// src/mcp/bridgeProcess.ts
+import { spawn as spawn4 } from "node:child_process";
+import readline from "node:readline";
+
+// src/upgrade.ts
+import { spawn as spawn2 } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+// src/pluginUpdate.ts
+import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import path5 from "node:path";
+var CLAUDE_TIMEOUT_MS = 12e4;
+var MAX_OUTPUT_IN_PROBLEM = 300;
+var majorOf = (version) => version.split(".")[0];
+var samePath = (one, other) => path5.relative(path5.resolve(one), path5.resolve(other)) === "";
+function runClaude(args, cwd, env) {
+  const { name, command, prefixArgs } = claudeProgram(env);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, [...prefixArgs, ...args], { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill(), CLAUDE_TIMEOUT_MS);
+    child.stdout.on("data", (chunk) => stdout += chunk);
+    child.stderr.on("data", (chunk) => stderr += chunk);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error.code === "ENOENT" ? new Error(`the program "${name}" was not found`) : error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(stdout);
+      else reject(new Error(`"claude ${args.join(" ")}" failed: ${(stderr.trim() || stdout.trim() || `it exited (${code})`).slice(-MAX_OUTPUT_IN_PROBLEM)}`));
+    });
+  });
+}
+function buildsHere(own) {
+  let names = [];
+  try {
+    names = readdirSync(path5.dirname(own.root));
+  } catch {
+  }
+  const builds = names.flatMap((name) => buildOf(name, own) ?? []);
+  if (!builds.some((build) => build.version === own.version)) builds.push(own);
+  return builds.filter((build) => majorOf(build.version) === majorOf(own.version)).sort((a, b) => compareVersions(b.version, a.version));
+}
+function newestOf(marketplaceFolder) {
+  const read = (file) => JSON.parse(readFileSync(path5.join(marketplaceFolder, file), "utf8"));
+  const entry = read(".claude-plugin/marketplace.json").plugins?.find((plugin) => plugin.name === "drillmaster");
+  const version = entry?.version ?? (typeof entry?.source === "string" ? read(path5.join(entry.source, ".claude-plugin", "plugin.json")).version : void 0);
+  if (!version) throw new Error(`${marketplaceFolder} names no version of the plugin`);
+  return version;
+}
+var updateCommands = (marketplace, scope) => `claude plugin marketplace update ${marketplace}, then claude plugin update drillmaster@${marketplace} --scope ${scope}`;
+async function updatePlugin(projectDir, env, own = ownBuild()) {
+  const claude = (...args) => runClaude(args, projectDir, env);
+  let commands = updateCommands("claude-drillmaster", "<user or project>");
+  try {
+    const installs = JSON.parse(await claude("plugin", "list", "--json")).filter((install2) => install2.id.startsWith("drillmaster@") && samePath(path5.dirname(install2.installPath), path5.dirname(own.root)));
+    const install = installs.find((one) => one.projectPath && samePath(one.projectPath, projectDir)) ?? installs.find((one) => one.scope === "user") ?? installs[0];
+    if (!install) return { build: own, newestIn: `this plugin's own folder (${own.root})` };
+    const marketplace = install.id.slice("drillmaster@".length);
+    commands = updateCommands(marketplace, install.scope);
+    await claude("plugin", "marketplace", "update", marketplace);
+    await claude("plugin", "update", install.id, "--scope", install.scope);
+    const { installLocation } = JSON.parse(await claude("plugin", "marketplace", "list", "--json")).find((one) => one.name === marketplace);
+    const newest = newestOf(installLocation);
+    if (majorOf(newest) !== majorOf(own.version)) {
+      return { build: buildsHere(own)[0], problem: `Drillmaster ${newest} is out, another major version: moving to it is done from a terminal, as its README says.` };
+    }
+    const build = buildOf(newest, own);
+    if (build) return { build, newestIn: `the marketplace ${marketplace}` };
+    return { build: buildsHere(own)[0], problem: `The marketplace has Drillmaster ${newest}, but Claude Code did not put it on this machine. In a terminal, in this folder, Owner runs: ${commands}. Then Owner types /drillmaster:upgrade again.` };
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error);
+    return { build: buildsHere(own)[0], problem: `Drillmaster could not look for a newer version: ${why}. In a terminal, in this folder, Owner can run: ${commands}. Then Owner types /drillmaster:upgrade again.` };
+  }
+}
+
+// src/upgrade.ts
+var UPGRADE_TOOL = {
+  name: "drillmaster_upgrade",
+  description: `Upgrades Drillmaster for this project, only when Owner's latest message in this session is the command ${UPGRADE_SKILL}: gets the newest plugin, moves the project's pin (drillmaster.json in its Drillmaster repository) to it, and moves every open session, this one too, without a restart. Running calls finish first, so it can take some minutes. Says what it did, or what stands in the way. Call it only from the ${UPGRADE_SKILL} skill.`,
+  inputSchema: { type: "object", properties: {} }
+};
+var messageOf = (error) => error instanceof Error ? error.message : String(error);
+var AGAIN = `It is safe that Owner types ${UPGRADE_SKILL} again.`;
+async function upgradeInSession(projectDir, env, toolUseId) {
+  const project2 = projectToServe(projectDir);
+  if (!project2) return { text: NOT_A_PROJECT, isError: true };
+  if (!toolUseId) {
+    return { text: `Claude Code did not say which call this is, so Drillmaster can't see whether Owner asked for it. Nothing moved. Owner can upgrade from a terminal: update the plugin as the Drillmaster README says ("Upgrading").`, isError: true };
+  }
+  const command = ownerCommandOf(projectsRootOf(env), project2.key, toolUseId);
+  if (!command) {
+    return { text: `Drillmaster upgrades only when Owner's latest message in this session is the command ${UPGRADE_SKILL}, and only once for it. Nothing moved. Ask Owner to type it (again, if Owner just did).`, isError: true };
+  }
+  const outcome = await upgradeToNewest(project2, projectDir, env);
+  if (!outcome.isError) command.done();
+  return outcome;
+}
+async function upgradeToNewest(project2, projectDir, env) {
+  const { build, newestIn, problem } = await updatePlugin(projectDir, env);
+  const failed = (text) => ({ text: [text, problem].filter(Boolean).join(" "), isError: true });
+  let pin;
+  try {
+    pin = await pinnedVersion(project2.key, project2.place, env, { strict: true });
+  } catch (error) {
+    return failed(`Drillmaster could not read the pin in ${project2.place.url}: ${messageOf(error)}. Nothing moved.`);
+  }
+  const order = compareVersions(pin, build.version);
+  if (order >= 0 && buildOf(pin)) {
+    if (problem) return failed(`Nothing moved: this project is pinned to Drillmaster ${pin}, the newest on this machine, and this session works on it.`);
+    return { text: `Nothing to move: this project is pinned to Drillmaster ${pin}, and the newest in ${newestIn} is ${build.version}. This session works on ${pin}.` };
+  }
+  if (order > 0) return failed(`Nothing moved: this project is pinned to Drillmaster ${pin}, which is not on this machine, and the newest in ${newestIn ?? "its plugin folder"} is ${build.version}.`);
+  if (pin.split(".")[0] !== build.version.split(".")[0]) return failed(`Nothing moved. ${cannotServeReason(pin)}`);
+  try {
+    await runUpgradeOf(build, projectDir, env);
+  } catch (error) {
+    return failed(`The pin did not move to Drillmaster ${build.version}, and work goes on as before: ${messageOf(error)} ${AGAIN}`);
+  }
+  const moved = `Upgraded this project from Drillmaster ${pin} to ${build.version}, in ${project2.place.url} (${project2.place.folder}/drillmaster.json). Every open session goes on with ${build.version} at its next call, without a restart; only one started on 0.31.0 or older must be started anew.`;
+  const others = `On each other machine, Owner types ${UPGRADE_SKILL} too: until then Drillmaster takes no work there, and what is stored there waits.`;
+  const rest = [others, problem].filter(Boolean).join(" ");
+  try {
+    await startServerOf(build, project2, env);
+  } catch (error) {
+    return { text: `${moved} Its server did not start yet: ${messageOf(error)} The next call tries it again. ${rest}` };
+  }
+  return { text: `${moved} ${rest}` };
+}
+function runUpgradeOf(build, projectDir, env) {
+  const cli = build.root === ownBuild().root ? [...process.execArgv, ownCliCommand()] : [inBundle(build, "cli.js")];
+  return new Promise((resolve, reject) => {
+    const child = spawn2(process.execPath, [...cli, "upgrade", "--project", projectDir], { env, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => stderr += chunk);
+    child.on("error", reject);
+    child.on("close", (code) => code === 0 ? resolve() : reject(new Error(stderr.trim() || `its upgrade ended with code ${code}.`)));
+  });
+}
+async function startServerOf(build, project2, env) {
+  const { findOrStartProjectServer: start } = build.root === ownBuild().root ? { findOrStartProjectServer } : await import(pathToFileURL(inBundle(build, "projectServer.js")).href);
+  await start(project2, env);
+  const running = await runningProjectServerOf(project2.key, env);
+  if (running?.version !== build.version) throw new Error(`Drillmaster ${running?.version ?? "(none)"} answers for the project.`);
+}
+
+// src/mcp/bridge.ts
+var NOT_SENT = "drillmaster/not_sent";
+var Child = class {
+  constructor(build) {
+    this.build = build;
+  }
+  build;
+  waiting = /* @__PURE__ */ new Map();
+  process;
+  retired = false;
+  ended = false;
+  endWhenAnswered() {
+    if (this.retired && this.waiting.size === 0) this.process.end();
+  }
+};
+var errorResult = (text) => ({ content: [{ type: "text", text }], isError: true });
+var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
+var changedNotice = (from, to) => `This session's Drillmaster changed from ${from} to ${to} without a restart, and your work goes on as it was. The tool descriptions you have may be those of ${from}: if a call is refused for its form, make it as the refusal says. Tell Owner in one line: "Drillmaster is now ${to} in this session. /reload-plugins also loads its new commands; work does not need it."`;
+var Bridge = class {
+  constructor(ports) {
+    this.ports = ports;
+  }
+  ports;
+  child;
+  initialize;
+  nextId = 0;
+  /** Changes of the child, one at a time. */
+  turn = Promise.resolve();
+  /** The version the session worked on before, until its Agent is told of the change. */
+  changedFrom;
+  /** Requests Claude Code cancelled: it expects no answer to them. */
+  cancelled = /* @__PURE__ */ new Set();
+  /** Takes one message of Claude Code. */
+  async take(message) {
+    if (message.method === void 0) return;
+    if (message.id === void 0) return this.notify(message);
+    const answer = await this.answerOf(message).catch((error) => ({ jsonrpc: "2.0", error: { code: -32603, message: messageOf2(error) } }));
+    if (!this.cancelled.delete(message.id)) this.ports.toClient({ ...answer, id: message.id });
+  }
+  /** The session ended: so does each child, once it has answered. */
+  close() {
+    if (!this.child) return;
+    this.child.retired = true;
+    this.child.endWhenAnswered();
+  }
+  async answerOf(message) {
+    if (message.method === "initialize") return this.firstStart(message);
+    if (message.method === "tools/call") return { jsonrpc: "2.0", result: await this.call(message) };
+    const answer = await this.ask(await this.currentChild(false), message);
+    return message.method === "tools/list" ? this.withOwnTools(answer) : answer;
+  }
+  async firstStart(message) {
+    this.initialize = message;
+    this.child = this.start(await this.ports.build(true));
+    const answer = await this.ask(this.child, message);
+    const capabilities = answer.result?.capabilities;
+    return answer.result ? { ...answer, result: { ...answer.result, capabilities: { ...capabilities, tools: { listChanged: true } } } } : answer;
+  }
+  async call(message) {
+    const own = this.ports.ownTools.find((tool) => tool.definition.name === message.params?.name);
+    try {
+      if (own) return await this.callOwn(own, message);
+      const first = await this.callOnce(message);
+      const result = isNotSent(first) ? await this.callOnce(message) : first;
+      return this.toldOfChange(withoutMark(result));
+    } catch (error) {
+      return errorResult(`Drillmaster could not answer in this session: ${messageOf2(error)}`);
+    }
+  }
+  /** After an upgrade this session changes at once, so the answer tells that too. */
+  async callOwn(own, message) {
+    const result = await own.call(message);
+    if (result.isError) return result;
+    await this.currentChild(true);
+    return this.toldOfChange(result);
+  }
+  async callOnce(message) {
+    await this.ports.upgradeEnded();
+    const answer = await this.ask(await this.currentChild(true), message, message.id);
+    if (answer.error) return errorResult(answer.error.message);
+    return answer.result;
+  }
+  toldOfChange(result) {
+    const from = this.changedFrom;
+    const to = this.child?.build.version;
+    if (!from || !to) return result;
+    this.changedFrom = void 0;
+    return { ...result, content: [...result.content, { type: "text", text: changedNotice(from, to) }] };
+  }
+  withOwnTools(answer) {
+    if (!answer.result) return answer;
+    const own = this.ports.ownTools.map((tool) => tool.definition);
+    const names = new Set(own.map((tool) => tool.name));
+    const tools = answer.result.tools.filter((tool) => !names.has(tool.name));
+    return { ...answer, result: { ...answer.result, tools: [...tools, ...own] } };
+  }
+  /** The child for the next message; `follow`: of the build the project is on now. */
+  currentChild(follow) {
+    const turn = this.turn.then(async () => {
+      const child = this.child;
+      if (child && !child.ended && !follow) return child;
+      const build = await this.ports.build(false);
+      if (child && !child.ended && child.build.root === build.root) return child;
+      return this.change(child, build);
+    });
+    this.turn = turn.catch(() => {
+    });
+    return turn;
+  }
+  async change(from, build) {
+    if (!this.initialize) throw new Error("Claude Code has not opened the connection yet.");
+    const next = this.start(build);
+    const answer = await this.ask(next, this.initialize);
+    if (answer.error) throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}`);
+    next.process.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    this.child = next;
+    if (from) {
+      from.retired = true;
+      if (!from.ended) from.endWhenAnswered();
+      if (from.build.version !== build.version) {
+        this.changedFrom ??= from.build.version;
+        this.ports.toClient({ jsonrpc: "2.0", method: "notifications/tools/list_changed" });
+      }
+    }
+    return next;
+  }
+  start(build) {
+    const child = new Child(build);
+    child.process = this.ports.start(
+      build,
+      (message) => this.fromChild(child, message),
+      () => {
+        child.ended = true;
+        const lost = [...child.waiting.values()];
+        child.waiting.clear();
+        for (const one of lost) one.settle({ jsonrpc: "2.0", error: { code: -32e3, message: `Drillmaster ${build.version} ended in this session before it answered. The call may have been stored: look with work_item_status before you make it again.` } });
+      }
+    );
+    return child;
+  }
+  fromChild(child, message) {
+    if (message.method !== void 0) {
+      if (message.id === void 0 && child === this.child) this.ports.toClient(message);
+      return;
+    }
+    const waiting = message.id === void 0 ? void 0 : child.waiting.get(message.id);
+    if (!waiting) return;
+    child.waiting.delete(message.id);
+    waiting.settle(message);
+    child.endWhenAnswered();
+  }
+  ask(child, message, clientId = message.id) {
+    if (child.ended) return Promise.resolve({ jsonrpc: "2.0", error: { code: -32e3, message: `Drillmaster ${child.build.version} ended in this session.` } });
+    const id = `bridge-${++this.nextId}`;
+    return new Promise((resolve) => {
+      child.waiting.set(id, { clientId, settle: resolve });
+      child.process.send({ ...message, id });
+    });
+  }
+  notify(message) {
+    const child = this.child;
+    if (!child || child.ended) return;
+    if (message.method !== "notifications/cancelled") return child.process.send(message);
+    const waiting = [...child.waiting].find(([, one]) => one.clientId === message.params?.requestId);
+    if (!waiting) return;
+    child.process.send({ ...message, params: { ...message.params, requestId: waiting[0] } });
+    child.waiting.delete(waiting[0]);
+    this.cancelled.add(waiting[1].clientId);
+    waiting[1].settle({ jsonrpc: "2.0", error: { code: -32800, message: "cancelled" } });
+  }
+};
+var isNotSent = (result) => result._meta?.[NOT_SENT] === true;
+function withoutMark(result) {
+  if (!isNotSent(result)) return result;
+  const { _meta, ...rest } = result;
+  const { [NOT_SENT]: _mark, ...others } = _meta;
+  return Object.keys(others).length ? { ...rest, _meta: others } : rest;
 }
 
 // node_modules/@modelcontextprotocol/sdk/dist/esm/server/zod-compat.js
@@ -18878,8 +19201,8 @@ var Protocol = class {
     const method = getMethodLiteral(requestSchema);
     this.assertRequestHandlerCapability(method);
     this._requestHandlers.set(method, (request, extra) => {
-      const parsed = parseWithCompat(requestSchema, request);
-      return Promise.resolve(handler(parsed, extra));
+      const parsed2 = parseWithCompat(requestSchema, request);
+      return Promise.resolve(handler(parsed2, extra));
     });
   }
   /**
@@ -18904,8 +19227,8 @@ var Protocol = class {
   setNotificationHandler(notificationSchema, handler) {
     const method = getMethodLiteral(notificationSchema);
     this._notificationHandlers.set(method, (notification) => {
-      const parsed = parseWithCompat(notificationSchema, notification);
-      return Promise.resolve(handler(parsed));
+      const parsed2 = parseWithCompat(notificationSchema, notification);
+      return Promise.resolve(handler(parsed2));
     });
   }
   /**
@@ -19874,42 +20197,8 @@ var StdioServerTransport = class {
   }
 };
 
-// src/upgrade.ts
-var UPGRADE_TOOL = {
-  name: "drillmaster_upgrade",
-  description: `Moves this project's Drillmaster pin (drillmaster.json in its Drillmaster repository) to this plugin's version, ${VERSION}: only when Owner's latest message is the command ${UPGRADE_SKILL}, as only Owner moves it. Says what moved, or what stands in the way. Call it only from the ${UPGRADE_SKILL} skill.`,
-  inputSchema: { type: "object", properties: {} }
-};
-async function upgradeInSession(projectDir, env, serverUrlOf) {
-  const project2 = projectToServe(projectDir);
-  if (!project2) return { text: NOT_A_PROJECT, isError: true };
-  let pin;
-  try {
-    pin = await pinnedVersion(project2.key, project2.place, env, { strict: true });
-  } catch (error) {
-    return { text: `Drillmaster could not read the pin in ${project2.place.url}: ${error instanceof Error ? error.message : String(error)}. Nothing moved.`, isError: true };
-  }
-  const cannotServe = cannotServeReason(pin);
-  if (cannotServe) return { text: `Nothing moved. ${cannotServe}`, isError: true };
-  if (pinStanding(pin) === "current") return { text: `This project is already pinned to Drillmaster ${VERSION}, this plugin's version. Nothing to move.` };
-  try {
-    const move = await requestJson(await serverUrlOf(project2), "POST", "/projects/pin", { project: projectDir });
-    const where = `${project2.place.url} (${project2.place.folder}/drillmaster.json)`;
-    if (!move.moved) return { text: `This project is already pinned to Drillmaster ${move.to} in ${where}. Nothing to move.` };
-    return {
-      text: [
-        `Moved this project's pin from Drillmaster ${move.from ?? "(none)"} to ${move.to}, in ${where}. Drillmaster ${move.to} serves it; no restart is needed.`,
-        move.published ? "What Drillmaster kept on this machine while the pin was behind is now in the Drillmaster repository." : "What Drillmaster kept on this machine while the pin was behind could not be pushed yet; it tries again at the next stage end.",
-        'Next, update the plugin on each other machine and in each worktree with its own install (Drillmaster README, "Upgrading"): until then Drillmaster takes no work there. Events stored there wait, and are published after the update.'
-      ].join(" ")
-    };
-  } catch (error) {
-    return { text: error instanceof Error ? error.message : String(error), isError: true };
-  }
-}
-
 // src/viewer.ts
-import { spawn } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import os from "node:os";
 var VIEWER_OPEN_TOOL = {
   name: "viewer_open",
@@ -19955,14 +20244,15 @@ function serverChange(before, serverUrl) {
 }
 function openInBrowser(url) {
   const [opener, openerArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-  const browser = spawn(opener, openerArgs, { cwd: os.tmpdir(), detached: true, stdio: "ignore", windowsHide: true });
+  const browser = spawn3(opener, openerArgs, { cwd: os.tmpdir(), detached: true, stdio: "ignore", windowsHide: true });
   browser.on("error", () => {
   });
   browser.unref();
 }
 
 // src/mcp/shim.ts
-var errorResult = (text) => ({ content: [{ type: "text", text }], isError: true });
+var errorResult2 = (text) => ({ content: [{ type: "text", text }], isError: true });
+var reachedNoServer = (error, projectKey2, env) => error.cause?.code === "ECONNREFUSED" || error instanceof CannotServeProject && (localPin(projectsRootOf(env), projectKey2) ?? VERSION) !== VERSION;
 function setupPlaceOf(projectDir, toolName, toolArgs) {
   if (toolName !== "workflow_setup" || typeof toolArgs.drillmaster_repository !== "string") return void 0;
   return { url: toolArgs.drillmaster_repository, folder: typeof toolArgs.folder === "string" ? toolArgs.folder : defaultFolderOf(projectDir) };
@@ -19980,39 +20270,31 @@ async function runShim(env = process.env) {
   const mcp = new Server({ name: "drillmaster", version: VERSION }, { capabilities: { tools: {} } });
   const viewerOpen = async (args) => {
     const asked = systemBrowserOf(args);
-    if (!asked) return errorResult(VIEWER_OPEN_ARGUMENTS);
+    if (!asked) return errorResult2(VIEWER_OPEN_ARGUMENTS);
     try {
       const { text } = await openViewer(projectDir, env, asked);
       const project2 = projectToServe(projectDir);
       if (project2) serverUrlByProject.delete(project2.key);
       return { content: [{ type: "text", text }] };
     } catch (error) {
-      return errorResult(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`);
+      return errorResult2(`Drillmaster could not open the viewer: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const upgrade = async () => {
-    const { text, isError } = await upgradeInSession(projectDir, env, serverUrlOf);
-    const project2 = projectToServe(projectDir);
-    if (project2) serverUrlByProject.delete(project2.key);
-    return { content: [{ type: "text", text }], ...isError ? { isError } : {} };
-  };
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
-    const ownTools = [VIEWER_OPEN_TOOL, UPGRADE_TOOL];
     const project2 = projectToServe(projectDir);
-    if (!project2) return { tools: [...TOOLS, ...ownTools] };
+    if (!project2) return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
     try {
       const { tools } = await requestJson(await serverUrlOf(project2), "GET", "/tools");
-      return { tools: [...tools, ...ownTools] };
+      return { tools: [...tools, VIEWER_OPEN_TOOL] };
     } catch {
-      return { tools: [...TOOLS, ...ownTools] };
+      return { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
     }
   });
   mcp.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {});
-    if (request.params.name === UPGRADE_TOOL.name) return upgrade();
     const toolArgs = request.params.arguments ?? {};
     const project2 = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs));
-    if (!project2) return errorResult(refusalOfOldCall(request.params.name, toolArgs) ?? NOT_A_PROJECT);
+    if (!project2) return errorResult2(refusalOfOldCall(request.params.name, toolArgs) ?? NOT_A_PROJECT);
     try {
       const { structuredContent: _structured, ...result } = await requestJson(await serverUrlOf(project2), "POST", "/tools/call", {
         project: projectDir,
@@ -20023,7 +20305,8 @@ async function runShim(env = process.env) {
       return result;
     } catch (error) {
       serverUrlByProject.delete(project2.key);
-      return errorResult(`Drillmaster server error: ${error instanceof Error ? error.message : String(error)}`);
+      const result = errorResult2(`Drillmaster server error: ${error instanceof Error ? error.message : String(error)}`);
+      return reachedNoServer(error, project2.key, env) ? { ...result, _meta: { [NOT_SENT]: true } } : result;
     }
   });
   await mcp.connect(new StdioServerTransport());
@@ -20031,6 +20314,65 @@ async function runShim(env = process.env) {
 function toolUseIdOf(meta) {
   const id = meta?.["claudecode/toolUseId"];
   return typeof id === "string" && id ? { tool_use_id: id } : {};
+}
+
+// src/mcp/bridgeProcess.ts
+var BRIDGED = "DRILLMASTER_BRIDGED";
+var mcpCommandOf = (build) => build.root === ownBuild().root ? [...process.execArgv, ownCliCommand(), "mcp"] : [inBundle(build, "cli.js"), "mcp"];
+function startChild(build, env, onMessage, onExit) {
+  const child = spawn4(process.execPath, mcpCommandOf(build), { env: { ...env, [BRIDGED]: "1" }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+  let ended = false;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    onExit();
+  };
+  child.on("error", end);
+  child.on("close", end);
+  child.stdin.on("error", () => {
+  });
+  readline.createInterface({ input: child.stdout }).on("line", (line) => {
+    const message = parsed(line);
+    if (message) onMessage(message);
+  });
+  return { send: (message) => void child.stdin.write(`${JSON.stringify(message)}
+`), end: () => child.stdin.end() };
+}
+function parsed(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return void 0;
+  }
+}
+function runBridge(env = process.env) {
+  const projectDir = env.CLAUDE_PROJECT_DIR ?? process.cwd();
+  const project2 = () => projectToServe(projectDir);
+  const bridge = new Bridge({
+    start: (build, onMessage, onExit) => startChild(build, env, onMessage, onExit),
+    build: (first) => buildForSession(project2(), env, { first }),
+    upgradeEnded: async () => {
+      const served = project2();
+      if (served) await upgradeEnded(projectsRootOf(env), served.key);
+    },
+    toClient: (message) => void process.stdout.write(`${JSON.stringify(message)}
+`),
+    ownTools: [
+      {
+        definition: UPGRADE_TOOL,
+        call: async (message) => {
+          const { text, isError } = await upgradeInSession(projectDir, env, toolUseIdOf(message.params?._meta).tool_use_id);
+          return { content: [{ type: "text", text }], ...isError ? { isError } : {} };
+        }
+      }
+    ]
+  });
+  const input = readline.createInterface({ input: process.stdin });
+  input.on("line", (line) => {
+    const message = parsed(line);
+    if (message) void bridge.take(message);
+  });
+  input.on("close", () => bridge.close());
 }
 
 // src/cli.ts
@@ -20049,14 +20391,15 @@ Usage:
                                         (starts the project's server when it isn't running).
   drillmaster upgrade [--project <dir>]
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
-                                        running server stops, the pin is pushed to the Drillmaster
-                                        repository's main, and the next session or tool call starts
-                                        ${VERSION}. In a session, Owner types /drillmaster:upgrade.
+                                        running server finishes its calls and stops, the pin is pushed
+                                        to the Drillmaster repository's main, and every session goes on
+                                        with ${VERSION}. In a session, Owner types /drillmaster:upgrade,
+                                        which gets the newest plugin first.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
   DRILLMASTER_REVIEWER  claude (default) | scripted:<file> | none
-  DRILLMASTER_CLAUDE    the claude executable for the reviewer (default: claude)
+  DRILLMASTER_CLAUDE    the claude executable, for the reviewer and the plugin's update (default: claude)
   DRILLMASTER_REVIEW_MODEL, DRILLMASTER_REVIEW_TIMEOUT (seconds per attempt, default 90),
   DRILLMASTER_REVIEW_ATTEMPTS (default 2)
   DRILLMASTER_CLOCK     system | fixed:<iso time>
@@ -20074,7 +20417,7 @@ ${USAGE}`);
       return runDaemon(values.key);
     }
     case "mcp":
-      return runShim();
+      return process.env[BRIDGED] === "1" ? runShim() : runBridge();
     case "init": {
       const { values } = parseArgs({
         args: commandArgs,
@@ -20126,7 +20469,7 @@ ${USAGE}`);
     case "upgrade": {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: "string" } } });
       const { project: project2, from, version, stopped } = await upgradeProject(values.project ?? process.cwd());
-      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ""} in ${project2.place.url} (${project2.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session or tool call starts ${version}.`);
+      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ""} in ${project2.place.url} (${project2.place.folder}/drillmaster.json).${stopped ? " The running server stopped;" : ""} The next session or tool call works on ${version}, also in the sessions open now.`);
       return;
     }
     case void 0:

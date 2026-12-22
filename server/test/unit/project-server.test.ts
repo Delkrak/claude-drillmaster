@@ -26,7 +26,7 @@ describe("which pins this plugin's build serves", () => {
   })
 
   it("refuses a newer pin, another major, or one it can't run, saying what to do, with no npx", () => {
-    expect(() => serverCommandFor(`${MAJOR}.${MINOR}.${PATCH + 1}`, 'shop-1')).toThrow(/newer than this plugin's .*Update the plugin as the Drillmaster README says/)
+    expect(() => serverCommandFor(`${MAJOR}.${MINOR}.${PATCH + 1}`, 'shop-1')).toThrow(/newer than this plugin's .*Owner types \/drillmaster:upgrade in this session/)
     expect(() => serverCommandFor(`${MAJOR + 1}.0.0`, 'shop-1')).toThrow(/newer than this plugin's/)
     if (MAJOR > 0) expect(() => serverCommandFor(`${MAJOR - 1}.9.0`, 'shop-1')).toThrow(/another major version .*node ".*cli\.[jt]s" upgrade/)
     expect(() => serverCommandFor('latest', 'shop-1')).toThrow(/"latest" is not a version/)

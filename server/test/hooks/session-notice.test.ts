@@ -74,7 +74,7 @@ describe('the session-start notice about the pin', () => {
     await pin('0.4.0')
     await announce()
     const { output } = await sessionStart()
-    expect(output.systemMessage).toMatch(/takes no work now: the project is pinned to Drillmaster 0\.4\.0.*Owner types \/drillmaster:upgrade.*update the plugin on each other machine.*writes nothing to the Drillmaster repository/s)
+    expect(output.systemMessage).toMatch(/takes no work now: the project is pinned to Drillmaster 0\.4\.0.*Owner types \/drillmaster:upgrade.*types it on each other machine too.*writes nothing to the Drillmaster repository/s)
     expect(output.hookSpecificOutput?.additionalContext).toMatch(/Drillmaster runs this project[\s\S]*pinned to Drillmaster 0\.4\.0/)
   })
 
@@ -83,7 +83,7 @@ describe('the session-start notice about the pin', () => {
     await rm(infoFile(), { force: true })
     const { code, output, ms } = await sessionStart()
     expect(code).toBe(0)
-    expect(output.systemMessage).toMatch(/can't serve this project: .*newer than this plugin's .*Update the plugin/s)
+    expect(output.systemMessage).toMatch(/can't serve this project: .*newer than this plugin's .*Owner types \/drillmaster:upgrade in this session/s)
     expect(ms).toBeLessThan(15_000)
     await pin(VERSION)
   })

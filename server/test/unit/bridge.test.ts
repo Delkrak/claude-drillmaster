@@ -1,0 +1,219 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { buildOf, type Build } from '../../src/builds.js'
+import { keepLocalPin, localPin } from '../../src/localPin.js'
+import { Bridge, NOT_SENT, type Message } from '../../src/mcp/bridge.js'
+import { isUpgrading, markUpgrading, upgradeEnded } from '../../src/upgradeMark.js'
+import { tempDir } from '../helpers.js'
+
+// A session's connection passes everything on to the build its project is pinned to, and changes
+// builds between two calls (round 36, D1 and D3).
+
+const build = (version: string): Build => ({ version, root: `/cache/${version}` })
+const settled = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+/** A child that answers at once, except the calls a test holds. */
+class FakeChild {
+  readonly got: Message[] = []
+  ended = false
+  readonly held: Message[] = []
+  constructor(
+    readonly version: string,
+    private readonly world: World,
+    private readonly onMessage: (message: Message) => void,
+    readonly exit: () => void,
+  ) {}
+  send(message: Message) {
+    this.got.push(message)
+    if (message.id === undefined) return
+    if (message.method === 'initialize') return this.answer(message, this.world.brokenBuilds.has(this.version) ? undefined : { serverInfo: { version: this.version }, capabilities: { tools: {} } })
+    if (message.method === 'tools/list') return this.answer(message, { tools: [{ name: 'work', description: this.version }, { name: 'drillmaster_upgrade', description: 'the child\'s own' }] })
+    const name = message.params?.name as string
+    if (name === 'slow') return void this.held.push(message)
+    if (name === 'refused' && this.world.refusals-- > 0) return this.answer(message, { content: [{ type: 'text', text: 'no server' }], isError: true, _meta: { [NOT_SENT]: true } })
+    this.answer(message, { content: [{ type: 'text', text: `${name} on ${this.version}` }] })
+  }
+  answer(message: Message, result?: Record<string, unknown>) {
+    this.onMessage({ jsonrpc: '2.0', id: message.id!, ...(result ? { result } : { error: { code: 1, message: 'broken' } }) })
+  }
+  end() {
+    this.ended = true
+  }
+}
+
+class World {
+  pin = '1.0.0'
+  readonly children: FakeChild[] = []
+  readonly brokenBuilds = new Set<string>()
+  refusals = 0
+  upgrade: Promise<unknown> = Promise.resolve()
+  readonly toClient: Message[] = []
+  readonly bridge = new Bridge({
+    start: (of, onMessage, onExit) => {
+      const child = new FakeChild(of.version, this, onMessage, onExit)
+      this.children.push(child)
+      return child
+    },
+    build: async () => build(this.pin),
+    upgradeEnded: () => this.upgrade,
+    toClient: (message) => void this.toClient.push(message),
+    ownTools: [{ definition: { name: 'drillmaster_upgrade', description: 'the bridge\'s', inputSchema: { type: 'object', properties: {} } }, call: async () => ({ content: [{ type: 'text', text: 'upgraded' }] }) }],
+  })
+  private id = 0
+  async request(method: string, params: Record<string, unknown> = {}) {
+    const id = ++this.id
+    await this.bridge.take({ jsonrpc: '2.0', id, method, params })
+    return this.answerTo(id)
+  }
+  answerTo(id: number) {
+    return this.toClient.find((message) => message.id === id)
+  }
+  async call(name: string) {
+    const answer = await this.request('tools/call', { name, arguments: {} })
+    return (answer!.result!.content as { text: string }[]).map((part) => part.text)
+  }
+  async open() {
+    const answer = await this.request('initialize', { protocolVersion: 'p' })
+    await this.bridge.take({ jsonrpc: '2.0', method: 'notifications/initialized' })
+    return answer!
+  }
+}
+
+describe('the bridge of a session', () => {
+  let world: World
+  beforeEach(async () => {
+    world = new World()
+    expect((await world.open()).result).toMatchObject({ serverInfo: { version: '1.0.0' }, capabilities: { tools: { listChanged: true } } })
+  })
+
+  it('passes calls on to the pinned build, and changes it before the first call after the pin moved', async () => {
+    expect(await world.call('work')).toEqual(['work on 1.0.0'])
+    world.pin = '1.1.0'
+    const [answer, notice] = await world.call('work')
+    expect(answer).toBe('work on 1.1.0')
+    expect(notice).toMatch(/changed from 1\.0\.0 to 1\.1\.0 without a restart.*Tell Owner in one line/)
+    expect(await world.call('work')).toEqual(['work on 1.1.0'])
+    // The new child was opened as Claude Code opened the first.
+    expect(world.children[1]!.got.map((message) => message.method)).toEqual(['initialize', 'notifications/initialized', 'tools/call', 'tools/call'])
+    expect(world.children[1]!.got[0]!.params).toEqual({ protocolVersion: 'p' })
+    expect(world.toClient.filter((message) => message.method)).toEqual([{ jsonrpc: '2.0', method: 'notifications/tools/list_changed' }])
+    expect(world.children[0]!.ended).toBe(true)
+  })
+
+  it('lets the old build answer the calls it has before it ends', async () => {
+    const slow = world.call('slow')
+    await settled()
+    world.pin = '1.1.0'
+    expect((await world.call('work'))[0]).toBe('work on 1.1.0')
+    expect(world.children[0]!.ended).toBe(false)
+    world.children[0]!.answer(world.children[0]!.held[0]!, { content: [{ type: 'text', text: 'the review' }] })
+    expect((await slow)[0]).toBe('the review')
+    expect(world.children[0]!.ended).toBe(true)
+  })
+
+  it('changes once for calls made at the same time', async () => {
+    world.pin = '1.1.0'
+    const answers = await Promise.all([world.call('work'), world.call('work'), world.call('work')])
+    expect(answers.map(([answer]) => answer)).toEqual(Array(3).fill('work on 1.1.0'))
+    expect(world.children).toHaveLength(2)
+  })
+
+  it('says a build that does not start, keeps the old one, and tries again at the next call', async () => {
+    world.pin = '1.1.0'
+    world.brokenBuilds.add('1.1.0')
+    expect((await world.call('work'))[0]).toMatch(/Drillmaster 1\.1\.0 did not start in this session: broken/)
+    expect(world.children[0]!.ended).toBe(false)
+    world.brokenBuilds.clear()
+    expect((await world.call('work'))[0]).toBe('work on 1.1.0')
+  })
+
+  it('makes a call that reached no server once more, on the build of then', async () => {
+    world.refusals = 1
+    expect(await world.call('refused')).toEqual(['refused on 1.0.0'])
+    world.refusals = 2
+    const twice = await world.request('tools/call', { name: 'refused' })
+    expect(twice!.result).toEqual({ content: [{ type: 'text', text: 'no server' }], isError: true })
+  })
+
+  it('holds calls while an upgrade runs, then makes them on the new build', async () => {
+    let end = () => {}
+    world.upgrade = new Promise<void>((resolve) => (end = resolve))
+    const held = world.call('work')
+    await settled()
+    expect(world.children[0]!.got.filter((message) => message.method === 'tools/call')).toEqual([])
+    world.pin = '1.1.0'
+    end()
+    expect((await held)[0]).toBe('work on 1.1.0')
+  })
+
+  it('answers the upgrade itself, and lists its own entry for it', async () => {
+    expect(await world.call('drillmaster_upgrade')).toEqual(['upgraded'])
+    const { tools } = (await world.request('tools/list'))!.result as { tools: { name: string; description: string }[] }
+    expect(tools.map((tool) => [tool.name, tool.description])).toEqual([['work', '1.0.0'], ['drillmaster_upgrade', "the bridge's"]])
+  })
+
+  it('answers the calls of a child that ends by itself, and starts another', async () => {
+    const lost = world.call('slow')
+    await settled()
+    world.children[0]!.exit()
+    expect((await lost)[0]).toMatch(/ended in this session before it answered.*work_item_status/)
+    expect(await world.call('work')).toEqual(['work on 1.0.0'])
+  })
+
+  it('passes a cancel on under the id the child knows, and waits for that call no longer', async () => {
+    void world.bridge.take({ jsonrpc: '2.0', id: 77, method: 'tools/call', params: { name: 'slow' } })
+    await settled()
+    const child = world.children[0]!
+    await world.bridge.take({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 77 } })
+    expect(child.got.at(-1)!.params).toEqual({ requestId: child.held[0]!.id })
+    world.pin = '1.1.0'
+    await world.call('work')
+    expect(child.ended).toBe(true)
+    expect(world.answerTo(77)).toBeUndefined()
+  })
+})
+
+describe('what the bridge goes by on this machine', () => {
+  let root: Awaited<ReturnType<typeof tempDir>>
+  beforeEach(async () => (root = await tempDir('bridge')))
+  afterEach(() => root.remove())
+
+  it('keeps the pin in a file that never goes back', () => {
+    expect(localPin(root.dir, 'p')).toBeUndefined()
+    keepLocalPin(root.dir, 'p', '0.32.0')
+    keepLocalPin(root.dir, 'p', '0.31.0')
+    keepLocalPin(root.dir, 'p', 'newest')
+    expect(localPin(root.dir, 'p')).toBe('0.32.0')
+    keepLocalPin(root.dir, 'p', '0.33.0')
+    expect(localPin(root.dir, 'p')).toBe('0.33.0')
+  })
+
+  it('finds a build beside its own, only by a plain version, and only when the folder holds it', async () => {
+    const own = { version: '0.32.0', root: path.join(root.dir, '0.32.0') }
+    const install = async (folder: string, manifest: object) => {
+      await mkdir(path.join(root.dir, folder, '.claude-plugin'), { recursive: true })
+      await writeFile(path.join(root.dir, folder, '.claude-plugin', 'plugin.json'), JSON.stringify(manifest))
+    }
+    await install('0.33.0', { name: 'drillmaster', version: '0.33.0' })
+    await install('0.34.0', { name: 'drillmaster', version: '0.31.0' })
+    await install('0.35.0', { name: 'another', version: '0.35.0' })
+    await install('x', { name: 'drillmaster', version: '../x' })
+    expect(buildOf('0.32.0', own)).toEqual(own)
+    expect(buildOf('0.33.0', own)).toEqual({ version: '0.33.0', root: path.join(root.dir, '0.33.0') })
+    for (const version of ['0.34.0', '0.35.0', '0.36.0', '../x', '']) expect(buildOf(version, own)).toBeUndefined()
+  })
+
+  it('has one upgrade at a time, and does not count a mark whose process is gone or that is too old', async () => {
+    const release = markUpgrading(root.dir, 'p')!
+    expect(isUpgrading(root.dir, 'p')).toBe(true)
+    expect(isUpgrading(root.dir, 'p', Date.now() + 7 * 60_000)).toBe(false)
+    expect(markUpgrading(root.dir, 'p')).toBeUndefined()
+    expect(await upgradeEnded(root.dir, 'p', 150)).toBe(false)
+    release()
+    expect(await upgradeEnded(root.dir, 'p', 150)).toBe(true)
+    await writeFile(path.join(root.dir, 'p', 'upgrading.json'), JSON.stringify({ format: 1, pid: 2 ** 30, started_at: new Date().toISOString() }))
+    expect(isUpgrading(root.dir, 'p')).toBe(false)
+    expect(markUpgrading(root.dir, 'p')).toBeDefined()
+  })
+})

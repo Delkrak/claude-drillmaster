@@ -2,7 +2,7 @@
 // A sandbox to test this checkout's plugin build in real Claude Code: a throwaway project with its
 // own Drillmaster home and repository, so nothing touches Owner's own projects.
 //
-//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed [--history <items>]] [--reviewer <value>]
+//   node server/scripts/sandbox.mjs create <dir> [--worktree] [--plain] [--objective <text>] [--seed [--history <items>]] [--reviewer <value>] [--upgrade]
 //   node server/scripts/sandbox.mjs start  <dir> [--where project|worktree|plain] [--continue] [--reviewer <value>] [--plugin <dir>]
 //   node server/scripts/sandbox.mjs stop   <dir>
 //   node server/scripts/sandbox.mjs remove <dir>
@@ -15,6 +15,9 @@
 //   --reviewer says otherwise, and takes a minute or two. --history <items> then adds that many
 //   delivered work items, each through the whole seeded workflow with about 100 work traces (1 KB
 //   each), as a long-lived project has (issue #59): 900 items make a log of about 100 MB.
+//   --upgrade makes a sandbox to test /drillmaster:upgrade in (round 36): a Claude config of its own,
+//   where this build is installed from a marketplace of its own, which has a made-up next version by
+//   then. Owner signs in to Claude once in it, as the config is new.
 // start: Claude in one of those folders, with this checkout as the plugin (--plugin-dir) and the
 //   sandbox's home as DRILLMASTER_HOME. It asks the real reviewer (claude), as Owner's own
 //   sessions do, unless --reviewer says otherwise (--reviewer none turns it off: then nothing
@@ -28,6 +31,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { copyBuild, laterVersion } from './copyBuild.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
 const CLI = path.join(REPO, 'server', 'bundle', 'cli.js')
@@ -46,7 +50,43 @@ function readSandbox(dir) {
   return JSON.parse(readFileSync(marker, 'utf8'))
 }
 
-async function create(dir, { worktree, plain, objective, seed, reviewer, history }) {
+// Claude Code takes no file:/// marketplace, so git reads this address as the sandbox's own repository.
+const MARKET_URL = 'https://market.invalid/market.git'
+const MARKETPLACE = 'claude-drillmaster'
+
+/** The environment of a sandbox with an install of its own: its Claude config, and its marketplace. */
+const installEnv = (dir) => {
+  const { CLAUDECODE: _nested, CLAUDE_CODE_PLUGIN_CACHE_DIR: _cache, ...env } = process.env
+  return { ...env, CLAUDE_CONFIG_DIR: path.join(dir, 'claude'), GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(path.join(dir, 'market.git')).href}.insteadOf`, GIT_CONFIG_VALUE_0: MARKET_URL }
+}
+
+/** Installs this build in the sandbox's own Claude config, then puts the next version in the marketplace. */
+function installFromOwnMarketplace(dir) {
+  const market = path.join(dir, 'market.git')
+  const source = path.join(dir, 'market-source')
+  const project = path.join(dir, FOLDERS.project)
+  const next = laterVersion()
+  const publish = (version) => {
+    copyBuild(source, version)
+    git(source, 'add', '-A')
+    git(source, 'commit', '--quiet', '-m', `release ${version ?? 'this build'}`)
+    git(source, 'push', '--quiet', market, 'main')
+  }
+  const claude = (...args) => execFileSync('claude', ['plugin', ...args], { cwd: project, env: installEnv(dir), stdio: 'pipe', shell: process.platform === 'win32' })
+  mkdirSync(source, { recursive: true })
+  mkdirSync(path.join(dir, 'claude'), { recursive: true })
+  git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', market)
+  git(source, 'init', '--quiet', '--initial-branch=main')
+  publish()
+  claude('marketplace', 'add', MARKET_URL)
+  claude('install', `drillmaster@${MARKETPLACE}`, '--scope', 'project')
+  publish(next)
+  git(project, 'add', '-A')
+  git(project, 'commit', '--quiet', '-m', 'Drillmaster installed')
+  return next
+}
+
+async function create(dir, { worktree, plain, objective, seed, reviewer, history, upgrade }) {
   const items = history === undefined ? 0 : Number(history)
   if (history !== undefined && !(Number.isInteger(items) && items > 0)) throw new Error(`--history takes a number of work items, not ${history}.`)
   if (items && !seed) throw new Error('--history adds work items that went through the seed workflow: use it with --seed.')
@@ -55,7 +95,7 @@ async function create(dir, { worktree, plain, objective, seed, reviewer, history
   const repository = path.join(dir, 'drillmaster.git')
   mkdirSync(homeOf(dir), { recursive: true })
   mkdirSync(project, { recursive: true })
-  writeFileSync(path.join(dir, MARKER), JSON.stringify({ plugin: REPO, created: new Date().toISOString() }, null, 2) + '\n')
+  writeFileSync(path.join(dir, MARKER), JSON.stringify({ plugin: REPO, ...(upgrade ? { ownInstall: true } : {}), created: new Date().toISOString() }, null, 2) + '\n')
   git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', repository)
   git(project, 'init', '--quiet', '--initial-branch=main')
   writeFileSync(path.join(project, 'README.md'), '# Drillmaster sandbox project\n')
@@ -68,6 +108,7 @@ async function create(dir, { worktree, plain, objective, seed, reviewer, history
   )
   git(project, 'add', '.drillmaster')
   git(project, 'commit', '--quiet', '-m', 'Drillmaster set up')
+  const next = upgrade ? installFromOwnMarketplace(dir) : undefined
   if (worktree) git(project, 'worktree', 'add', '--quiet', path.join(dir, FOLDERS.worktree), '-b', 'sandbox-worktree')
   if (plain) mkdirSync(path.join(dir, FOLDERS.plain))
   if (seed) await seedWorkflow(dir, reviewer ?? 'claude')
@@ -75,6 +116,7 @@ async function create(dir, { worktree, plain, objective, seed, reviewer, history
   const server = serverInfo(dir)
   console.log(`Sandbox made in ${dir}, on the plugin build in ${REPO}${server?.version ? ` (Drillmaster ${server.version})` : ''}.`)
   console.log(`Folders: project${worktree ? ', project-worktree' : ''}${plain ? ', not-a-project' : ''}.`)
+  if (next) console.log(`Its own Claude config has that build installed, and its marketplace has ${next}: type /drillmaster:upgrade in it.`)
   console.log(`Start Claude in it: node ${SCRIPT} start ${dir}`)
 }
 
@@ -189,13 +231,14 @@ function start(dir, { where = 'project', continue: resume, reviewer, plugin: plu
   if (!existsSync(folder)) throw new Error(`This sandbox has no ${FOLDERS[where]} folder: make the sandbox with create --${where}.`)
   // On Windows claude is a .cmd, run through the shell: quote what has spaces.
   const quote = (arg) => (process.platform === 'win32' && /\s/.test(arg) ? `"${arg}"` : arg)
-  const args = ['--plugin-dir', plugin, ...(resume ? ['--continue'] : [])].map(quote)
-  console.log(`Starting Claude in ${folder}, on the plugin build in ${plugin}, with the reviewer ${reviewer ?? 'claude'}...`)
+  const ownInstall = made.ownInstall && !pluginOption
+  const args = [...(ownInstall ? [] : ['--plugin-dir', plugin]), ...(resume ? ['--continue'] : [])].map(quote)
+  console.log(`Starting Claude in ${folder}, on ${ownInstall ? "the sandbox's own plugin install" : `the plugin build in ${plugin}`}, with the reviewer ${reviewer ?? 'claude'}...`)
   const claude = spawn('claude', args, {
     cwd: folder,
     stdio: 'inherit',
     shell: process.platform === 'win32',
-    env: { ...process.env, DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'claude' },
+    env: { ...(ownInstall ? installEnv(dir) : process.env), DRILLMASTER_HOME: homeOf(dir), DRILLMASTER_REVIEWER: reviewer ?? 'claude' },
   })
   claude.on('exit', (code) => (process.exitCode = code ?? 0))
 }
@@ -215,6 +258,7 @@ async function main(argv) {
       seed: { type: 'boolean' },
       plugin: { type: 'string' },
       history: { type: 'string' },
+      upgrade: { type: 'boolean' },
     },
   })
   if (!positionals[0]) throw new Error(`Usage: node ${SCRIPT} create|start|stop|remove <dir> [options]`)

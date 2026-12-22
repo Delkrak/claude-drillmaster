@@ -1,3 +1,4 @@
+import { claudeProgram } from './claudeProgram.js'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -42,7 +43,7 @@ export function portsFromEnv(env: NodeJS.ProcessEnv = process.env): Ports {
       ? ScriptedReviewer.fromFile(reviewerSetting.slice('scripted:'.length))
       : reviewerSetting === 'claude'
         ? new ClaudeReviewer({
-            command: env.DRILLMASTER_CLAUDE ?? 'claude',
+            ...claudeProgram(env),
             model: env.DRILLMASTER_REVIEW_MODEL,
             timeoutPerAttemptMs: secondsToMs(env.DRILLMASTER_REVIEW_TIMEOUT),
             attempts: env.DRILLMASTER_REVIEW_ATTEMPTS ? Number(env.DRILLMASTER_REVIEW_ATTEMPTS) : undefined,

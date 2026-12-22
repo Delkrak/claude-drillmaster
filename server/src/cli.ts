@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util'
 import { defaultFolderOf } from './adapters/projects.js'
 import { requestJson } from './client.js'
 import { runDaemon } from './daemon/main.js'
+import { BRIDGED, runBridge } from './mcp/bridgeProcess.js'
 import { runShim } from './mcp/shim.js'
 import { projectToServe } from './projectLocator.js'
 import { findOrStartProjectServer, upgradeProject } from './projectServer.js'
@@ -25,14 +26,15 @@ Usage:
                                         (starts the project's server when it isn't running).
   drillmaster upgrade [--project <dir>]
                                         Pin the project to this Drillmaster, ${VERSION}, never back: the
-                                        running server stops, the pin is pushed to the Drillmaster
-                                        repository's main, and the next session or tool call starts
-                                        ${VERSION}. In a session, Owner types /drillmaster:upgrade.
+                                        running server finishes its calls and stops, the pin is pushed
+                                        to the Drillmaster repository's main, and every session goes on
+                                        with ${VERSION}. In a session, Owner types /drillmaster:upgrade,
+                                        which gets the newest plugin first.
 
 Environment:
   DRILLMASTER_HOME      Where the server keeps its port file, events and repository clones (default ~/.drillmaster).
   DRILLMASTER_REVIEWER  claude (default) | scripted:<file> | none
-  DRILLMASTER_CLAUDE    the claude executable for the reviewer (default: claude)
+  DRILLMASTER_CLAUDE    the claude executable, for the reviewer and the plugin's update (default: claude)
   DRILLMASTER_REVIEW_MODEL, DRILLMASTER_REVIEW_TIMEOUT (seconds per attempt, default 90),
   DRILLMASTER_REVIEW_ATTEMPTS (default 2)
   DRILLMASTER_CLOCK     system | fixed:<iso time>
@@ -49,7 +51,8 @@ async function runCommand(argv: string[]) {
       return runDaemon(values.key)
     }
     case 'mcp':
-      return runShim()
+      // A session's connection is a bridge, and the build it carries is its child (round 36, D1).
+      return process.env[BRIDGED] === '1' ? runShim() : runBridge()
     case 'init': {
       const { values } = parseArgs({
         args: commandArgs,
@@ -96,7 +99,7 @@ async function runCommand(argv: string[]) {
     case 'upgrade': {
       const { values } = parseArgs({ args: commandArgs, options: { project: { type: 'string' } } })
       const { project, from, version, stopped } = await upgradeProject(values.project ?? process.cwd())
-      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ''} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? ' The running server stopped;' : ''} The next session or tool call starts ${version}.`)
+      console.log(`Pinned Drillmaster ${version}${from ? ` (was ${from})` : ''} in ${project.place.url} (${project.place.folder}/drillmaster.json).${stopped ? ' The running server stopped;' : ''} The next session or tool call works on ${version}, also in the sessions open now.`)
       return
     }
     case undefined:

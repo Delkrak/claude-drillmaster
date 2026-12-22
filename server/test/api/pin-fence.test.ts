@@ -23,7 +23,7 @@ describe('a running server whose pin moved past it (T5)', () => {
     expect(remoteIds(w.remote)).toEqual(ids)
     expect((await w.buffer()).some((event) => event.type === 'gate_verdict')).toBe(true)
     const refused = await w.app.callTool(w.work, 'work_item_status', { token: agent_token })
-    expect(textOf(refused)).toMatch(new RegExp(`takes no work now.*pinned to Drillmaster ${NEWER.replaceAll('.', '\\.')}, newer than this.*Update the plugin`, 's'))
+    expect(textOf(refused)).toMatch(new RegExp(`takes no work now.*pinned to Drillmaster ${NEWER.replaceAll('.', '\\.')}, newer than this.*Owner types /drillmaster:upgrade in this session`, 's'))
   })
 
   it('pushes no work item branch either when the fetch of its publish failed', async () => {

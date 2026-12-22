@@ -1,7 +1,7 @@
 import { compareVersions } from './core/workflow.js'
 import { VERSION } from './version.js'
 
-/** What Owner types to move a project's pin to the plugin's version. */
+/** What Owner types to get the newest plugin and move the project, and its open sessions, to it. */
 export const UPGRADE_SKILL = '/drillmaster:upgrade'
 
 const majorOf = (version: string) => version.split('.')[0]
@@ -21,9 +21,9 @@ export const TOOLS_FOR_ANY_PIN: ReadonlySet<string> = new Set(['workflow_get', '
 const READS_THAT_WORK = `Until then only the reads work (${[...TOOLS_FOR_ANY_PIN].join(', ')}, and the viewer).`
 
 /** What Owner does so that Drillmaster works again under this pin. */
-function wayForward(pinnedVersion: string) {
-  if (pinStanding(pinnedVersion) === 'newer') return 'Update the plugin as the Drillmaster README says ("Upgrading"), then start a new session.'
-  return `Owner types ${UPGRADE_SKILL} in this session. It needs a network connection. Then update the plugin on each other machine (Drillmaster README, "Upgrading").`
+export function wayForward(pinnedVersion: string) {
+  const command = `Owner types ${UPGRADE_SKILL} in this session. It needs a network connection.`
+  return pinStanding(pinnedVersion) === 'newer' ? `${command} It gets that version for this machine, and work goes on here.` : `${command} Then Owner types it on each other machine too.`
 }
 
 /** Why a server of this build does no work under this pin (round 34, D5 and D6); undefined when the pin is its own version. */
