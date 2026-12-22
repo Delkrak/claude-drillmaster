@@ -24,18 +24,18 @@ simple and useful. All other old data becomes deprecated.
 
 ## Questions and Owner's answers
 
-- 🟥 **Q1. Question:** Does a newer plugin work in a project before the pin moves?
+- 🟩 **Q1. Question:** Does a newer plugin work in a project before the pin moves?
   **Answer:** No. Work is refused until Owner types `/drillmaster:upgrade`. (D6)
-- 🟥 **Q2. Question:** What do we do with the old rules of 0.29.0 (round 33)?
+- 🟩 **Q2. Question:** What do we do with the old rules of 0.29.0 (round 33)?
   **Answer:** All old data goes into a deprecated class where possible, so new functions are easy to
   build. Backward compatibility of all features is not a priority. The information must be
   retrievable in most cases. (D2, D4)
-- 🟥 **Q3. Question:** For how long does Drillmaster read old data?
+- 🟩 **Q3. Question:** For how long does Drillmaster read old data?
   **Answer that follows from Q2 (Owner to confirm):** There is no period. Old information stays
   retrievable, because each old record can become deprecated. Old behavior has no support: this
   round removes the legacy folder. A later release can delete any conversion. Its events then
   become deprecated. (D4)
-- 🟥 **Q4. Question (for #94):** What happens to a staged change that still waits when Owner upgrades to
+- 🟩 **Q4. Question (for #94):** What happens to a staged change that still waits when Owner upgrades to
   the release of #94? It names rules by number.
   **Answer:** Drop it. It becomes deprecated: it has no effect, and its text stays retrievable. Agent
   can stage it again with Owner. (D2)
@@ -267,17 +267,17 @@ We write each test before the code that it checks.
 2. 🟩 Remove the legacy folder and the old behavior: D4, with T1 and T8.
 3. 🟩 The fence and the upgrade: D5, D6, D7, with T4 to T7.
 4. 🟩 Texts: D8 and D9.
-5. 🟥 The next free minor version, the bundle, and the PR that closes #96.
+5. 🟩 The next free minor version, the bundle, and the PR that closes #96.
 
 ## Verification
 
-- 🟥 **V1.** `npm run typecheck`, `npm test`, the viewer tests if the viewer changed, and
+- 🟩 **V1.** `npm run typecheck`, `npm test`, the viewer tests if the viewer changed, and
   `npm run bundle` pass. CI is green.
-- 🟥 **V2.** In a sandbox: a project made with the 0.29.0 plugin, with an open work item and a staged
+- 🟩 **V2.** In a sandbox: a project made with the 0.29.0 plugin, with an open work item and a staged
   change. Update the plugin. A work item call is refused. Type `/drillmaster:upgrade`. Work continues
   at the same step, and the staged change applies. In a project with an old log, Agent finds a
   deprecated record.
-- 🟧 **V3.** With the real 0.29.0 bundle (from git) in a second home, as on a second machine: its server
+- 🟩 **V3.** With the real 0.29.0 bundle (from git) in a second home, as on a second machine: its server
   runs when the pin moves. It writes nothing more to the repository, and a new session there says that
   the plugin must be updated. After the update, the events that waited are published.
-- 🟥 **V4.** A sandbox and a short test guide for Owner.
+- 🟩 **V4.** A sandbox and a short test guide for Owner.
