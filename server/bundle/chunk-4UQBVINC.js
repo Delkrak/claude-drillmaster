@@ -128,11 +128,7 @@ async function requestJson(url, method, route, body) {
 }
 
 // src/version.ts
-<<<<<<<< HEAD:server/bundle/chunk-4UQBVINC.js
 var VERSION = "0.31.0";
-========
-var VERSION = "0.30.1";
->>>>>>>> origin/claude/issue-91-reviewer-cost-8dfc7b:server/bundle/chunk-V4MWHRZ7.js
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";

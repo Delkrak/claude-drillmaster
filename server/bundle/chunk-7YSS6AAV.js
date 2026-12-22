@@ -9,11 +9,7 @@ import {
   projectToServe,
   readProjectServerInfo,
   runningProjectServerOf
-<<<<<<<< HEAD:server/bundle/chunk-IRQZD3RQ.js
 } from "./chunk-4UQBVINC.js";
-========
-} from "./chunk-V4MWHRZ7.js";
->>>>>>>> origin/claude/issue-91-reviewer-cost-8dfc7b:server/bundle/chunk-G5FGVCOI.js
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -160,7 +156,9 @@ function costOf(buckets) {
   return { cost, unknownModels: [...unknownModels] };
 }
 
-<<<<<<<< HEAD:server/bundle/chunk-IRQZD3RQ.js
+// src/core/review.ts
+import { isDeepStrictEqual } from "node:util";
+
 // src/core/refs.ts
 import { createHash, randomUUID } from "node:crypto";
 
@@ -480,10 +478,6 @@ function guidFromSeed(seed) {
   const hex3 = createHash("sha256").update(seed).digest("hex");
   return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
 }
-========
-// src/core/review.ts
-import { isDeepStrictEqual } from "node:util";
->>>>>>>> origin/claude/issue-91-reviewer-cost-8dfc7b:server/bundle/chunk-G5FGVCOI.js
 
 // src/core/ownerWords.ts
 var MAX_OWNER_WORDS = 40;
@@ -22617,12 +22611,12 @@ function withoutFinishedCalls(traces) {
   });
 }
 function shownTraces(traces) {
-  const shown = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT));
+  const shown2 = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT));
   const beganAs = new Map(traces.filter((trace) => trace.hook === "PreToolUse").map((trace) => [callOf(trace), trace.id]));
   return {
-    shown: shown.length,
+    shown: shown2.length,
     total: withoutFinishedCalls(traces).length,
-    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, trace.hook === "PreToolUse" || !callOf(trace) ? void 0 : beganAs.get(callOf(trace)))) : ["- none"]
+    lines: shown2.length ? shown2.map((trace) => formatTraceLine(trace, trace.hook === "PreToolUse" || !callOf(trace) ? void 0 : beganAs.get(callOf(trace)))) : ["- none"]
   };
 }
 var TRACE_LINES_NOTE = "A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here (denied, or still running), or one whose result, on a line of its own, does not repeat its input.";
@@ -22633,19 +22627,9 @@ function buildGatePrompt(workflow, item, submission, events) {
   const versions = [workflow, ...versionsIn(events)];
   const ruleLines = rulesOfStep(workflow, step).map((rule) => `- ${rule.ref}: ${rule.rule} (verified by ${rule.verified_by})`);
   const itemEvents = events.filter((event) => "work_item_id" in event && event.work_item_id === item.work_item_id);
-<<<<<<<< HEAD:server/bundle/chunk-IRQZD3RQ.js
   const earlierReportLines = itemEvents.filter((event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "gate_verdict") && event.id !== submission.id).map((event) => `- ${JSON.stringify(withNames(versions, event))}`);
-  const traces = itemEvents.filter((event) => event.type === "work_trace");
-  const shownTraces = traces.slice(-MAX_TRACES_IN_PROMPT);
-  const redone = redoneSince(item, submission.step_guid ?? null).map((guid3) => `- ${refInVersions(versions, guid3)?.name ?? "a step that is gone"}`);
-========
-  const earlierReportLines = itemEvents.filter((event) => (event.type === "work_reported" || event.type === "gate_submitted" || event.type === "gate_verdict") && event.id !== submission.id).map((event) => `- ${JSON.stringify(event)}`);
   const traces = shownTraces(itemEvents.filter((event) => event.type === "work_trace"));
-  const redone = redoneSince(item, submission.step_guid ?? null).map((guid3) => {
-    const at = workflow.stages.flatMap((stage) => stage.steps.map((candidate) => ({ stage, step: candidate }))).find((candidate) => candidate.step.guid === guid3);
-    return at ? `- ${at.stage.n}.${at.step.n} "${at.step.name}"` : `- ${guid3}`;
-  });
->>>>>>>> origin/claude/issue-91-reviewer-cost-8dfc7b:server/bundle/chunk-G5FGVCOI.js
+  const redone = redoneSince(item, submission.step_guid ?? null).map((guid3) => `- ${refInVersions(versions, guid3)?.name ?? "a step that is gone"}`);
   return [
     "You are Drillmaster, a drill sergeant trained in agile. You trust Agent, but you verify:",
     "judge the work report against the rules, and check it against the work traces, which record",
@@ -22682,14 +22666,9 @@ function buildGatePrompt(workflow, item, submission, events) {
 var stageOfStep = (workflow, guid3) => workflow.stages.find((stage) => stage.steps.some((step) => step.guid === guid3));
 var SKIP_REVIEW_KIND = "skip";
 function buildSkipPrompt(workflow, item, request, events) {
-<<<<<<<< HEAD:server/bundle/chunk-IRQZD3RQ.js
   const step = stepAt(readable(workflow), request.stage, request.step);
   const name = stepName(workflow, request.stage, request.step);
-  const traces = events.filter((event) => event.type === "work_trace" && event.work_item_id === item.work_item_id).slice(-MAX_TRACES_IN_PROMPT);
-========
-  const step = stepAt(workflow, request.stage, request.step);
   const traces = shownTraces(events.filter((event) => event.type === "work_trace" && event.work_item_id === item.work_item_id));
->>>>>>>> origin/claude/issue-91-reviewer-cost-8dfc7b:server/bundle/chunk-G5FGVCOI.js
   if (request.redo) {
     const verdict = events.findLast((event) => event.type === "gate_verdict" && event.work_item_id === item.work_item_id && event.redo_steps?.some((redone) => redone.step_guid === request.step_guid));
     return [
