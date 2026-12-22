@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { DrillmasterEvent, GateSubmitted, LabelsChecked, LabelsNeeded, Position, ReportedLabel, StepSkipRequested, WorkItemStarted, WorkTrace } from './events.js'
 import { sameKey, startKeyOf } from './issueKey.js'
 import { namesStepInFull, type OwnerWords } from './ownerWords.js'
@@ -24,8 +25,60 @@ export interface GateAnswer {
 const formatCaptures = (trace: WorkTrace) =>
   (trace.captures ?? []).map((capture) => `\n  captured ${capture.name} (by the workflow's tool capture): ${capture.lines.slice(0, 10).join(' | ')}`).join('')
 
-const formatTraceLine = (trace: WorkTrace) =>
-  `- ${trace.id} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ''}${trace.input ? ` ${trace.input}` : ''}${trace.error ? ' (error)' : ''}${trace.exit_code !== undefined ? ` exit ${trace.exit_code}` : ''}${formatCaptures(trace)}${trace.output ? `\n  output (tail): ${trace.output.split('\n').slice(-5).join('\n  ')}` : ''}${trace.prompt ? ` Owner: "${trace.prompt}"` : ''}`
+/** One tool call in one session, by Claude Code's id of the call; undefined for a trace of no call, or without the id. */
+const callOf = (trace: WorkTrace) => (trace.tool_use_id ? `${trace.session_id} ${trace.tool_use_id}` : undefined)
+
+const objectIn = (text: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether a call's result shows all of the input the call began with. Most results repeat it, some with
+ * more (the answers to a question), but Claude Code empties a plan's. An input cut to its longest
+ * length is no JSON any more: then the one text must begin with the other.
+ */
+function holdsInput(result: string | undefined, start: string | undefined) {
+  if (start === undefined || result === start) return true
+  if (result === undefined) return false
+  const [began, ended] = [objectIn(start), objectIn(result)]
+  if (began && ended) return Object.entries(began).every(([key, value]) => isDeepStrictEqual(ended[key], value))
+  return began !== undefined && result.startsWith(start.slice(0, -1))
+}
+
+/** Leaves out the PreToolUse trace of each call whose result, among the traces, holds its input. */
+function withoutFinishedCalls(traces: readonly WorkTrace[]) {
+  const results = new Map(traces.filter((trace) => trace.hook === 'PostToolUse' || trace.hook === 'PostToolUseFailure').map((trace) => [callOf(trace), trace]))
+  return traces.filter((trace) => {
+    const result = trace.hook === 'PreToolUse' && callOf(trace) !== undefined ? results.get(callOf(trace)) : undefined
+    return !result || !holdsInput(result.input, trace.input)
+  })
+}
+
+/**
+ * The most recent work traces for a prompt, each finished call once (issue #91). The limit is cut on
+ * the traces as recorded, before any is left out: so the prompt shows the same actions as with both
+ * traces of a call, in about half the lines.
+ */
+function shownTraces(traces: readonly WorkTrace[]) {
+  const shown = withoutFinishedCalls(traces.slice(-MAX_TRACES_IN_PROMPT))
+  // The id of the trace a call began with is on its result's line: a report may name it, though it is left out.
+  const beganAs = new Map(traces.filter((trace) => trace.hook === 'PreToolUse').map((trace) => [callOf(trace), trace.id]))
+  return {
+    shown: shown.length,
+    total: withoutFinishedCalls(traces).length,
+    lines: shown.length ? shown.map((trace) => formatTraceLine(trace, trace.hook === 'PreToolUse' || !callOf(trace) ? undefined : beganAs.get(callOf(trace)))) : ['- none'],
+  }
+}
+
+const TRACE_LINES_NOTE = 'A finished tool call is one line, its result, with its input; (call ...) is the id of the trace from when it began. A PreToolUse line is a call with no result here (denied, or still running), or one whose result, on a line of its own, does not repeat its input.'
+
+const formatTraceLine = (trace: WorkTrace, callId?: string) =>
+  `- ${trace.id}${callId ? ` (call ${callId})` : ''} ${trace.at} ${trace.hook}${trace.tool ? ` ${trace.tool}` : ''}${trace.input ? ` ${trace.input}` : ''}${trace.agent_answers?.length ? ' (Agent filled in the answers, not Owner)' : ''}${trace.error ? ' (error)' : ''}${trace.exit_code !== undefined ? ` exit ${trace.exit_code}` : ''}${formatCaptures(trace)}${trace.output ? `\n  output (tail): ${trace.output.split('\n').slice(-5).join('\n  ')}` : ''}${trace.prompt ? ` Owner: "${trace.prompt}"` : ''}`
 
 export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState, submission: GateSubmitted, events: readonly DrillmasterEvent[]) {
   const step = stepAt(readable(workflow), submission.stage, submission.step)!
@@ -35,8 +88,7 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
   const earlierReportLines = itemEvents
     .filter((event) => (event.type === 'work_reported' || event.type === 'gate_submitted' || event.type === 'gate_verdict') && event.id !== submission.id)
     .map((event) => `- ${JSON.stringify(withNames(versions, event))}`)
-  const traces = itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace')
-  const shownTraces = traces.slice(-MAX_TRACES_IN_PROMPT)
+  const traces = shownTraces(itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace'))
   // The steps redone since the item last got to this step (round 33, D14).
   const redone = redoneSince(item, submission.step_guid ?? null).map((guid) => `- ${refInVersions(versions, guid)?.name ?? 'a step that is gone'}`)
 
@@ -63,8 +115,8 @@ export function buildGatePrompt(workflow: WorkflowDocument, item: WorkItemState,
     'Steps the work item redid since it last got to this step:',
     ...(redone.length ? redone : ['- none']),
     '',
-    `Work traces (${shownTraces.length} of ${traces.length}, most recent last):`,
-    ...(shownTraces.length ? shownTraces.map(formatTraceLine) : ['- none']),
+    `Work traces (${traces.shown} of ${traces.total}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     '',
     'Answer with JSON only, no prose around it:',
     '{"accepted": true|false, "rule": "<the rule your verdict cites, e.g. pr naming, or null>", "why": "<one or two sentences>", "redo": ["<an earlier step to do again, e.g. build \\"write tests\\">"], "missing_redo": ["<an earlier step the text required to redo>"]}',
@@ -82,7 +134,7 @@ export const SKIP_REVIEW_KIND = 'skip'
 export function buildSkipPrompt(workflow: WorkflowDocument, item: WorkItemState, request: StepSkipRequested, events: readonly DrillmasterEvent[]) {
   const step = stepAt(readable(workflow), request.stage, request.step)!
   const name = stepName(workflow, request.stage, request.step)
-  const traces = events.filter((event): event is WorkTrace => event.type === 'work_trace' && event.work_item_id === item.work_item_id).slice(-MAX_TRACES_IN_PROMPT)
+  const traces = shownTraces(events.filter((event): event is WorkTrace => event.type === 'work_trace' && event.work_item_id === item.work_item_id))
   // A step a gate put in the redo queue (round 33, D13): Agent asks to leave its redo out.
   if (request.redo) {
     const verdict = events.findLast((event) => event.type === 'gate_verdict' && event.work_item_id === item.work_item_id && event.redo_steps?.some((redone) => redone.step_guid === request.step_guid))
@@ -97,8 +149,8 @@ export function buildSkipPrompt(workflow: WorkflowDocument, item: WorkItemState,
       '',
       `Agent's reason: ${request.why}`,
       '',
-      `Work traces (${traces.length}, most recent last):`,
-      ...(traces.length ? traces.map(formatTraceLine) : ['- none']),
+      `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+      ...traces.lines,
       '',
       'Answer with JSON only:',
       '{"accepted": true|false, "why": "<one or two sentences>"}',
@@ -116,8 +168,8 @@ export function buildSkipPrompt(workflow: WorkflowDocument, item: WorkItemState,
     '',
     `Agent's reason: ${request.why}`,
     '',
-    `Work traces (${traces.length}, most recent last):`,
-    ...(traces.length ? traces.map(formatTraceLine) : ['- none']),
+    `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     '',
     'Answer with JSON only:',
     '{"accepted": true|false, "why": "<one or two sentences>"}',
@@ -445,7 +497,7 @@ export function buildLabelsPrompt(check: LabelsToCheck) {
   const disagreements = check.records.flatMap((event) =>
     event.type === 'labels_checked' && !event.accepted && !event.error ? [`- ${event.at}: ${event.labels.map((label) => `${nameIn(check.workflows, label)} ${label.value}`).join(', ')}; Drillmaster disagreed: ${event.why}`] : [],
   )
-  const traces = check.itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace').slice(-MAX_TRACES_IN_PROMPT)
+  const traces = shownTraces(check.itemEvents.filter((event): event is WorkTrace => event.type === 'work_trace'))
   const definition = (guid: string) => check.workflows.map((workflow) => workflow.labels.find((label) => label.guid === guid)).find((label) => label !== undefined)
   const position = check.at.stage === null ? 'past its last work step' : `at work ${stepRef(check.workflows[0]!, check.at)}`
   return [
@@ -461,8 +513,8 @@ export function buildLabelsPrompt(check: LabelsToCheck) {
     'Earlier disagreements on its labels:',
     ...(disagreements.length ? disagreements : ['- none']),
     '',
-    `Work traces (${traces.length}, most recent last):`,
-    ...(traces.length ? traces.map(formatTraceLine) : ['- none']),
+    `Work traces (${traces.shown}, most recent last). ${TRACE_LINES_NOTE}`,
+    ...traces.lines,
     '',
     'Answer with JSON only; accepted is true only when you agree with every label above, and why says, when you do not, which and why:',
     '{"accepted": true|false, "why": "<one or two sentences>"}',

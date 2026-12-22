@@ -8,11 +8,15 @@ import { DotDrillmasterResolver } from '../../src/adapters/projects.js'
 import { JsonlStore } from '../../src/adapters/stores.js'
 import { Drillmaster, type ToolResult } from '../../src/app.js'
 import { OBJECTIVE, reviewOf, stageAndApply, tempDir, testPorts } from '../helpers.js'
+import { useRepositoryTimeout } from '../repositoryTimeout.js'
 
 // Issue #74 (round 31 D19, Owner's Q4): Agent reads one artifact's content with query_logs, when the
 // project's committed .drillmaster turns it on; whole, as it was uploaded.
 
 let root: Awaited<ReturnType<typeof tempDir>>
+// Here too, not only in the test file: the hooks below are registered when this file is imported,
+// before the test file's own call, and a hook keeps the timeout set at that moment.
+useRepositoryTimeout()
 beforeAll(async () => {
   root = await tempDir('log-artifacts')
 })
