@@ -3,11 +3,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { defaultFolderOf } from '../adapters/projects.js'
 import { NOT_A_PROJECT, refusalOfOldCall, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
+import { ownBuild } from '../builds.js'
 import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
 import { CannotServeProject, findOrStartProjectServer } from '../projectServer.js'
 import { localPin } from '../localPin.js'
-import { projectsRootOf } from '../sessionBuild.js'
+import { buildForSession, projectsRootOf } from '../sessionBuild.js'
 import { isUpgrading } from '../upgradeMark.js'
 import { NOT_SENT } from './bridge.js'
 import { VERSION } from '../version.js'
@@ -69,6 +70,8 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
     const ownTools = { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
     // The start of a server waits for an upgrade, minutes long.
     if (!project || isUpgrading(projectsRootOf(env), project.key)) return ownTools
+    // It stands in for the pinned build, which did not start in this session: that one's server is for the other sessions.
+    if ((await buildForSession(project, env)).root !== ownBuild().root) return ownTools
     // When no server can serve the project (its pin, say), the tools are still listed, and each says why when called.
     const fromServer = serverUrlOf(project)
       .then((url) => requestJson<{ tools: ToolDefinition[] }>(url, 'GET', '/tools'))

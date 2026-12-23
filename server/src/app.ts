@@ -911,6 +911,8 @@ export class Drillmaster {
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
   /** Waiting hook events this version could not make events of (round 36, D8), until the server ends. */
   private readonly unreadableHooksByProject = new Map<string, Set<string>>()
+  /** Waiting hook events stored whole whose file could not be removed yet, until the server ends. */
+  private readonly storedHooksByProject = new Map<string, Set<string>>()
   private readonly publishChainByProject = new Map<string, Promise<void>>()
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
@@ -1091,8 +1093,23 @@ export class Drillmaster {
     if (!files || !log.loaded || this.options.mayTrim?.() === false) return
     const unreadable = this.unreadableHooksByProject.get(project.key) ?? new Set<string>()
     this.unreadableHooksByProject.set(project.key, unreadable)
+    const stored = this.storedHooksByProject.get(project.key) ?? new Set<string>()
+    this.storedHooksByProject.set(project.key, stored)
+    const remove = (name: string) => {
+      try {
+        files.remove(project.key, name)
+        stored.delete(name)
+      } catch {
+        // Held by another program for a moment: the next turn removes it, and stores nothing of it, as the state has moved on.
+        stored.add(name)
+      }
+    }
     for (const { name, at, hookEvent, payload } of files.list(project.key).waiting) {
       if (unreadable.has(name)) continue
+      if (stored.has(name)) {
+        remove(name)
+        continue
+      }
       const { events, state } = await log.snapshot()
       const known = new Set(events.map((event) => event.id))
       let outcome: ReturnType<typeof handleHook>
@@ -1107,12 +1124,7 @@ export class Drillmaster {
         const id = `ev_${name}-${event.type}`
         if (!known.has(id)) await this.appendEvent(project, event, { id, at: new Date(Date.parse(at) + index).toISOString() })
       }
-      try {
-        files.remove(project.key, name)
-      } catch {
-        // Held by another program for a moment: the next turn removes it, and stores nothing twice.
-        continue
-      }
+      remove(name)
       const sessionId = payload.session_id
       if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project, sessionId))
     }

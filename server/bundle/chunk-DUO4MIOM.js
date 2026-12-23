@@ -26,7 +26,7 @@ import {
   isStagingEvent,
   keepLocalPin,
   localPin,
-  markUpgrading,
+  markWhenFree,
   ownBuild,
   pinStanding,
   projectServerInfoFile,
@@ -42,7 +42,7 @@ import {
   wayForward,
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-EBJLMXCT.js";
+} from "./chunk-4FLGSH6Y.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -2536,15 +2536,11 @@ async function upgradeProject(projectDir, env = process.env, { exitWithinMs = UP
   });
   let from = await checkedPin();
   await checkLogReads(publisher);
-  let unmark = markUpgrading(projectsRoot, project.key);
-  let waited = false;
-  while (!unmark) {
-    waited = true;
-    await upgradeEnded(projectsRoot, project.key);
-    unmark = markUpgrading(projectsRoot, project.key);
-  }
+  const { unmark, waited } = await markWhenFree(projectsRoot, project.key).catch((error) => {
+    throw new CannotServeProject(`${messageOf(error)} Nothing moved.`);
+  });
   try {
-    if (waited || from !== VERSION && localPin(projectsRoot, project.key) === VERSION) {
+    if (waited || from !== VERSION && localPin(projectsRoot, project.key) !== from) {
       const before = from;
       from = await checkedPin();
       if (from === VERSION) {

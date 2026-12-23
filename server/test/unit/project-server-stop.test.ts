@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitRepository } from '../../src/adapters/gitRepository.js'
+import { RepositoryPublisher } from '../../src/adapters/repositoryPublisher.js'
 import { repositoryOptionsFromEnv } from '../../src/env.js'
+import { keepLocalPin } from '../../src/localPin.js'
 import { projectServerInfoFile, runningProjectServerOf } from '../../src/projectLocator.js'
 import { stopProjectServer, upgradeProject } from '../../src/projectServer.js'
 import { markUpgrading } from '../../src/upgradeMark.js'
@@ -79,7 +81,18 @@ describe('a stop is a request to the server, and a signal only for an older buil
   })
 })
 
+/** Runs `task` in the next upgrade once it has read the pin, before it marks the project. */
+function afterPinRead(task: () => Promise<void>) {
+  const read = RepositoryPublisher.prototype.localEvents
+  vi.spyOn(RepositoryPublisher.prototype, 'localEvents').mockImplementationOnce(async function (this: RepositoryPublisher) {
+    await task()
+    return read.call(this)
+  })
+}
+
 describe('drillmaster upgrade', () => {
+  afterEach(() => void vi.restoreAllMocks())
+
   it("pins this build's version once the project's server stopped", async () => {
     await pin('0.3.0')
     const old = await standInServer('0.3.0')
@@ -153,8 +166,11 @@ describe('drillmaster upgrade', () => {
     await pin('0.3.0')
     const { projectsRoot } = repositoryOptionsFromEnv(env)
     const release = markUpgrading(projectsRoot, key)!
+    let hasRead = () => {}
+    const pinRead = new Promise<void>((resolve) => (hasRead = resolve))
+    afterPinRead(async () => hasRead())
     const second = upgradeProject(work, env)
-    await new Promise((resolve) => setTimeout(resolve, 1_500))
+    await pinRead
     await pin(VERSION)
     const started = await stoppingStandIn({ workMs: 100 })
     release()
@@ -165,6 +181,42 @@ describe('drillmaster upgrade', () => {
     } finally {
       await stopProjectServer(key, env)
       await started.exit
+    }
+  }, 60_000)
+
+  it('stops no server when another upgrade moved the pin to a newer version just before', async () => {
+    await pin('0.3.0')
+    const newer = `${MAJOR}.${MINOR + 1}.0`
+    let started: Awaited<ReturnType<typeof stoppingStandIn>> | undefined
+    afterPinRead(async () => {
+      await pin(newer)
+      keepLocalPin(repositoryOptionsFromEnv(env).projectsRoot, key, newer)
+      started = await stoppingStandIn({ workMs: 100 })
+    })
+    try {
+      await expect(upgradeProject(work, env)).rejects.toThrow(/never moves back/)
+      expect(await started!.markerLines()).toEqual([])
+      expect(processRuns(started!.pid)).toBe(true)
+    } finally {
+      await stopProjectServer(key, env)
+      await started?.exit
+      await pin(VERSION)
+      await rm(path.join(repositoryOptionsFromEnv(env).projectsRoot, key, 'pin.json'), { force: true })
+    }
+  }, 60_000)
+
+  it('stops the old server also when another machine moved the pin to this build', async () => {
+    await pin(VERSION)
+    const pinFile = path.join(repositoryOptionsFromEnv(env).projectsRoot, key, 'pin.json')
+    await rm(pinFile, { force: true })
+    keepLocalPin(repositoryOptionsFromEnv(env).projectsRoot, key, '0.3.0')
+    const old = await standInServer('0.3.0')
+    try {
+      expect(await upgradeProject(work, env)).toMatchObject({ from: VERSION, version: VERSION, stopped: true })
+    } finally {
+      await stopProjectServer(key, env)
+      await old.exited
+      await rm(pinFile, { force: true })
     }
   }, 60_000)
 

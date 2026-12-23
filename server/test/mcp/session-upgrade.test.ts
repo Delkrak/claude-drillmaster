@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { localPin } from '../../src/localPin.js'
@@ -40,7 +40,18 @@ describe('/drillmaster:upgrade', { timeout: 150_000 }, () => {
     const on = machine(w, 'w_a')
     const [a, b] = [await session(on, 's-a'), await session(on, 's-b')]
     await Promise.all([a.types(UPGRADE), b.types(UPGRADE)])
-    const answers = await Promise.all([a.upgrade(), b.upgrade()])
+    // Which servers of the new build there were: a second one would mean the first was stopped again.
+    const started = new Set<number>()
+    const watch = setInterval(() => {
+      try {
+        const { pid, version } = JSON.parse(readFileSync(path.join(on.projects, on.key, 'daemon.json'), 'utf8')) as { pid: number; version: string }
+        if (version === LATER) started.add(pid)
+      } catch {
+        // None at the moment.
+      }
+    }, 20)
+    const answers = await Promise.all([a.upgrade(), b.upgrade()]).finally(() => clearInterval(watch))
+    expect(started.size).toBe(1)
     for (const answer of answers) {
       expect(answer.isError, answer.text).toBe(false)
       expect(answer.text).toContain(`changed from ${VERSION} to ${LATER} without a restart`)

@@ -6,7 +6,7 @@ import { buildOf, type Build } from '../../src/builds.js'
 import { keepLocalPin, localPin } from '../../src/localPin.js'
 import { Bridge, NOT_SENT, type Message } from '../../src/mcp/bridge.js'
 import { readLines } from '../../src/mcp/lines.js'
-import { isUpgrading, markUpgrading, upgradeEnded } from '../../src/upgradeMark.js'
+import { isUpgrading, markUpgrading, markWhenFree, upgradeEnded } from '../../src/upgradeMark.js'
 import { tempDir } from '../helpers.js'
 
 // A session's connection passes everything on to the build its project is pinned to, and changes
@@ -19,6 +19,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5))
 class FakeChild {
   readonly got: Message[] = []
   ended = false
+  killed = false
   readonly held: Message[] = []
   constructor(
     readonly version: string,
@@ -43,6 +44,10 @@ class FakeChild {
   end() {
     this.ended = true
   }
+  giveUp() {
+    this.ended = true
+    this.killed = true
+  }
 }
 
 class World {
@@ -54,6 +59,9 @@ class World {
   refusals = 0
   upgrade: Promise<unknown> = Promise.resolve()
   readonly toClient: Message[] = []
+  startsWithinMs = { first: 50, later: 50 }
+  /** What the upgrade the bridge makes itself waits for. */
+  ownCall: Promise<unknown> = Promise.resolve()
   readonly bridge = new Bridge({
     start: (of, onMessage, onExit) => {
       const child = new FakeChild(of.version, this, onMessage, onExit)
@@ -62,10 +70,10 @@ class World {
     },
     build: async () => build(this.pin),
     own: build('1.0.0'),
-    startsWithinMs: 50,
+    startsWithinMs: this.startsWithinMs,
     upgradeEnded: () => this.upgrade,
     toClient: (message) => void this.toClient.push(message),
-    ownTools: [{ definition: { name: 'drillmaster_upgrade', description: 'the bridge\'s', inputSchema: { type: 'object', properties: {} } }, call: async () => ({ content: [{ type: 'text', text: 'upgraded' }] }) }],
+    ownTools: [{ definition: { name: 'drillmaster_upgrade', description: 'the bridge\'s', inputSchema: { type: 'object', properties: {} } }, call: async () => (await this.ownCall, { content: [{ type: 'text', text: 'upgraded' }] }) }],
   })
   private id = 0
   async request(method: string, params: Record<string, unknown> = {}) {
@@ -210,7 +218,8 @@ describe('the bridge of a session', () => {
     world.pin = '1.1.0'
     world.muteBuilds.add('1.1.0')
     expect((await world.call('work'))[0]).toMatch(/Drillmaster 1\.1\.0 did not start in this session/)
-    expect(world.children[1]!.ended).toBe(true)
+    // It may never read that its input closed, so it is not only asked to end.
+    expect(world.children[1]!.killed).toBe(true)
     world.muteBuilds.clear()
     expect((await world.call('work'))[0]).toBe('work on 1.1.0')
   })
@@ -221,6 +230,19 @@ describe('the bridge of a session', () => {
     const answer = await world.request('tools/call', { name: 'drillmaster_upgrade' })
     expect(answer!.result!.isError).toBeUndefined()
     expect((answer!.result!.content as { text: string }[]).map((part) => part.text)).toEqual(['upgraded', expect.stringMatching(/This session is not on it yet: Drillmaster 1\.1\.0 did not start.*next call tries it again/)])
+  })
+
+  it('tells of the change at the next call when the upgrade itself was cancelled', async () => {
+    let end = () => {}
+    world.ownCall = new Promise<void>((resolve) => (end = resolve))
+    const upgrade = world.bridge.take({ jsonrpc: '2.0', id: 80, method: 'tools/call', params: { name: 'drillmaster_upgrade' } })
+    await settled()
+    await world.bridge.take({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 80 } })
+    world.pin = '1.1.0'
+    end()
+    await upgrade
+    expect(world.answerTo(80)).toBeUndefined()
+    expect((await world.call('work'))[1]).toMatch(/changed from 1\.0\.0 to 1\.1\.0/)
   })
 
   it('makes no held call and starts no build once the session ended', async () => {
@@ -248,6 +270,29 @@ describe('a session whose pinned build does not start', () => {
     expect((await world.call('work'))[0]).toMatch(/Drillmaster 1\.1\.0 did not start in this session/)
     world[how].clear()
     expect((await world.call('work'))[0]).toBe('work on 1.1.0')
+  })
+})
+
+describe('how long a build may take to open', () => {
+  it('is shorter at the session\'s start, where the bridge\'s own build must still open the session', async () => {
+    const world = new World()
+    world.startsWithinMs.later = 60_000
+    world.pin = '1.1.0'
+    world.muteBuilds.add('1.1.0')
+    expect((await world.open()).result).toMatchObject({ serverInfo: { version: '1.0.0' } })
+    expect(world.children[0]!.killed).toBe(true)
+  })
+
+  it('is not shorter there for the bridge\'s own build, as no other can open the session', async () => {
+    const world = new World()
+    world.startsWithinMs.first = 1
+    world.startsWithinMs.later = 60_000
+    world.muteBuilds.add('1.0.0')
+    const opened = world.open()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const child = world.children[0]!
+    child.answer(child.got[0]!, { serverInfo: { version: '1.0.0' } })
+    expect((await opened).result).toMatchObject({ serverInfo: { version: '1.0.0' } })
   })
 })
 
@@ -306,6 +351,25 @@ describe('what the bridge goes by on this machine', () => {
     await writeFile(path.join(root.dir, 'p', 'upgrading.json'), JSON.stringify({ format: 1, pid: 2 ** 30, started_at: new Date().toISOString() }))
     expect(isUpgrading(root.dir, 'p')).toBe(false)
     expect(markUpgrading(root.dir, 'p')).toBeDefined()
+  })
+
+  it('takes the mark once the upgrade that holds it ends, and says it waited', async () => {
+    const release = markUpgrading(root.dir, 'p')!
+    const next = markWhenFree(root.dir, 'p')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    release()
+    const { unmark, waited } = await next
+    expect(waited).toBe(true)
+    unmark()
+    expect((await markWhenFree(root.dir, 'p')).waited).toBe(false)
+  })
+
+  it('does not try for ever when an old mark can not be taken away, and names its file', async () => {
+    const file = path.join(root.dir, 'p', 'upgrading.json')
+    // The old mark is moved to this name first: a folder there keeps it from moving, on every OS.
+    await mkdir(path.join(`${file}.${process.pid}.tmp`, 'in-the-way'), { recursive: true })
+    await writeFile(file, JSON.stringify({ format: 1, pid: 2 ** 30, started_at: new Date().toISOString() }))
+    await expect(markWhenFree(root.dir, 'p', 300)).rejects.toThrow(file)
   })
 
   it('counts a mark another upgrade is just writing, and not one that stays empty', async () => {

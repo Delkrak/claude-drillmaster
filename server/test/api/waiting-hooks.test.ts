@@ -112,4 +112,25 @@ describe('hook events that found no server', () => {
     expect((await traces()).map((event) => event.prompt)).toEqual(['busy', 'live', 'after'])
     expect(files()).toEqual([])
   })
+
+  it('whose file can not be removed yet do not stop the work the session took up since', async () => {
+    const started = async (key: string) => (await app.callTool(dir.dir, 'work_item_start', { key, title: 't', description: 'd' })).content[0]!.text!
+    const takesUp = (text: string) => ({ session_id: 's1', tool_name: 'mcp__plugin_drillmaster_drillmaster__work_item_start', tool_input: {}, tool_response: [{ type: 'text', text }] })
+    const [first, second] = [await started('#1'), await started('#2')]
+    const waitingHooks = ports.waitingHooks!
+    const remove = waitingHooks.remove.bind(waitingHooks)
+    waitingHooks.remove = () => {
+      throw new Error('EBUSY')
+    }
+    wait('PostToolUse', takesUp(first), 10)
+    await app.hook(dir.dir, 'PostToolUse', takesUp(second))
+    await app.hook(dir.dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'later' })
+    const stopped = async () => (await app.events(dir.dir)).filter((event) => event.type === 'work_item_stopped').map((event) => event.work_item_id)
+    // Read again, the waiting event would say that the session left the second item for the first.
+    expect(await stopped()).toEqual([])
+    waitingHooks.remove = remove
+    await app.hook(dir.dir, 'UserPromptSubmit', { session_id: 's1', prompt: 'last' })
+    expect(await stopped()).toEqual([])
+    expect(files()).toEqual([])
+  })
 })

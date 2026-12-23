@@ -260,8 +260,20 @@ inside the desktop app) where it says "desktop build". We did not test inside th
    - On Windows the upgrade never runs a `claude.exe` that a project folder brings.
    - It finds the plugin through a linked folder, and updates an install of a repository from that repository.
    - A cancelled call that waits is not made. A build that does not answer in 30 seconds is given up, and
-     at a session's start the bridge's own build opens the session instead.
+     at a session's start (after 10 seconds, see 7) the bridge's own build opens the session instead.
    - A session start that takes too long keeps its event and says so, before Claude Code ends the hook.
+7. 🟩 What the second code review found, each with a test:
+   - At a session's start the pinned build has 10 seconds, not 30: Claude Code itself gives up after 30, and
+     the bridge's own build must open the session before that.
+   - A build that is given up is also ended, 5 seconds later, as one that hangs never sees that its input closed.
+   - The bridge's own build, when it stands in for the pinned one, lists its tools without a server. It never
+     replaces the server that the other sessions use.
+   - When Owner cancels the upgrade call, the next answer still tells that the version changed.
+   - A waiting hook event whose file cannot be removed yet is not read again by the same server: later work
+     could make it say something wrong.
+   - An old lock file that cannot be removed stops the upgrade after 10 seconds, with the file's name.
+   - An upgrade reads the pin again also when another one moved it to a different version.
+   Not changed: three upgrades at the same moment, with an old lock file, can take each other's lock.
 
 ## Verification
 

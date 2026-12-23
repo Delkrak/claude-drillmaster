@@ -23720,6 +23720,24 @@ async function upgradeEnded(projectsRoot, projectKey2, withinMs = MARK_COUNTS_MS
   }
   return true;
 }
+var TAKEN_WITHIN_MS = 1e4;
+async function markWhenFree(projectsRoot, projectKey2, takenWithinMs = TAKEN_WITHIN_MS) {
+  let waited = false;
+  let resistsSince;
+  for (; ; ) {
+    const unmark = markUpgrading(projectsRoot, projectKey2);
+    if (unmark) return { unmark, waited };
+    waited = true;
+    if (isUpgrading(projectsRoot, projectKey2)) {
+      await upgradeEnded(projectsRoot, projectKey2);
+      resistsSince = void 0;
+      continue;
+    }
+    resistsSince ??= Date.now();
+    if (Date.now() - resistsSince >= takenWithinMs) throw new Error(`An upgrade that ended left ${fileOf2(projectsRoot, projectKey2)}, and it can't be taken away: another program may hold it. Close that program, or remove the file.`);
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+}
 function markUpgrading(projectsRoot, projectKey2) {
   const file2 = fileOf2(projectsRoot, projectKey2);
   mkdirSync4(path7.dirname(file2), { recursive: true });
@@ -24024,7 +24042,7 @@ export {
   UPGRADE_WAIT_MS,
   isUpgrading,
   upgradeEnded,
-  markUpgrading,
+  markWhenFree,
   drillmasterHome,
   projectServerInfoFile,
   readProjectServerInfo,

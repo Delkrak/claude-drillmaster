@@ -15,6 +15,9 @@ export const BRIDGED = 'DRILLMASTER_BRIDGED'
 /** This build runs as this process does (from the sources, say); any other from its bundle. */
 const mcpCommandOf = (build: Build) => (build.root === ownBuild().root ? [...process.execArgv, ownCliCommand(), 'mcp'] : [inBundle(build, 'cli.js'), 'mcp'])
 
+/** How long a child that did not open may take to end by itself. */
+const ENDS_WITHIN_MS = 5_000
+
 function startChild(build: Build, env: NodeJS.ProcessEnv, onMessage: (message: Message) => void, onExit: () => void): ChildProcess {
   const child = spawn(process.execPath, mcpCommandOf(build), { env: { ...env, [BRIDGED]: '1' }, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
   let ended = false
@@ -31,7 +34,15 @@ function startChild(build: Build, env: NodeJS.ProcessEnv, onMessage: (message: M
     const message = parsed(line)
     if (message) onMessage(message)
   })
-  return { send: (message) => void child.stdin.write(`${JSON.stringify(message)}\n`), end: () => child.stdin.end() }
+  return {
+    send: (message) => void child.stdin.write(`${JSON.stringify(message)}\n`),
+    end: () => child.stdin.end(),
+    giveUp: () => {
+      child.stdin.end()
+      // While it runs, this process does too; once it ended, there is nothing to kill.
+      setTimeout(() => child.kill('SIGKILL'), ENDS_WITHIN_MS).unref()
+    },
+  }
 }
 
 function parsed(line: string): Message | undefined {

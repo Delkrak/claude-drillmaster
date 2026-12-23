@@ -26,6 +26,8 @@ export interface ChildProcess {
   send(message: Message): void
   /** Lets the child end: its input closes. */
   end(): void
+  /** Ends a child that did not open: it may hang, and never see that its input closed. */
+  giveUp(): void
 }
 
 export interface BridgePorts {
@@ -35,8 +37,8 @@ export interface BridgePorts {
   build(first: boolean): Promise<Build>
   /** The build the bridge itself is of. */
   own: Build
-  /** How long a build's MCP program may take to open. */
-  startsWithinMs?: number
+  /** How long a build's MCP program may take to open: `first` at the session's start, when another can still open it. */
+  startsWithinMs?: { first: number; later: number }
   /** Resolves once no upgrade of the project runs. */
   upgradeEnded(): Promise<unknown>
   toClient(message: Message): void
@@ -44,7 +46,8 @@ export interface BridgePorts {
   ownTools: { definition: ToolDefinition; call(message: Message): Promise<CallToolResult> }[]
 }
 
-const STARTS_WITHIN_MS = 30_000
+/** Claude Code gives a session's start 30 s: the read of the pin, the pinned build and then the bridge's own must fit in it. */
+const STARTS_WITHIN_MS = { first: 10_000, later: 30_000 }
 
 interface Waiting {
   clientId: Id | undefined
@@ -117,9 +120,11 @@ export class Bridge {
   private async firstStart(message: Message): Promise<Message> {
     this.initialize = message
     const pinned = await this.ports.build(true)
+    const isOwn = pinned.root === this.ports.own.root
+    const { first, later } = this.ports.startsWithinMs ?? STARTS_WITHIN_MS
     // When the pinned build does not start, the session opens on the bridge's own: each call tries the pinned one again, and says why it can't.
-    const { child, answer } = await this.openBuild(pinned).catch((error: unknown) => {
-      if (pinned.root === this.ports.own.root) throw error
+    const { child, answer } = await this.openBuild(pinned, isOwn ? later : first).catch((error: unknown) => {
+      if (isOwn) throw error
       return this.openBuild(this.ports.own)
     })
     this.child = child
@@ -135,8 +140,7 @@ export class Bridge {
       const first = await this.callOnce(message)
       // It reached no server, as one was just replaced: the call goes once more, to the build of now.
       const result = isNotSent(first) ? await this.callOnce(message) : first
-      // A cancelled call's answer reaches nobody: the next one tells of the change.
-      return this.cancelled.has(message.id!) ? result : this.toldOfChange(withoutMark(result))
+      return this.toldOfChange(message, withoutMark(result))
     } catch (error) {
       return errorResult(`Drillmaster could not answer in this session: ${messageOf(error)}`)
     }
@@ -151,7 +155,7 @@ export class Bridge {
     } catch (error) {
       return { ...result, content: [...result.content, { type: 'text', text: `This session is not on it yet: ${messageOf(error)} The next call tries it again.` }] }
     }
-    return this.toldOfChange(result)
+    return this.toldOfChange(message, result)
   }
 
   private async callOnce(message: Message): Promise<CallToolResult> {
@@ -164,7 +168,9 @@ export class Bridge {
     return answer.result as CallToolResult
   }
 
-  private toldOfChange(result: CallToolResult): CallToolResult {
+  /** The answer, which tells of a change once. A cancelled call's answer reaches nobody: then the next one tells it. */
+  private toldOfChange(message: Message, result: CallToolResult): CallToolResult {
+    if (this.cancelled.has(message.id!)) return result
     const from = this.changedFrom
     const to = this.child?.build.version
     if (!from || !to) return result
@@ -209,17 +215,17 @@ export class Bridge {
   }
 
   /** Starts a build and opens it as Claude Code opened this connection. One that can't is ended. */
-  private async openBuild(build: Build): Promise<{ child: Child; answer: Message }> {
+  private async openBuild(build: Build, withinMs = (this.ports.startsWithinMs ?? STARTS_WITHIN_MS).later): Promise<{ child: Child; answer: Message }> {
     if (this.closed) throw new Error('The session ended.')
     const child = this.start(build)
-    const withinMs = this.ports.startsWithinMs ?? STARTS_WITHIN_MS
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<Message>((resolve) => (timer = setTimeout(() => resolve({ jsonrpc: '2.0', error: { code: -32000, message: `it did not answer within ${withinMs / 1000} s` } }), withinMs)))
     const answer = await Promise.race([this.ask(child, this.initialize!), late])
     clearTimeout(timer)
     if (answer.error) {
       child.waiting.clear()
-      this.retire(child)
+      child.retired = true
+      if (!child.ended) child.process.giveUp()
       throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}.`)
     }
     if (this.closed) this.retire(child)

@@ -33,7 +33,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-EFTJQ7RQ.js";
+} from "./chunk-DUO4MIOM.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -283,7 +283,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-EBJLMXCT.js";
+} from "./chunk-4FLGSH6Y.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -13760,6 +13760,8 @@ var Drillmaster = class {
   knownVersionsByProject = /* @__PURE__ */ new Map();
   /** Waiting hook events this version could not make events of (round 36, D8), until the server ends. */
   unreadableHooksByProject = /* @__PURE__ */ new Map();
+  /** Waiting hook events stored whole whose file could not be removed yet, until the server ends. */
+  storedHooksByProject = /* @__PURE__ */ new Map();
   publishChainByProject = /* @__PURE__ */ new Map();
   repositoryProblemByProject = /* @__PURE__ */ new Map();
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
@@ -13912,8 +13914,22 @@ var Drillmaster = class {
     if (!files || !log.loaded || this.options.mayTrim?.() === false) return;
     const unreadable = this.unreadableHooksByProject.get(project2.key) ?? /* @__PURE__ */ new Set();
     this.unreadableHooksByProject.set(project2.key, unreadable);
+    const stored = this.storedHooksByProject.get(project2.key) ?? /* @__PURE__ */ new Set();
+    this.storedHooksByProject.set(project2.key, stored);
+    const remove = (name) => {
+      try {
+        files.remove(project2.key, name);
+        stored.delete(name);
+      } catch {
+        stored.add(name);
+      }
+    };
     for (const { name, at, hookEvent, payload } of files.list(project2.key).waiting) {
       if (unreadable.has(name)) continue;
+      if (stored.has(name)) {
+        remove(name);
+        continue;
+      }
       const { events, state } = await log.snapshot();
       const known = new Set(events.map((event) => event.id));
       let outcome;
@@ -13927,11 +13943,7 @@ var Drillmaster = class {
         const id = `ev_${name}-${event.type}`;
         if (!known.has(id)) await this.appendEvent(project2, event, { id, at: new Date(Date.parse(at) + index).toISOString() });
       }
-      try {
-        files.remove(project2.key, name);
-      } catch {
-        continue;
-      }
+      remove(name);
       const sessionId = payload.session_id;
       if (typeof sessionId === "string" && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project2, sessionId));
     }
@@ -16668,7 +16680,7 @@ async function startServerOf(build, project2, env) {
 
 // src/mcp/bridge.ts
 var NOT_SENT = "drillmaster/not_sent";
-var STARTS_WITHIN_MS = 3e4;
+var STARTS_WITHIN_MS = { first: 1e4, later: 3e4 };
 var Child = class {
   constructor(build) {
     this.build = build;
@@ -16730,8 +16742,10 @@ var Bridge = class {
   async firstStart(message) {
     this.initialize = message;
     const pinned = await this.ports.build(true);
-    const { child, answer } = await this.openBuild(pinned).catch((error) => {
-      if (pinned.root === this.ports.own.root) throw error;
+    const isOwn = pinned.root === this.ports.own.root;
+    const { first, later } = this.ports.startsWithinMs ?? STARTS_WITHIN_MS;
+    const { child, answer } = await this.openBuild(pinned, isOwn ? later : first).catch((error) => {
+      if (isOwn) throw error;
       return this.openBuild(this.ports.own);
     });
     this.child = child;
@@ -16744,7 +16758,7 @@ var Bridge = class {
       if (own) return await this.callOwn(own, message);
       const first = await this.callOnce(message);
       const result = isNotSent(first) ? await this.callOnce(message) : first;
-      return this.cancelled.has(message.id) ? result : this.toldOfChange(withoutMark(result));
+      return this.toldOfChange(message, withoutMark(result));
     } catch (error) {
       return errorResult(`Drillmaster could not answer in this session: ${messageOf2(error)}`);
     }
@@ -16758,7 +16772,7 @@ var Bridge = class {
     } catch (error) {
       return { ...result, content: [...result.content, { type: "text", text: `This session is not on it yet: ${messageOf2(error)} The next call tries it again.` }] };
     }
-    return this.toldOfChange(result);
+    return this.toldOfChange(message, result);
   }
   async callOnce(message) {
     await this.ports.upgradeEnded();
@@ -16769,7 +16783,9 @@ var Bridge = class {
     if (answer.error) return errorResult(answer.error.message);
     return answer.result;
   }
-  toldOfChange(result) {
+  /** The answer, which tells of a change once. A cancelled call's answer reaches nobody: then the next one tells it. */
+  toldOfChange(message, result) {
+    if (this.cancelled.has(message.id)) return result;
     const from = this.changedFrom;
     const to = this.child?.build.version;
     if (!from || !to) return result;
@@ -16811,17 +16827,17 @@ var Bridge = class {
     return next;
   }
   /** Starts a build and opens it as Claude Code opened this connection. One that can't is ended. */
-  async openBuild(build) {
+  async openBuild(build, withinMs = (this.ports.startsWithinMs ?? STARTS_WITHIN_MS).later) {
     if (this.closed) throw new Error("The session ended.");
     const child = this.start(build);
-    const withinMs = this.ports.startsWithinMs ?? STARTS_WITHIN_MS;
     let timer;
     const late = new Promise((resolve) => timer = setTimeout(() => resolve({ jsonrpc: "2.0", error: { code: -32e3, message: `it did not answer within ${withinMs / 1e3} s` } }), withinMs));
     const answer = await Promise.race([this.ask(child, this.initialize), late]);
     clearTimeout(timer);
     if (answer.error) {
       child.waiting.clear();
-      this.retire(child);
+      child.retired = true;
+      if (!child.ended) child.process.giveUp();
       throw new Error(`Drillmaster ${build.version} did not start in this session: ${answer.error.message}.`);
     }
     if (this.closed) this.retire(child);
@@ -20382,6 +20398,7 @@ async function runShim(env = process.env) {
     const project2 = projectToServe(projectDir);
     const ownTools = { tools: [...TOOLS, VIEWER_OPEN_TOOL] };
     if (!project2 || isUpgrading(projectsRootOf(env), project2.key)) return ownTools;
+    if ((await buildForSession(project2, env)).root !== ownBuild().root) return ownTools;
     const fromServer = serverUrlOf(project2).then((url) => requestJson(url, "GET", "/tools")).then(({ tools }) => ({ tools: [...tools, VIEWER_OPEN_TOOL] })).catch(() => ownTools);
     let timer;
     const late = new Promise((resolve) => timer = setTimeout(() => resolve(ownTools), LIST_WITHIN_MS));
@@ -20416,6 +20433,7 @@ function toolUseIdOf(meta) {
 // src/mcp/bridgeProcess.ts
 var BRIDGED = "DRILLMASTER_BRIDGED";
 var mcpCommandOf = (build) => build.root === ownBuild().root ? [...process.execArgv, ownCliCommand(), "mcp"] : [inBundle(build, "cli.js"), "mcp"];
+var ENDS_WITHIN_MS = 5e3;
 function startChild(build, env, onMessage, onExit) {
   const child = spawn4(process.execPath, mcpCommandOf(build), { env: { ...env, [BRIDGED]: "1" }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   let ended = false;
@@ -20432,8 +20450,15 @@ function startChild(build, env, onMessage, onExit) {
     const message = parsed(line);
     if (message) onMessage(message);
   });
-  return { send: (message) => void child.stdin.write(`${JSON.stringify(message)}
-`), end: () => child.stdin.end() };
+  return {
+    send: (message) => void child.stdin.write(`${JSON.stringify(message)}
+`),
+    end: () => child.stdin.end(),
+    giveUp: () => {
+      child.stdin.end();
+      setTimeout(() => child.kill("SIGKILL"), ENDS_WITHIN_MS).unref();
+    }
+  };
 }
 function parsed(line) {
   try {

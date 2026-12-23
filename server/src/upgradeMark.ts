@@ -81,6 +81,28 @@ export async function upgradeEnded(projectsRoot: string, projectKey: string, wit
   return true
 }
 
+/** How long an old mark may resist being taken away, held by another program for a moment. */
+const TAKEN_WITHIN_MS = 10_000
+
+/** Makes the mark once no other upgrade holds it; `waited`: another one did. */
+export async function markWhenFree(projectsRoot: string, projectKey: string, takenWithinMs = TAKEN_WITHIN_MS): Promise<{ unmark: () => void; waited: boolean }> {
+  let waited = false
+  let resistsSince: number | undefined
+  for (;;) {
+    const unmark = markUpgrading(projectsRoot, projectKey)
+    if (unmark) return { unmark, waited }
+    waited = true
+    if (isUpgrading(projectsRoot, projectKey)) {
+      await upgradeEnded(projectsRoot, projectKey)
+      resistsSince = undefined
+      continue
+    }
+    resistsSince ??= Date.now()
+    if (Date.now() - resistsSince >= takenWithinMs) throw new Error(`An upgrade that ended left ${fileOf(projectsRoot, projectKey)}, and it can't be taken away: another program may hold it. Close that program, or remove the file.`)
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+  }
+}
+
 /** Makes the mark: gives how to remove it, or undefined when another upgrade holds it. */
 export function markUpgrading(projectsRoot: string, projectKey: string): (() => void) | undefined {
   const file = fileOf(projectsRoot, projectKey)
