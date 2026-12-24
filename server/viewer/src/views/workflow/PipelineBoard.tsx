@@ -204,6 +204,26 @@ const styles = stylex.create({
     width: '14px',
     textAlign: 'left',
   },
+  stageNum: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: font.mono,
+    fontSize: '11.5px',
+    fontWeight: font.weightHeavy,
+    lineHeight: 1,
+    height: '20px',
+    minWidth: '28px',
+    color: colors.dim,
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: '4px',
+    paddingInline: '5px',
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  },
   stageName: {
     fontSize: '16px',
     fontWeight: font.weightHeavy,
@@ -258,6 +278,7 @@ const styles = stylex.create({
     minWidth: 0,
   },
   stageSub: {
+    paddingLeft: '36px',
     marginTop: '2px',
     fontSize: '12px',
     fontWeight: font.weightMedium,
@@ -267,8 +288,8 @@ const styles = stylex.create({
     whiteSpace: 'nowrap',
   },
   stageSubCollapsible: {
-    // Under the stage's name, past the chevron and its gap.
-    paddingLeft: '22px',
+    // Under the stage's name, past the chevron, stage number, and gaps.
+    paddingLeft: '58px',
   },
   stepRowSingleWithSub: {
     minHeight: '60px',
@@ -472,6 +493,7 @@ const styles = stylex.create({
   stepNameBtn: {
     display: 'inline-flex',
     alignItems: 'center',
+    gap: space.sm,
     minWidth: 0,
     paddingBlock: '2px',
     paddingInline: '6px',
@@ -490,6 +512,29 @@ const styles = stylex.create({
     borderRadius: shape.radiusSm,
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
     outlineOffset: '2px',
+  },
+  stepNum: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: font.mono,
+    fontSize: '11.5px',
+    fontWeight: font.weightHeavy,
+    lineHeight: 1,
+    height: '19px',
+    minWidth: '30px',
+    color: colors.dim,
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: '4px',
+    paddingInline: '5px',
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  },
+  stepNumFaded: {
+    opacity: 0.65,
   },
   stepNameText: {
     position: 'relative',
@@ -676,10 +721,16 @@ export function PipelineBoard({
                 }}
                 {...stylex.props(styles.stageNameBtn)}
               >
+                <span aria-hidden {...stylex.props(styles.stageNum)}>
+                  {String(stage.n).padStart(2, '0')}
+                </span>
                 <span {...stylex.props(styles.stageName)}>{stage.name}</span>
               </button>
             ) : (
               <span {...stylex.props(styles.stageNameStatic)}>
+                <span aria-hidden {...stylex.props(styles.stageNum)}>
+                  {String(stage.n).padStart(2, '0')}
+                </span>
                 <span {...stylex.props(styles.stageName)}>{stage.name}</span>
               </span>
             )}
@@ -815,6 +866,9 @@ export function PipelineBoard({
                           isAhead && styles.stepNameAhead,
                         )}
                       >
+                        <span aria-hidden {...stylex.props(styles.stepNum, (isSkipped || isAhead) && styles.stepNumFaded)}>
+                          {stage.n}.{step.n}
+                        </span>
                         <span {...stylex.props(styles.stepNameText)}>{step.name}</span>
                       </button>
                       {condTokens.length > 0 && <ConditionTags tokens={condTokens} tip={condTip} testId="step-note" />}

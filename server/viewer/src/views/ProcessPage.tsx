@@ -334,6 +334,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
               const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
               return {
                 id: stageAnchorId(stage.n),
+                number: stage.n,
                 label: stage.name,
                 badge: stage.mark ?? (innerChanges > 0 ? `${innerChanges} ${innerChanges === 1 ? 'change' : 'changes'}` : undefined),
                 badgeTone: stage.mark === 'new' ? 'new' : stage.mark === 'changed' ? 'changed' : innerChanges > 0 ? 'note' : undefined,

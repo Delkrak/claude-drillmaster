@@ -201,7 +201,7 @@ export function StageModal({
       >
         <header {...stylex.props(styles.head)}>
           <p {...stylex.props(styles.eyebrow)}>
-            Stage {stage.name}
+            Stage {String(stage.n).padStart(2, '0')} · {stage.name}
           </p>
           {prev ? (
             <button

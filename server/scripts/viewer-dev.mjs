@@ -123,6 +123,78 @@ if (waiting) {
   addQueuedOrActive(n++, 'feature', 5, 1, false)
   addQueuedOrActive(n++, 'bug', 5, 1, false)
 
+  // Stage 4 (test): active item with a redo queue (1 step redone, 1 step active in redo)
+  {
+    const id = `wi_demo_${n}`
+    const issue = `#${n++}`
+    const reviewGuid = guidAt(4, 4)
+    const reproGuid = guidAt(3, 1)
+    const codeGuid = guidAt(3, 2)
+    events.push(
+      mk({
+        type: 'work_item_started',
+        work_item_id: id,
+        issue,
+        key: issue,
+        title: 'fix CSV quoting on commas',
+        description: 'Demo item with an active redo queue: Drillmaster asked to redo the failing test and code steps after review.',
+        workflow_version: baseVersion,
+        drillmaster_version: '0.31.0',
+        token_hash: id,
+        stage: 1,
+        step: 1,
+      }),
+      mk({ type: 'input_set', work_item_id: id, stage: null, step: null, name: 'kind', value: 'bug', by: 'agent' }),
+      mk({ type: 'gate_verdict', work_item_id: id, stage: 1, step: 1, step_guid: guidAt(1, 1), accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 2, step: 1 }, done: false }),
+      mk({ type: 'gate_verdict', work_item_id: id, stage: 2, step: 1, step_guid: guidAt(2, 1), accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 3, step: 1 }, done: false }),
+      mk({ type: 'gate_verdict', work_item_id: id, stage: 3, step: 1, step_guid: reproGuid, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 3, step: 2 }, done: false }),
+      mk({ type: 'gate_verdict', work_item_id: id, stage: 3, step: 2, step_guid: codeGuid, accepted: true, by: 'agent', why: 'ok', rule: null, next: { stage: 4, step: 4 }, done: false }),
+      mk({
+        type: 'gate_verdict',
+        work_item_id: id,
+        stage: 4,
+        step: 4,
+        step_guid: reviewGuid,
+        accepted: false,
+        by: 'drillmaster',
+        why: 'The regression test does not cover embedded quotes inside a quoted CSV field.',
+        rule: 'f362105b-3df4-5909-8287-93c63b3a36a4',
+        next: { stage: 4, step: 4 },
+        done: false,
+        redo_steps: [
+          { stage: 3, step: 1, step_guid: reproGuid, name: 'reproduce the bug with a failing test' },
+          { stage: 3, step: 2, step_guid: codeGuid, name: 'write the code and its tests' },
+        ],
+      }),
+      mk({
+        type: 'gate_submitted',
+        work_item_id: id,
+        stage: 3,
+        step: 1,
+        step_guid: reproGuid,
+        gate: 'self',
+        summary: 'Added failing test for embedded double quotes in CSV fields.',
+        redo: true,
+        for_step: reviewGuid,
+      }),
+      mk({
+        type: 'gate_verdict',
+        work_item_id: id,
+        stage: 3,
+        step: 1,
+        step_guid: reproGuid,
+        accepted: true,
+        by: 'agent',
+        why: 'Failing test added and verified.',
+        rule: null,
+        next: { stage: 4, step: 4 },
+        done: false,
+        redo: true,
+        for_step: reviewGuid,
+      }),
+    )
+  }
+
   // Seed realistic 0.26.0 token usage + reviewer calls for every demo active/waiting item (#9-#25).
   const demoStarts = events.filter((event) => event.type === 'work_item_started' && event.work_item_id.startsWith('wi_demo_'))
   demoStarts.forEach((started, idx) => {
@@ -350,9 +422,94 @@ fixtureStarts.forEach((started, idx) => {
   )
 })
 
+// Upgrade the seeded workflow to a proper 0.31.0 workflow (v3.1.0) with descriptive rule titles,
+// inline {{<guid>}} references (rules, steps, stages), and clean labels (no migration stage).
+{
+  const latestWorkflow = [...events].reverse().find((event) => event.type === 'workflow_changed')?.workflow
+  if (latestWorkflow) {
+    const drillmaster_version = JSON.parse(readFileSync(path.join(SERVER_DIR, 'package.json'), 'utf8')).version
+    const RULE_TITLES = {
+      '0f78956d-a101-5c68-8f68-605497dfdeb3': 'green suite',
+      'a767e12c-9253-5390-9d3f-f474bd3efd82': 'failing test first',
+      '3e8d1ea8-9412-590e-9157-450d0d71d5d0': 'clear spec',
+      'f362105b-3df4-5909-8287-93c63b3a36a4': 'clean diff',
+      '0d45b65b-5262-49d7-9a12-5c0e6353afd4': 'changelog entry',
+      '91ba130f-e903-43f8-899f-8dade9f2800b': 'delivery summary',
+    }
+    const ruleGuidByOldRef = new Map()
+    const policies = latestWorkflow.policies.map((p) => ({
+      guid: p.guid,
+      name: p.name,
+      rules: p.rules.map((r) => {
+        ruleGuidByOldRef.set(`${p.name} ${r.id}`, r.guid)
+        const verified_by =
+          r.guid === 'a767e12c-9253-5390-9d3f-f474bd3efd82'
+            ? 'the failing lines and totals of the npm test run before the fix, quoted in the {{ad562b64-78a4-5410-bfb4-448b67c51526}} report and matching the failures and tests captures of that run'
+            : r.verified_by
+        return {
+          guid: r.guid,
+          name: RULE_TITLES[r.guid] ?? r.id,
+          rule: r.rule,
+          verified_by,
+        }
+      }),
+    }))
+    const condMap = (expr) => {
+      if (!expr) return undefined
+      if (expr === "kind == 'bug'") return 'bug'
+      if (expr === "kind == 'feature'") return 'feature'
+      if (expr === "kind == 'feature' || user_visible == 'yes'") return 'feature or user_visible'
+      return expr
+    }
+    const stages = latestWorkflow.stages.map((st) => ({
+      guid: st.guid,
+      n: st.n,
+      name: st.name,
+      purpose: st.purpose,
+      ...(st.if ? { if: condMap(st.if) } : {}),
+      steps: st.steps.map((s) => {
+        const refs = (s.rules ?? []).map((oldRef) => ruleGuidByOldRef.get(oldRef)).filter(Boolean).map((g) => `{{${g}}}`)
+        let instruction = s.instruction
+        if (s.guid === '80c5684f-1205-4b52-b3ec-66d06ec185f9') {
+          instruction = `${instruction}\n\nConfirm every check from {{8ec9b06d-73da-562d-89ff-bd7fd9e9820c}} passed, following ${refs.join(', ')}.`
+        } else if (refs.length > 0) {
+          instruction = `${instruction}\n\nFollow ${refs.join(' and ')}.`
+        }
+        const { rules: _dropRules, if: oldIf, ...rest } = s
+        const nextIf = condMap(oldIf)
+        return { ...rest, instruction, ...(nextIf ? { if: nextIf } : {}) }
+      }),
+    }))
+    const labels = [
+      { guid: '716ee8c8-da50-5060-b601-a0315bcbff31', name: 'bug', description: 'existing behaviour is wrong' },
+      { guid: '716ee8c8-da50-5060-b601-a0315bcbff32', name: 'feature', description: 'new behaviour' },
+      { guid: '64c06a43-8d67-5a6f-a5cc-019fd5673522', name: 'user_visible', description: 'someone reading the report sees the change' },
+    ]
+    const atUpgrade = new Date(Date.now() - 60_000).toISOString()
+    events.push({
+      id: 'demo_wf_031',
+      at: atUpgrade,
+      drillmaster_version,
+      type: 'workflow_changed',
+      from_version: latestWorkflow.version,
+      to_version: '3.1.0',
+      reason: 'Name all rules and embed policy references inline',
+      workflow: {
+        version: '3.1.0',
+        objective: latestWorkflow.objective,
+        stages,
+        policies,
+        labels,
+        tool_captures: latestWorkflow.tool_captures,
+        measures: latestWorkflow.measures,
+      },
+    })
+  }
+}
+
 if (staged) {
   const latestWorkflow = [...events].reverse().find((event) => event.type === 'workflow_changed')?.workflow
-  const baseVersion = latestWorkflow?.version ?? '3.0.0'
+  const baseVersion = latestWorkflow?.version ?? '3.1.0'
   const at = new Date().toISOString()
   // The staged edits are in the form of this version; the recorded run stays as it was written, and is converted.
   const drillmaster_version = JSON.parse(readFileSync(path.join(SERVER_DIR, 'package.json'), 'utf8')).version
@@ -369,12 +526,23 @@ if (staged) {
       purpose: 'Catch syntax and type errors in `src/` before running the full test suite.',
       ops: [
         {
+          op: 'add_policy',
+          name: 'quality',
+          rules: [
+            {
+              name: 'no-any',
+              rule: 'Never silence type errors with `any` or `@ts-ignore`; fix the underlying type.',
+              verified_by: 'reading the diff and `npm run typecheck` output',
+            },
+          ],
+        },
+        {
           op: 'add_step',
           stage: 'build',
           after: '0',
           step: {
             name: 'lint and typecheck',
-            instruction: 'Run `npm run typecheck` and fix every warning before editing tests.\n\n- Report any type error you found.\n- Do not suppress errors with `any`.',
+            instruction: 'Run `npm run typecheck` and fix every warning before editing tests, following {{rule quality no-any}}.\n\n- Report any type error you found.\n- Do not suppress errors with `any`.',
             gate: 'self',
             report: ['typecheck output'],
           },
@@ -396,7 +564,7 @@ if (staged) {
           op: 'change_step',
           step: 'build "reproduce the bug with a failing test"',
           instruction:
-            'Write a failing test that reproduces the bug **and** probes at least one edge input (`null`, `0`, or negative values). Follow {{rule test 1.2}}.\n\n1. Run `npm test` and confirm it fails for the reported cause.\n2. Keep the failing output in your gate report.',
+            'Write a failing test that reproduces the bug **and** probes at least one edge input (`null`, `0`, or negative values). Follow {{rule test "failing test first"}}.\n\n1. Run `npm test` and confirm it fails for the reported cause.\n2. Keep the failing output in your gate report.',
         },
       ],
     },
@@ -425,7 +593,7 @@ if (staged) {
       ops: [
         {
           op: 'change_rule',
-          rule: 'review 1.1',
+          rule: 'review "clean diff"',
           text: 'The change does what the issue asks, covers at least one edge input in its tests, and changes nothing unrelated.',
           verified_by: 'reading the diff and test assertions against the issue',
         },

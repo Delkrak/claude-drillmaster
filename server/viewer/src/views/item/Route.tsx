@@ -51,6 +51,42 @@ const styles = stylex.create({
     borderRadius: '50%',
     backgroundColor: 'currentColor',
   },
+  redoNowPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    height: '24px',
+    paddingInline: '9px',
+    borderRadius: '12px',
+    backgroundColor: colors.accentSoft,
+    color: colors.accent,
+    borderWidth: '1.5px',
+    borderStyle: 'solid',
+    borderColor: colors.accent,
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightHeavy,
+    whiteSpace: 'nowrap',
+    cursor: 'help',
+  },
+  redoMutedPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    height: '24px',
+    paddingInline: '9px',
+    borderRadius: '12px',
+    backgroundColor: colors.surfaceBand,
+    color: colors.dim,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    fontFamily: font.sans,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    whiteSpace: 'nowrap',
+    cursor: 'help',
+  },
   reviewMark: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -160,6 +196,9 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
   const hasAnyStepMetrics = [...metrics.byStep.values()].some((m) => m.workingSeconds != null || m.cost != null)
   const hasAnyCost = [...metrics.byStep.values()].some((m) => m.cost != null)
 
+  const matchesRedoEntry = (stageName: string, stepName: string, entry: { step: string | null; name: string }) =>
+    entry.name === stepName && (!entry.step || entry.step.startsWith(stageName) || entry.step.startsWith(`"${stageName}"`))
+
   const stages: PipelineStageItem[] = page.stages.map((stage) => {
     const workflowStage = workflowStages?.get(stage.guid)
     const stageMetric = metrics.byStage.get(stage.guid)
@@ -187,6 +226,9 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
       const isSkipped = step.status === 'skipped'
       const isHere = step.status === 'here'
       const stepMetric = metrics.byStep.get(step.guid)
+      const redoLeft = page.redo?.left.find((entry) => matchesRedoEntry(stage.name, step.name, entry)) ?? null
+      const redoDone = !redoLeft ? (page.redo?.done.find((entry) => matchesRedoEntry(stage.name, step.name, entry)) ?? null) : null
+      const activeRedoNow = page.redo?.left.find((entry) => entry.now) ?? null
 
       return {
         guid: step.guid,
@@ -199,10 +241,37 @@ export function Route({ projectId, page, opened, onOpen, processHref, stepHref, 
         labels: page.labels,
         status: step.status,
         testId: 'route-step',
-        statusNote: isHere && note ? { text: note, tone: 'sand' } : isSkipped && note ? { text: step.happened.not_done ?? 'skipped', tone: 'dim' } : null,
+        statusNote:
+          isHere && activeRedoNow && !step.happened.waiting_for
+            ? { text: `paused for redo of ${activeRedoNow.name}`, tone: 'dim' }
+            : isHere && note
+              ? { text: note, tone: 'sand' }
+              : isSkipped && note
+                ? { text: step.happened.not_done ?? 'skipped', tone: 'dim' }
+                : null,
         onClick: () => setModalStep({ stage: { n: stage.n, name: stage.name }, step }),
         leftBadges: (
           <>
+            {redoLeft && (
+              <span
+                data-testid={redoLeft.now ? 'route-redo-now' : 'route-redo-queued'}
+                data-tip={`Redo (${redoLeft.gate} gate): ${redoLeft.why}`}
+                {...stylex.props(redoLeft.now ? styles.redoNowPill : styles.redoMutedPill)}
+              >
+                <span aria-hidden>↺</span>
+                <span>{redoLeft.now ? 'redo now' : 'redo queued'}</span>
+              </span>
+            )}
+            {redoDone && (
+              <span
+                data-testid="route-redo-done"
+                data-tip={`Redone on workflow ${page.workflow_version}`}
+                {...stylex.props(styles.redoMutedPill)}
+              >
+                <span aria-hidden>↺</span>
+                <span>redone</span>
+              </span>
+            )}
             {metricsMode === 'steps' && stepMetric && (
               <StepMetricCols
                 workingSeconds={stepMetric.workingSeconds}

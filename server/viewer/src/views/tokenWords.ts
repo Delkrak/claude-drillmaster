@@ -34,6 +34,16 @@ export function lineInWords(line: TokenLine) {
   return `${modelNameInWords(line)}: ${lineBreakdownInWords(line)} · ${costInWords(line.cost)}`
 }
 
-/** A measure's value in words: cost to four decimals, the rest to two. */
+/** A measure's value in words: cost to four decimals, tokens abbreviated (`523.2k`), the rest to two. */
 export const measureValueInWords = (measure: string, value: number | null) =>
-  value === null ? '–' : measure.endsWith('_cost_per_item') ? costInWords(value) : String(Math.round(value * 100) / 100)
+  value === null
+    ? '–'
+    : measure.endsWith('_cost_per_item')
+      ? costInWords(value)
+      : measure.endsWith('_tokens_per_item')
+        ? value < 1000
+          ? String(Math.round(value))
+          : value < 1_000_000
+            ? `${(value / 1000).toFixed(1)}k`
+            : `${(value / 1_000_000).toFixed(1)}M`
+        : String(Math.round(value * 100) / 100)

@@ -93,11 +93,11 @@ test('opens a stage popup from the stage label and steps between adjacent stages
   await page.getByRole('button', { name: 'open stage refine' }).click()
   const popup = page.getByTestId('stage-popup')
   await expect(popup).toBeVisible()
-  await expect(popup).toContainText('Stage refine')
+  await expect(popup).toContainText('Stage 02 · refine')
   await popup.getByTestId('stage-popup-next').click()
-  await expect(popup).toContainText('Stage build')
+  await expect(popup).toContainText('Stage 03 · build')
   await popup.getByTestId('stage-popup-prev').click()
-  await expect(popup).toContainText('Stage refine')
+  await expect(popup).toContainText('Stage 02 · refine')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('stage-popup')).toHaveCount(0)
 })
@@ -250,7 +250,7 @@ test('lists the changes to the workflow, numbers first, and opens one to why it 
   await expect(detail).toContainText('quote the failing test output')
   await expect(detail).not.toContainText(/hypothesis|experiment|Removes the friction from #2/)
   // A step's reference says its name, so the name is there once; a rule's text stands beside its reference.
-  await expect(detail.getByTestId('edit')).toHaveText(['changedstep build "reproduce the bug with a failing test"', 'changedstep test "show the bug is fixed"', 'changedrule test 1.2a bug fix starts with a test that fails because of the bug'])
+  await expect(detail.getByTestId('edit')).toHaveText(['changedbuild › reproduce the bug with a failing test', 'changedtest › show the bug is fixed', 'changedtest § 1.2a bug fix starts with a test that fails because of the bug'])
 })
 
 test("ranks Drillmaster's tools by complaints, and opens one to every complaint with its work item", async ({ page }) => {
@@ -336,20 +336,18 @@ test('a closed step shows its plain-text caption and the policies that apply, an
   await expect(processBlock.locator('ul li')).toHaveCount(3)
   await expect(processBlock.locator('code')).toHaveText('Closes #n')
 
-  const policiesBlock = describePr.getByTestId('step-policies')
-  await expect(policiesBlock.getByTestId('policy-name')).toHaveText('Policy: pr')
-  const rules = policiesBlock.getByTestId('rule')
-  await expect(rules).toHaveCount(4)
-  await expect(rules.first().getByTestId('rule-name')).toHaveText('described')
-  await expect(rules.first()).toContainText('the PR says what it changes. The first sentence names the change')
-  await expect(rules.first().getByTestId('rule-checked-by')).toHaveText('✓ reading the PR description')
+  // Policies are embedded inline as hoverable references rather than duplicated below the instruction.
+  await expect(describePr.getByTestId('step-policies')).toHaveCount(0)
+  const prRef = processBlock.getByTestId('ref-link').first()
+  await expect(prRef).toHaveText('policy 2 pr')
+  await prRef.hover()
+  await expect(page.getByTestId('ref-preview')).toContainText('the PR says what it changes')
 
   // Open run the tests too (more than one step may stay open), check ordered list & strong markdown.
   await runTests.getByRole('button').click()
   await expect(runTests.getByTestId('step-process').locator('ol li')).toHaveCount(4)
   await expect(runTests.getByTestId('step-process').locator('strong')).toHaveText('not')
-  await expect(runTests.getByTestId('rule')).toHaveCount(5)
-  await expect(runTests.getByTestId('rule').first().getByTestId('rule-name')).toHaveText('green')
+  await expect(runTests.getByTestId('step-process').getByTestId('ref-link').first()).toHaveText('policy 1 test')
 })
 
 test('open all steps in the action bar opens every step and closes them again', async ({ page }) => {
@@ -365,15 +363,15 @@ test('open all steps in the action bar opens every step and closes them again', 
 })
 
 test('the pinned reading line names the open step once its head has scrolled out', async ({ page }) => {
-  await page.setViewportSize({ width: 800, height: 600 })
+  await page.setViewportSize({ width: 800, height: 340 })
   await openProcess(page)
   const runTests = page.getByTestId('step-line').filter({ hasText: 'run the tests' }).first()
   await runTests.getByRole('button').click()
   await expect(page.getByTestId('reading-line')).toHaveCount(0)
-  // Scroll down to the last rule of run the tests so the step head leaves the viewport.
-  await runTests.getByTestId('rule').last().scrollIntoViewIfNeeded()
+  // Scroll down past the step head so it leaves the viewport.
+  await runTests.getByTestId('step-process').locator('ol li').last().scrollIntoViewIfNeeded()
   await expect(page.getByTestId('reading-line')).toBeVisible()
-  await expect(page.getByTestId('reading-line')).toHaveText(/^\s*build\s*>\s*run the tests/)
+  await expect(page.getByTestId('reading-line')).toHaveText(/^\s*1 build\s*>\s*1\.1 run the tests/)
 })
 
 test('the process page shows no tool captures, has a key for drawn symbols only, and uses sand only for Owner approvals', async ({ page }) => {
@@ -464,8 +462,7 @@ test('the process page shows a staged change as one line, marks closed steps, sh
     const step = (name: string) => page.getByTestId('step-line').filter({ hasText: name })
     await expect(step('lint').getByTestId('step-mark')).toHaveText(['new'])
     await expect(step('lint').getByTestId('step-applies')).toHaveCount(0)
-    // A step that changed shows its inline diff even while closed; no step shows a number.
-    await expect(page.getByTestId('process-body')).not.toContainText(/(^|[^\d.])\d\.\d(?![\d.])/)
+    // A step that changed shows its inline diff even while closed.
     await expect(step('run the tests')).toContainText('Run npm test twice.')
     await expect(step('run the tests')).toContainText('Write a test for the change')
     // Opening reveals the full step process with the inline diff.
@@ -554,9 +551,9 @@ test('the policies page reads cleanly by policy group, folds out rule details, f
   await page.getByTestId('policy-rule').first().click()
   const detail = page.getByTestId('policy-rule-detail').first()
   await expect(detail).toBeVisible()
-  // The details start where the rule's own text does.
-  const nameBox = (await page.getByTestId('policy-rule-name').first().boundingBox())!
-  expect(Math.abs((await detail.boundingBox())!.x - nameBox.x)).toBeLessThanOrEqual(1)
+  // The details start where the rule's own header starts.
+  const numBox = (await page.getByTestId('policy-rule-number').first().boundingBox())!
+  expect(Math.abs((await detail.boundingBox())!.x - numBox.x)).toBeLessThanOrEqual(1)
   await expect(detail.getByTestId('rule-checked-by')).toContainText('reading the spec')
   await detail.getByRole('button', { name: /history of/i }).click()
   await expect(page.getByTestId('step-history-modal')).toBeVisible()
@@ -938,8 +935,11 @@ test('shows the redo queue of a work item in a band: which steps, who asked, and
   const { project, id } = await demoItem(page, '#4')
   await page.goto(`/#/p/${project}/items/${id}`)
   const band = page.getByTestId('redo-band')
-  await expect(band).toContainText('Redo on workflow 1.0.1: 1 step left')
-  await expect(band.getByTestId('redo-left')).toHaveText('now step build "run the tests" (self gate), asked by Agent: Owner asked for a header line, so the tests change')
+  await expect(band).toContainText('Redo queue')
+  await expect(band).toContainText('1 step left')
+  await expect(band.getByTestId('redo-left')).toContainText('run the tests')
+  await expect(band.getByTestId('redo-left')).toContainText('self gate · asked by Agent')
+  await expect(band.getByTestId('redo-left')).toContainText('Owner asked for a header line, so the tests change')
   await expect(band.getByTestId('redo-done')).toHaveCount(0)
 })
 
@@ -948,18 +948,18 @@ test("lists the redo a gate asked for on the step that called it: its time, hand
   await page.goto(`/#/p/${project}/items/${id}`)
   await routeStep(page, 'describe the PR').click()
   const detail = page.getByTestId('step-detail')
-  await expect(detail.getByTestId('redo-parts')).toContainText(/^step build "run the tests": .*1 hand-in · 0 rejections$/)
+  await expect(detail.getByTestId('redo-parts')).toContainText(/^build › run the tests.*1 hand-in · 0 rejections$/)
   await page.keyboard.press('Escape')
   await routeStep(page, 'run the tests').click()
   await expect(page.getByTestId('step-detail')).toContainText('passed · Agent\'s own check · redo')
 })
 
-test('a reference in a text links to the step, rule or policy it names, and no page shows a number (round 35, D21)', async ({ page }) => {
+test('a reference in a text links to the step, rule or policy it names, with rendered auto-numbering (round 35, D21)', async ({ page }) => {
   await openProcess(page)
   const describePr = page.getByTestId('step-line').filter({ hasText: 'describe the PR' })
   await describePr.getByRole('button').first().click()
   const links = describePr.getByTestId('step-process').getByTestId('ref-link')
-  await expect(links).toHaveText(['policy pr', 'step build "run the tests"'])
+  await expect(links).toHaveText(['policy 2 pr', 'step 1.1 run the tests'])
   await expect(describePr).not.toContainText('{{')
   await links.nth(1).click()
   await expect(page).toHaveURL(/\/process\?step=/)
@@ -967,8 +967,9 @@ test('a reference in a text links to the step, rule or policy it names, and no p
 
   await links.first().click()
   await expect(page).toHaveURL(/\/policies\?policy=/)
-  // The policies in the order the steps use them, and each rule by its name.
+  // The policies in the order the steps use them, auto-numbered with §1.1, §2.1, etc.
   await expect(page.getByTestId('policy-card').getByRole('heading')).toHaveText(['test', 'pr'])
+  await expect(page.getByTestId('policy-rule-number').first()).toHaveText('§1.1')
   await expect(page.getByTestId('policy-rule-name').first()).toHaveText('green')
 
   // A link to a rule opens it, with the steps that use it.
@@ -977,11 +978,5 @@ test('a reference in a text links to the step, rule or policy it names, and no p
   await approves.getByRole('button').first().click()
   await approves.getByTestId('step-process').getByTestId('ref-link').first().click()
   await expect(page.getByTestId('policy-rule-detail')).toHaveCount(1)
-  await expect(page.getByTestId('policy-rule-detail').getByRole('link')).toHaveText(['builddescribe the PR', 'reviewOwner approves'])
-
-  const numbers = /(^|[^\d.v$])\d\.\d(?![\d.]|[a-z%])/
-  await expect(page.getByTestId('policies-page')).not.toContainText(numbers)
-  await page.goto('/')
-  await expect(page.getByTestId('workflow-overview')).toBeVisible()
-  await expect(page.getByTestId('workflow-overview')).not.toContainText(numbers)
+  await expect(page.getByTestId('policy-rule-detail').getByRole('link')).toHaveText(['build·describe the PR', 'review·Owner approves'])
 })
