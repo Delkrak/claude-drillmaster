@@ -3,6 +3,7 @@
 
 import * as stylex from '@stylexjs/stylex'
 import { colors, font } from '../styles/tokens.stylex'
+import { hashCondition, hashLabel } from '../views/labelWords'
 import { HighlightText } from './HighlightText'
 
 export type ConditionToken = { kind: 'pill'; label: string; negated?: boolean } | { kind: 'join'; label: string }
@@ -126,23 +127,80 @@ export function LabelTag({
   )
 }
 
-/** Parse a formatted condition string (`"if #bug"`, `"#feature or #user_visible"`) into ConditionTokens. */
-export function tokenizeConditionString(expr: string): ConditionToken[] {
-  const parts = expr.split(/\s+(or|and|&)\s+/)
-  const tokens: ConditionToken[] = []
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]!.trim()
-    if (!part) continue
-    if (i % 2 === 1) {
-      tokens.push({ kind: 'join', label: part })
-    } else {
-      tokens.push({ kind: 'pill', label: part, negated: part.startsWith('≠') || part.startsWith('not ') })
-    }
+/**
+ * Single source of truth for formatting any step condition (`alternative`, `if`, or `when`)
+ * into compact `#label` pill tokens (`#bug`, `≠ #bug`, `#feature or #user_visible`).
+ * Never prefixes `"if "` — the tag bubble and branch rail already imply the condition.
+ */
+export function conditionTokensOf(
+  source: {
+    alternative?: { input: string; value: string } | null
+    if?: string | null
+    when?: string | null
+    labels?: readonly { name: string }[]
+  },
+  isBranch = false,
+): ConditionToken[] {
+  const known = source.labels
+  if (isBranch && source.alternative) {
+    const val = source.alternative.value.trim()
+    const neg = /^not\s+([A-Za-z0-9_-]+)$/.exec(val)
+    if (neg) return [{ kind: 'pill', label: `≠ ${hashLabel(neg[1]!)}`, negated: true }]
+    return [{ kind: 'pill', label: hashCondition(val, known) }]
   }
+  const raw = source.if?.trim() || source.when?.trim()
+  if (!raw) return []
+
+  const formatAtom = (atom: string): ConditionToken[] => {
+    const clean = atom.trim().replace(/^\(+|\)+$/g, '').trim()
+    const cmp = /^([A-Za-z0-9_]+)\s*(==|!=)\s*['"]([^'"]+)['"]$/.exec(clean)
+    if (cmp) {
+      const [, input, op, value] = cmp
+      if (value === 'yes' || value === 'true') {
+        const negated = op === '!='
+        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
+      }
+      if (value === 'no' || value === 'false') {
+        const negated = op === '=='
+        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
+      }
+      const negated = op === '!='
+      return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(value!)}` : hashLabel(value!), negated }]
+    }
+    const inMatch = /^([A-Za-z0-9_]+)\s+(not\s+)?in\s*\[([^\]]+)\]$/.exec(clean)
+    if (inMatch) {
+      const negated = Boolean(inMatch[2])
+      const vals = inMatch[3]!
+        .split(',')
+        .map((v) => v.trim().replace(/^['"]|['"]$/g, ''))
+        .filter(Boolean)
+      return vals.flatMap((v, idx): ConditionToken[] =>
+        idx === 0
+          ? [{ kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }]
+          : [{ kind: 'join', label: 'or' }, { kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }],
+      )
+    }
+    const notMatch = /^not\s+([A-Za-z0-9_-]+)$/.exec(clean)
+    if (notMatch) {
+      return [{ kind: 'pill', label: `≠ ${hashLabel(notMatch[1]!)}`, negated: true }]
+    }
+    return [{ kind: 'pill', label: hashCondition(clean, known) }]
+  }
+
+  const orParts = raw.split(/\s*(?:\|\||\bor\b)\s*/)
+  const tokens: ConditionToken[] = []
+  orParts.forEach((orPart, orIdx) => {
+    if (orIdx > 0) tokens.push({ kind: 'join', label: 'or' })
+    const andParts = orPart.split(/\s*(?:&&|\band\b)\s*/)
+    andParts.forEach((andPart, andIdx) => {
+      if (andIdx > 0) tokens.push({ kind: 'join', label: '&' })
+      tokens.push(...formatAtom(andPart))
+    })
+  })
   return tokens
 }
 
-/** A condition group of one or more `#label` tags joined by readable `or` / `&` inside one soft-tinted bubble. */
+/** A condition group of one or more `#label` tags prefixed with muted `if` and joined by `or` / `&` inside one soft-tinted bubble. */
 export function ConditionTags({
   tokens,
   tip,
@@ -165,6 +223,7 @@ export function ConditionTags({
       tabIndex={tip ? 0 : undefined}
       {...stylex.props(styles.groupBubble, Boolean(tip) && styles.tipTarget)}
     >
+      <span {...stylex.props(styles.join)}>if</span>
       {tokens.map((token, idx) =>
         token.kind === 'join' ? (
           <span key={idx} {...stylex.props(styles.join)}>

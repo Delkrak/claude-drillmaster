@@ -324,12 +324,15 @@ export interface MarkdownRenderProps {
   strong?: Record<string, unknown>
   em?: Record<string, unknown>
   link?: Record<string, unknown>
+  /** Custom renderer for inline workflow references (`{{rule ...}}`, `{{policy ...}}`, `{{step ...}}`, `{{stage ...}}`). */
+  renderRef?: (ref: string, key: string) => ReactNode
   /** Where a reference in the text leads; without it, or where it leads nowhere, its name is plain text. */
   refHref?: RefHref
   firstSentence?: Record<string, unknown>
 }
 
 function renderRef(ref: string, props: MarkdownRenderProps, key: string): ReactNode {
+  if (props.renderRef) return props.renderRef(ref, key)
   const to = props.refHref?.(ref)
   return to ? createElement('a', { key, href: to, 'data-testid': 'ref-link', ...props.link }, ref) : createElement(Fragment, { key }, ref)
 }

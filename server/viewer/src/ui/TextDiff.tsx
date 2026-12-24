@@ -3,10 +3,12 @@
 // consistently everywhere, merging tiny connector islands so edits read as clean phrases.
 
 import * as stylex from '@stylexjs/stylex'
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { colors, font } from '../styles/tokens.stylex'
 import { highlightString } from './HighlightText'
-import { plainRefs } from './refText'
+import { InlineRef } from './Markdown'
+import { useRefLinks, type RefResolver } from './refs'
+import { refAt } from './refText'
 
 const styles = stylex.create({
   prose: {
@@ -55,9 +57,72 @@ export interface DiffChunk {
   text: string
 }
 
-/** Split into words, newlines, and whitespace so punctuation and line breaks stay intact. */
+/** Split into atomic `{{...}}` references, words, newlines, and whitespace so refs and line breaks stay intact. */
 function tokenize(text: string): string[] {
-  return text.match(/\n+|[ \t]+|[^\s]+/g) ?? []
+  const tokens: string[] = []
+  let i = 0
+  while (i < text.length) {
+    if (text.startsWith('\\{{', i)) {
+      tokens.push('\\{{')
+      i += 3
+      continue
+    }
+    const found = refAt(text, i)
+    if (found) {
+      tokens.push(text.slice(i, i + found.length))
+      i += found.length
+      continue
+    }
+    if (text[i] === '\n') {
+      let end = i + 1
+      while (end < text.length && text[end] === '\n') end++
+      tokens.push(text.slice(i, end))
+      i = end
+      continue
+    }
+    if (text[i] === ' ' || text[i] === '\t') {
+      let end = i + 1
+      while (end < text.length && (text[end] === ' ' || text[end] === '\t')) end++
+      tokens.push(text.slice(i, end))
+      i = end
+      continue
+    }
+    let end = i + 1
+    while (end < text.length && !/\s/.test(text[end]!) && !text.startsWith('{{', end) && !text.startsWith('\\{{', end)) end++
+    tokens.push(text.slice(i, end))
+    i = end
+  }
+  return tokens
+}
+
+function renderWithRefs(text: string, resolver: RefResolver, highlight?: string): ReactNode {
+  const out: ReactNode[] = []
+  let buf = ''
+  let i = 0
+  let key = 0
+  const flush = () => {
+    if (!buf) return
+    out.push(<Fragment key={key++}>{highlightString(buf, highlight)}</Fragment>)
+    buf = ''
+  }
+  while (i < text.length) {
+    if (text.startsWith('\\{{', i)) {
+      buf += '{{'
+      i += 3
+      continue
+    }
+    const found = refAt(text, i)
+    if (found) {
+      flush()
+      out.push(<InlineRef key={key++} refText={found.ref} resolver={resolver} />)
+      i += found.length
+      continue
+    }
+    buf += text[i]!
+    i++
+  }
+  flush()
+  return out
 }
 
 function lcsDiff(oldTokens: string[], newTokens: string[]): DiffChunk[] {
@@ -220,12 +285,13 @@ export function TextDiff({
   highlight?: string
   testId?: string
 }) {
-  const chunks = computeTextDiff(plainRefs(before), plainRefs(after))
+  const resolver = useRefLinks()
+  const chunks = computeTextDiff(before, after)
 
   return (
     <p {...stylex.props(styles.prose, fullWidth && styles.proseFullWidth, compact && styles.proseCompact)} data-testid={testId}>
       {chunks.map((chunk, idx) => {
-        if (chunk.kind === 'eq') return <Fragment key={idx}>{highlightString(chunk.text, highlight)}</Fragment>
+        if (chunk.kind === 'eq') return <Fragment key={idx}>{renderWithRefs(chunk.text, resolver, highlight)}</Fragment>
         // Render line by line so blank lines / newlines never get highlighted slivers.
         const lines = chunk.text.split(/(\n+)/)
         return (
@@ -242,11 +308,11 @@ export function TextDiff({
                   {lead}
                   {chunk.kind === 'del' ? (
                     <del {...stylex.props(styles.del)} data-diff="del">
-                      {highlightString(core, highlight)}
+                      {renderWithRefs(core, resolver, highlight)}
                     </del>
                   ) : (
                     <ins {...stylex.props(styles.ins)} data-diff="ins">
-                      {highlightString(core, highlight)}
+                      {renderWithRefs(core, resolver, highlight)}
                     </ins>
                   )}
                   {trail}

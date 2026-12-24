@@ -26,5 +26,47 @@ export function plainRefs(text: string): string {
   return written
 }
 
+export type RefKind = 'stage' | 'step' | 'rule' | 'policy'
+
+export interface ParsedRef {
+  kind: RefKind
+  parts: string[]
+}
+
+/** Parse a reference body (`rule owner approval`, `step build "write tests"`) into its kind and unquoted name parts. */
+export function parseRef(ref: string): ParsedRef | null {
+  const spaceIdx = ref.indexOf(' ')
+  if (spaceIdx <= 0) return null
+  const kind = ref.slice(0, spaceIdx)
+  if (kind !== 'stage' && kind !== 'step' && kind !== 'rule' && kind !== 'policy') return null
+  const rest = ref.slice(spaceIdx + 1)
+  const parts: string[] = []
+  let i = 0
+  while (i < rest.length) {
+    while (i < rest.length && /\s/.test(rest[i]!)) i++
+    if (i >= rest.length) break
+    if (rest[i] === '"') {
+      i++
+      let token = ''
+      while (i < rest.length && rest[i] !== '"') {
+        if (rest[i] === '\\' && i + 1 < rest.length) {
+          token += rest[i + 1]!
+          i += 2
+        } else {
+          token += rest[i]!
+          i++
+        }
+      }
+      if (i < rest.length && rest[i] === '"') i++
+      parts.push(token)
+    } else {
+      const start = i
+      while (i < rest.length && !/\s/.test(rest[i]!)) i++
+      parts.push(rest.slice(start, i))
+    }
+  }
+  return parts.length > 0 ? { kind, parts } : null
+}
+
 /** Where a reference leads, by how it is written; undefined where the page knows no such part. */
 export type RefHref = (ref: string) => string | undefined

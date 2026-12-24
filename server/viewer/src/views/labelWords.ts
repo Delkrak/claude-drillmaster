@@ -1,7 +1,7 @@
 // A work item's labels and Drillmaster's label checks in words (issue #39).
 import type { ItemLabelRecord, WorkItemPage } from '../types.js'
 
-const CONDITION_KEYWORDS = new Set(['if', 'not', 'and', 'or', 'only', 'when', 'true', 'false'])
+const CONDITION_KEYWORDS = new Set(['if', 'not', 'and', 'or', 'only', 'when', 'true', 'false', 'never'])
 
 /** Format a label name with a leading `#` so labels are unmistakable everywhere (`#bug`, `#user_visible`). */
 export const hashLabel = (name: string) => {

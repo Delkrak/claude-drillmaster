@@ -166,7 +166,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
 
   const headerOffset = mobileHeader ? 52 : 0
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
-  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
+  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data) : null
   return (
     <RefLinks.Provider value={refHrefOf(projectId, at, loaded.status === 'ready' ? loaded.data : null)}>
     <Shell title="Process" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.process(projectId)} currentPage="process" staged={staged} />}>
@@ -334,6 +334,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
               const innerChanges = stage.steps.filter((candidate) => Boolean(candidate.mark)).length + (stage.removed?.length ?? 0)
               return {
                 id: stageAnchorId(stage.n),
+                number: stage.n,
                 label: stage.name,
                 badge: stage.mark ?? (innerChanges > 0 ? `${innerChanges} ${innerChanges === 1 ? 'change' : 'changes'}` : undefined),
                 badgeTone: stage.mark === 'new' ? 'new' : stage.mark === 'changed' ? 'changed' : innerChanges > 0 ? 'note' : undefined,
