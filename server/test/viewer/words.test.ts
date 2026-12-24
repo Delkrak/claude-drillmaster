@@ -116,8 +116,8 @@ describe("a work item's labels", () => {
 
 describe("a workflow change's edits", () => {
   it('names a step or rule by its ref, and what it was', () => {
-    expect(editWords({ what: 'changed', kind: 'step', ref: 'step build "reproduce the bug"', name: 'reproduce the bug', was: 'step refine reproduce' })).toEqual({ what: 'changed', ref: 'step build "reproduce the bug" (was refine reproduce)', name: null, code: false })
-    expect(editWords({ what: 'new', kind: 'rule', ref: 'rule test kept', name: 'Every fix has a test.', was: null })).toEqual({ what: 'new', ref: 'rule test kept', name: 'Every fix has a test.', code: false })
+    expect(editWords({ what: 'changed', kind: 'step', ref: 'step build "reproduce the bug"', name: 'reproduce the bug', was: 'step refine reproduce' })).toEqual({ what: 'changed', ref: 'build › reproduce the bug (was refine › reproduce)', name: null, code: false })
+    expect(editWords({ what: 'new', kind: 'rule', ref: 'rule test kept', name: 'Every fix has a test.', was: null })).toEqual({ what: 'new', ref: 'test § kept', name: 'Every fix has a test.', code: false })
   })
 
   it('shows the key pattern as code, and the pattern it replaced', () => {

@@ -7,6 +7,7 @@ import { colors, font, shape, space } from '../styles/tokens.stylex'
 
 export interface ActionBarJumpItem {
   id: string
+  number?: string | number
   label: string
   meta?: string
   badge?: string
@@ -111,7 +112,7 @@ const styles = stylex.create({
   },
   menuItem: {
     display: 'grid',
-    gridTemplateColumns: 'minmax(0, 1fr) auto',
+    gridTemplateColumns: '22px minmax(0, 1fr) auto',
     columnGap: space.sm,
     alignItems: 'center',
     width: '100%',
@@ -127,6 +128,16 @@ const styles = stylex.create({
     fontSize: font.sizeSm,
     cursor: 'pointer',
     outline: { default: 'none', ':focus-visible': `2px solid ${colors.accent}` },
+  },
+  menuItemNoNum: {
+    gridTemplateColumns: 'minmax(0, 1fr) auto',
+  },
+  menuNum: {
+    fontFamily: font.mono,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: colors.dim,
+    fontVariantNumeric: 'tabular-nums',
   },
   menuLabelWrap: {
     display: 'inline-flex',
@@ -325,8 +336,9 @@ export function ActionBar({
                           setMenuOpen(false)
                           goTo.onSelect(item.id)
                         }}
-                        {...stylex.props(styles.menuItem)}
+                        {...stylex.props(styles.menuItem, item.number === undefined && styles.menuItemNoNum)}
                       >
+                        {item.number !== undefined && <span {...stylex.props(styles.menuNum)}>{item.number}</span>}
                         <span {...stylex.props(styles.menuLabelWrap)}>
                           <span {...stylex.props(styles.menuLabel)}>{item.label}</span>
                           {item.badge && (

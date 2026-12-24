@@ -61,7 +61,7 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
   }
   const openDelivered = () => (window.location.hash = href.workItems(projectId, at))
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
-  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
+  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data) : null
   const projectData = loadedProject.status === 'ready' ? loadedProject.data : null
   const workItemsData = loadedItems.status === 'ready' ? loadedItems.data : null
   const stepProcesses = useMemo(() => {

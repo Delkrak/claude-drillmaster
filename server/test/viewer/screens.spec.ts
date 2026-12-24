@@ -131,9 +131,12 @@ test('the Process page closed, opened, and staged at 800 and 1440 @screens', asy
     await runTests.getByTestId('step-process').waitFor()
     await page.screenshot({ path: path.join(SCREENS, `process-open-${width}.png`) })
 
-    await runTests.getByTestId('rule').last().scrollIntoViewIfNeeded()
+    await page.setViewportSize({ width, height: 300 })
+    const headBox = (await runTests.getByRole('button').first().boundingBox())!
+    await page.evaluate((y) => window.scrollTo(0, y), Math.round(headBox.y + headBox.height + 20))
     await page.getByTestId('reading-line').waitFor()
     await page.screenshot({ path: path.join(SCREENS, `process-reading-${width}.png`) })
+    await page.setViewportSize({ width, height: 900 })
   }
 
   await yes()
@@ -226,13 +229,16 @@ const boardLayout = (page: Page) =>
       return range
     }
     const left = (element: Element) => textBox(element).getBoundingClientRect().left
-    const names = [...document.querySelectorAll('ol[aria-label^="steps of stage"] > li button[aria-label]')].filter((button) => button.textContent === button.getAttribute('aria-label'))
-    const notes = names.flatMap((name) => {
-      const note = name.parentElement!.nextElementSibling
-      return note ? [Math.round(left(note) - left(name))] : []
+    const buttons = [...document.querySelectorAll('ol[aria-label^="steps of stage"] > li button[data-testid="walk-step"], ol[aria-label^="steps of stage"] > li button[data-testid="route-step"]')]
+    const names = buttons.map((button) => button.querySelector('span:last-child') ?? button)
+    const notes = buttons.flatMap((button) => {
+      const note = button.parentElement!.nextElementSibling
+      const startEl = button.querySelector('span:first-child') ?? button
+      return note ? [Math.round(left(note) - startEl.getBoundingClientRect().left)] : []
     })
     const stages = [...document.querySelectorAll('[data-testid="stage-metrics"]')].flatMap((metrics) => {
-      const name = metrics.parentElement!.querySelector('[data-testid="show-stage-button"]')
+      const btn = metrics.parentElement!.querySelector('[data-testid="show-stage-button"]')
+      const name = btn?.querySelector('span:last-child') ?? btn
       return name ? [Math.round(left(metrics) - left(name))] : []
     })
     return { names: names.length, wrapped: names.filter((name) => new Set([...textBox(name).getClientRects()].map((box) => Math.round(box.top))).size > 1).map((name) => name.textContent), notes, stages }

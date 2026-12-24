@@ -7,6 +7,7 @@ import type { WorkItemPage } from '../../types'
 import { ArtifactList } from '../../ui/item/route'
 import { Loading } from '../../ui/Loading'
 import { Markdown } from '../../ui/Markdown'
+import { parseRef } from '../../ui/refText'
 import {
   buildTimeline,
   CHARS_PER_TOKEN,
@@ -697,6 +698,7 @@ function TimelineRow({
   expanded,
   onToggle,
   artifactUrl,
+  stepLabelOf,
 }: {
   entry: TimelineEntry
   maxTokens: number
@@ -704,11 +706,13 @@ function TimelineRow({
   expanded: boolean
   onToggle: () => void
   artifactUrl: (name: string) => string
+  stepLabelOf: (raw: string) => { chip: string; tip: string }
 }) {
   const [showRaw, setShowRaw] = useState(false)
   const share = totalTokens > 0 ? (entry.tokens / totalTokens) * 100 : 0
   const barPct = maxTokens > 0 ? Math.max(4, Math.round((entry.tokens / maxTokens) * 100)) : 0
   const tokenTip = `${formatExactTokens(entry.tokens)} (${entry.chars.toLocaleString('en-US')} chars · ~${CHARS_PER_TOKEN} chars/token) · ${share.toFixed(1)}% of total · cumulative ${formatExactTokens(entry.cumulativeTokens)}`
+  const stepBadge = entry.stepRef ? stepLabelOf(entry.stepRef) : null
 
   return (
     <li data-testid="timeline-entry" data-event-type={entry.type} data-category={entry.category} {...stylex.props(styles.item)}>
@@ -732,9 +736,9 @@ function TimelineRow({
         </span>
         <span {...stylex.props(styles.badges)}>
           <span {...stylex.props(styles.badge, entry.tone === 'sand' && styles.badgeSand)}>{entry.badge}</span>
-          {entry.stepRef && (
-            <span data-tip={`Step ${entry.stepRef}`} {...stylex.props(styles.stepChip)}>
-              {entry.stepRef}
+          {stepBadge && (
+            <span data-tip={stepBadge.tip} {...stylex.props(styles.stepChip)}>
+              {stepBadge.chip}
             </span>
           )}
         </span>
@@ -821,6 +825,34 @@ export function WorkItemTimelineModal({
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
+
+  const stepLabelOf = useMemo(() => {
+    const byKey = new Map<string, { num: string; name: string }>()
+    const addStages = (stages: readonly { n: number; name: string; steps: readonly { n: number; name: string }[] }[] | undefined) => {
+      for (const stage of stages ?? []) {
+        for (const step of stage.steps) {
+          const info = { num: `${stage.n}.${step.n}`, name: step.name }
+          byKey.set(`${stage.name}\0${step.name}`, info)
+          if (!byKey.has(step.name)) byKey.set(step.name, info)
+        }
+      }
+    }
+    addStages(page.stages)
+    if (loaded.status === 'ready') addStages(loaded.data.workflow?.stages)
+    return (raw: string) => {
+      const parsed = parseRef(`step ${raw}`)
+      if (parsed && parsed.parts.length >= 2) {
+        const [stage, ...rest] = parsed.parts
+        const stepName = rest.join(' ')
+        const hit = byKey.get(`${stage}\0${stepName}`) ?? byKey.get(stepName)
+        if (hit) return { chip: hit.num, tip: `Step ${hit.num}: ${hit.name}` }
+        return { chip: `${stage} › ${stepName}`, tip: `Step ${stage} › ${stepName}` }
+      }
+      const hit = byKey.get(raw)
+      if (hit) return { chip: hit.num, tip: `Step ${hit.num}: ${hit.name}` }
+      return { chip: raw, tip: `Step ${raw}` }
+    }
+  }, [page.stages, loaded])
 
   const timeline = useMemo(() => {
     if (loaded.status !== 'ready') return null
@@ -1014,6 +1046,7 @@ export function WorkItemTimelineModal({
                           expanded={expandedIds.has(entry.id)}
                           onToggle={() => toggleEntry(entry.id)}
                           artifactUrl={artifactUrl}
+                          stepLabelOf={stepLabelOf}
                         />
                       </Fragment>
                     )

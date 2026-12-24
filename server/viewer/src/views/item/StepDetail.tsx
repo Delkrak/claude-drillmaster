@@ -1,8 +1,11 @@
+import * as stylex from '@stylexjs/stylex'
 import { useEffect, useState } from 'react'
 import { api } from '../../api'
+import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import { timeOfDay } from '../../time'
 import type { ItemMark, RedoPart, ShownMeasure, StepProcess, WorkItemArtifact, WorkItemPage, WorkItemPageStep } from '../../types'
 import { ActionRow, ArtifactList, BulletList, CallLine, CallList, DeeperButton, DeeperLink, DetailSection, KeptOutput, Label, Level, MarkCard, Para, PrBadge, ProcessHead, Quote, ReportBox, UnderStep } from '../../ui/item/route'
+import { parseRef } from '../../ui/refText'
 import { toneOfMeasure } from '../measures'
 import { StepSpecBody } from '../workflow/StepProcess'
 import { formatCompactCost, formatDuration } from './stepMetrics'
@@ -59,16 +62,60 @@ const redoPartLine = (part: RedoPart) =>
     .filter(Boolean)
     .join(' · ')
 
+const redoStyles = stylex.create({
+  list: {
+    display: 'grid',
+    rowGap: '6px',
+    marginTop: '4px',
+  },
+  row: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    paddingBlock: '5px',
+    paddingInline: space.md,
+    borderRadius: shape.radiusSm,
+    backgroundColor: colors.ground,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    fontSize: font.sizeSm,
+  },
+  step: {
+    fontWeight: font.weightBold,
+    color: colors.line,
+  },
+  meta: {
+    color: colors.dim,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightMedium,
+    fontVariantNumeric: 'tabular-nums',
+  },
+})
+
+function cleanStepRef(raw: string | null, fallbackName: string): string {
+  if (!raw) return fallbackName
+  const parsed = parseRef(`step ${raw}`)
+  if (parsed && parsed.parts.length >= 2) {
+    const [stage, ...rest] = parsed.parts
+    return `${stage} › ${rest.join(' ')}`
+  }
+  return raw
+}
+
 /** The redo work this step called (round 33): it counts on this step, a part per redone step. */
 function RedoParts({ parts }: { parts: readonly RedoPart[] }) {
   return (
     <DetailSection>
       <Label>redo work counted on this step</Label>
-      <div data-testid="redo-parts">
+      <div data-testid="redo-parts" {...stylex.props(redoStyles.list)}>
         {parts.map((part, index) => (
-          <Para key={part.step ?? index}>
-            step {part.step ?? part.name}: {redoPartLine(part)}
-          </Para>
+          <div key={part.step ?? index} {...stylex.props(redoStyles.row)}>
+            <span {...stylex.props(redoStyles.step)}>{cleanStepRef(part.step, part.name)}</span>
+            <span {...stylex.props(redoStyles.meta)}>{redoPartLine(part)}</span>
+          </div>
         ))}
       </div>
     </DetailSection>
@@ -103,7 +150,9 @@ function WhatHappened({ step, measures, artifactUrl }: { step: WorkItemPageStep;
             {verdict.redo ? ' · redo' : ''} · {timeOfDay(verdict.at)}
           </Label>
           {verdict.by !== 'agent' && <Para>{verdict.why}</Para>}
-          {verdict.redo_steps && verdict.redo_steps.length > 0 && <Para>Asked to redo step {verdict.redo_steps.join(', ')}.</Para>}
+          {verdict.redo_steps && verdict.redo_steps.length > 0 && (
+            <Para>Asked to redo {verdict.redo_steps.map((s) => cleanStepRef(s, s)).join(', ')}.</Para>
+          )}
         </DetailSection>
       ))}
       {redoParts.length > 0 && <RedoParts parts={redoParts} />}

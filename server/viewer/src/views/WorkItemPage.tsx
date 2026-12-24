@@ -1,7 +1,9 @@
+import * as stylex from '@stylexjs/stylex'
 import { RefLinks, refHrefOf } from '../ui/refs'
 import { useEffect, useMemo, useState } from 'react'
 import { api, usePolled } from '../api'
 import { href } from '../router'
+import { colors, font, shape, space } from '../styles/tokens.stylex'
 import { dayAndTime } from '../time'
 import type { StepProcess, WorkflowPageStage, WorkItemPage as Page } from '../types'
 import { DeeperButton, RouteColumn } from '../ui/item/route'
@@ -53,12 +55,179 @@ export function ItemState({ page }: { page: Page }) {
   )
 }
 
+const styles = stylex.create({
+  holdingList: {
+    margin: 0,
+    paddingLeft: space.lg,
+    fontSize: font.sizeSm,
+    lineHeight: 1.55,
+    color: colors.dim,
+    display: 'grid',
+    rowGap: '2px',
+  },
+  redoCard: {
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    borderRadius: shape.radiusLg,
+    boxShadow: shape.shadow,
+    marginBottom: space.lg,
+    overflow: 'hidden',
+    fontFamily: font.sans,
+    color: colors.line,
+  },
+  redoHead: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    paddingBlock: space.sm,
+    paddingInline: space.lg,
+    minHeight: '38px',
+    backgroundColor: colors.surfaceBand,
+    borderBottomWidth: shape.borderWidth,
+    borderBottomStyle: 'solid',
+    borderBottomColor: colors.rule,
+  },
+  redoTitle: {
+    margin: 0,
+    fontSize: '12px',
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.06em',
+    textTransform: 'uppercase',
+    color: colors.dim,
+  },
+  redoCount: {
+    fontSize: font.sizeXs,
+    fontWeight: font.weightBold,
+    color: colors.line,
+    fontVariantNumeric: 'tabular-nums',
+  },
+  redoList: {
+    margin: 0,
+    padding: 0,
+    listStyle: 'none',
+  },
+  redoRow: {
+    display: 'grid',
+    gridTemplateColumns: '64px minmax(0, 1fr)',
+    alignItems: 'start',
+    columnGap: space.md,
+    paddingBlock: space.md,
+    paddingInline: space.lg,
+    fontSize: font.sizeSm,
+    lineHeight: 1.5,
+  },
+  redoRowDivider: {
+    borderTopWidth: shape.borderWidth,
+    borderTopStyle: 'solid',
+    borderTopColor: colors.rule,
+  },
+  redoRowDone: {
+    color: colors.dim,
+  },
+  redoRowNow: {
+    backgroundColor: colors.ground,
+  },
+  redoRowBody: {
+    display: 'grid',
+    rowGap: '4px',
+    minWidth: 0,
+  },
+  redoRowTop: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  redoStepGroup: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: space.sm,
+    minWidth: 0,
+  },
+  redoStepNum: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: font.mono,
+    fontSize: '11.5px',
+    fontWeight: font.weightHeavy,
+    lineHeight: 1,
+    height: '19px',
+    minWidth: '30px',
+    color: colors.dim,
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: '4px',
+    paddingInline: '5px',
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  },
+  redoPillNow: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '60px',
+    height: '20px',
+    borderRadius: '4px',
+    backgroundColor: colors.accentSoft,
+    color: colors.accent,
+    fontSize: '11px',
+    fontWeight: font.weightHeavy,
+    letterSpacing: '0.05em',
+    textTransform: 'uppercase',
+  },
+  redoPillDone: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '60px',
+    height: '20px',
+    borderRadius: '4px',
+    backgroundColor: colors.surfaceBand,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.rule,
+    color: colors.dim,
+    fontSize: '11px',
+    fontWeight: font.weightBold,
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+  },
+  redoStep: {
+    fontWeight: font.weightHeavy,
+    color: colors.line,
+  },
+  redoStepDone: {
+    fontWeight: font.weightBold,
+    color: colors.dim,
+  },
+  redoMeta: {
+    fontSize: font.sizeXs,
+    fontWeight: font.weightMedium,
+    color: colors.dim,
+    whiteSpace: 'nowrap',
+  },
+  redoWhy: {
+    margin: 0,
+    fontSize: font.sizeSm,
+    color: colors.line,
+    lineHeight: 1.5,
+  },
+})
+
 /** Each stop and take-over of the work item (issue #54): who held it, as it changed. */
 function ItemHolding({ holding }: { holding: Page['holding'] }) {
   if (holding.length === 0) return null
   const at = (step: string | null) => (step ? ` at ${step}` : '')
   return (
-    <ul data-testid="item-holding" style={{ margin: 0, paddingInlineStart: '18px', fontSize: '13px', lineHeight: 1.6 }}>
+    <ul data-testid="item-holding" {...stylex.props(styles.holdingList)}>
       {holding.map((entry) => (
         <li key={`${entry.at}-${entry.kind}`}>
           {dayAndTime(entry.at)}:{' '}
@@ -72,28 +241,71 @@ function ItemHolding({ holding }: { holding: Page['holding'] }) {
 const ASKED_BY: Record<string, string> = { agent: 'Agent', drillmaster: "Drillmaster's gate", owner: 'your gate' }
 
 /** The redo queue of the work item (round 33): which steps, who asked, why, and which are left. */
-function RedoBandView({ band, version }: { band: NonNullable<Page['redo']>; version: string }) {
+function RedoBandView({ band, stages }: { band: NonNullable<Page['redo']>; stages: Page['stages'] }) {
+  const totalRows = band.done.length + band.left.length
+  const findStepNum = (entry: { step: string | null; name: string }) => {
+    for (const stage of stages) {
+      for (const step of stage.steps) {
+        if (step.name === entry.name && (!entry.step || entry.step.startsWith(stage.name) || entry.step.startsWith(`"${stage.name}"`))) {
+          return `${stage.n}.${step.n}`
+        }
+      }
+    }
+    return null
+  }
   return (
-    <section
-      data-testid="redo-band"
-      aria-label="redo queue"
-      style={{ border: '1px solid var(--rule, #d6d3cd)', borderRadius: '8px', padding: '10px 14px', margin: '4px 0 12px', fontSize: '13px', lineHeight: 1.6 }}
-    >
-      <div style={{ fontWeight: 700 }}>
-        Redo on workflow {version}: {band.left.length} {band.left.length === 1 ? 'step' : 'steps'} left
-      </div>
-      <ul style={{ margin: 0, paddingInlineStart: '18px' }}>
-        {band.done.map((done) => (
-          <li key={`done-${done.at}`} data-testid="redo-done">
-            step {done.step ?? done.name}: redone {dayAndTime(done.at)}
-          </li>
-        ))}
-        {band.left.map((left) => (
-          <li key={`left-${left.step}`} data-testid="redo-left">
-            {left.now ? <strong>now </strong> : null}step {left.step} ({left.gate} gate), asked by {ASKED_BY[left.by] ?? left.by}: {left.why}
-          </li>
-        ))}
-      </ul>
+    <section data-testid="redo-band" aria-label="redo queue" {...stylex.props(styles.redoCard)}>
+      <header {...stylex.props(styles.redoHead)}>
+        <h3 {...stylex.props(styles.redoTitle)}>Redo queue</h3>
+        <span {...stylex.props(styles.redoCount)}>
+          {band.left.length} {band.left.length === 1 ? 'step' : 'steps'} left
+        </span>
+      </header>
+      {totalRows > 0 && (
+        <ul {...stylex.props(styles.redoList)}>
+          {band.done.map((done, idx) => {
+            const num = findStepNum(done)
+            return (
+              <li key={`done-${done.at}`} data-testid="redo-done" {...stylex.props(styles.redoRow, styles.redoRowDone, idx > 0 && styles.redoRowDivider)}>
+                <span {...stylex.props(styles.redoPillDone)}>done</span>
+                <div {...stylex.props(styles.redoRowBody)}>
+                  <div {...stylex.props(styles.redoRowTop)}>
+                    <span {...stylex.props(styles.redoStepGroup)}>
+                      {num && <span {...stylex.props(styles.redoStepNum)}>{num}</span>}
+                      <span {...stylex.props(styles.redoStepDone)}>{done.name}</span>
+                    </span>
+                    <span {...stylex.props(styles.redoMeta)}>redone {dayAndTime(done.at)}</span>
+                  </div>
+                </div>
+              </li>
+            )
+          })}
+          {band.left.map((left, idx) => {
+            const num = findStepNum(left)
+            return (
+              <li
+                key={`left-${left.step}`}
+                data-testid="redo-left"
+                {...stylex.props(styles.redoRow, left.now && styles.redoRowNow, (band.done.length > 0 || idx > 0) && styles.redoRowDivider)}
+              >
+                <span {...stylex.props(left.now ? styles.redoPillNow : styles.redoPillDone)}>{left.now ? 'now' : 'next'}</span>
+                <div {...stylex.props(styles.redoRowBody)}>
+                  <div {...stylex.props(styles.redoRowTop)}>
+                    <span {...stylex.props(styles.redoStepGroup)}>
+                      {num && <span {...stylex.props(styles.redoStepNum)}>{num}</span>}
+                      <span {...stylex.props(styles.redoStep)}>{left.name}</span>
+                    </span>
+                    <span {...stylex.props(styles.redoMeta)}>
+                      {left.gate} gate · asked by {ASKED_BY[left.by] ?? left.by}
+                    </span>
+                  </div>
+                  <p {...stylex.props(styles.redoWhy)}>{left.why}</p>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </section>
   )
 }
@@ -157,7 +369,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
     })
 
   const page = loaded.status === 'ready' ? loaded.data : null
-  const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data.staged) : null
+  const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data) : null
   return (
     <RefLinks.Provider value={refHrefOf(projectId, at, loadedWorkflow.status === 'ready' ? loadedWorkflow.data : null)}>
     <Shell
@@ -187,7 +399,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
               notes={<ItemHolding holding={loadedPage.holding} />}
               description={loadedPage.description}
             />
-            {loadedPage.redo && <RedoBandView band={loadedPage.redo} version={loadedPage.workflow_version} />}
+            {loadedPage.redo && <RedoBandView band={loadedPage.redo} stages={loadedPage.stages} />}
             {timelineOpen && <WorkItemTimelineModal projectId={projectId} page={loadedPage} at={at} onClose={() => setTimelineOpen(false)} />}
             <ItemMeasuresCard page={loadedPage} />
             <Route

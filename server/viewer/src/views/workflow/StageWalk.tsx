@@ -2,9 +2,9 @@ import * as stylex from '@stylexjs/stylex'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ShownMeasure, WorkflowPageStage, WorkflowPageStep } from '../../types'
-import { ConditionTags, type ConditionToken } from '../../ui/LabelTag'
+import { ConditionTags, conditionTokensOf, type ConditionToken } from '../../ui/LabelTag'
 import { stopKindOf, type MeasurePill, type StopKind } from '../../ui/workflow/marks'
-import { hashCondition, hashLabel } from '../labelWords'
+import { hashCondition } from '../labelWords'
 import { describeItems, pillsOf, type OpenItems } from './describe'
 import { GateStop, TrackRail, trackSpecsOf } from './StepProcess'
 
@@ -17,70 +17,7 @@ const STOP_TIPS: Record<StopKind, string> = {
   review: 'Drillmaster reviews it',
 }
 
-export type { ConditionToken }
-
-/** Format a step's `if` condition into compact pill tokens (`#bug`, `≠ #bug`, `#feature`, `#user_visible`). */
-export function conditionTokensOf(
-  step: { alternative?: { input: string; value: string } | null; if?: string | null; when?: string | null },
-  isBranch: boolean,
-): ConditionToken[] {
-  if (isBranch && step.alternative) {
-    const val = step.alternative.value.trim()
-    const neg = /^not\s+([A-Za-z0-9_-]+)$/.exec(val)
-    if (neg) return [{ kind: 'pill', label: `≠ ${hashLabel(neg[1]!)}`, negated: true }]
-    return [{ kind: 'pill', label: hashCondition(val) }]
-  }
-  const raw = step.if?.trim() || step.when?.trim()
-  if (!raw) return []
-
-  const formatAtom = (atom: string): ConditionToken[] => {
-    const clean = atom.trim().replace(/^\(+|\)+$/g, '').trim()
-    const cmp = /^([A-Za-z0-9_]+)\s*(==|!=)\s*['"]([^'"]+)['"]$/.exec(clean)
-    if (cmp) {
-      const [, input, op, value] = cmp
-      if (value === 'yes' || value === 'true') {
-        const negated = op === '!='
-        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
-      }
-      if (value === 'no' || value === 'false') {
-        const negated = op === '=='
-        return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(input!)}` : hashLabel(input!), negated }]
-      }
-      const negated = op === '!='
-      return [{ kind: 'pill', label: negated ? `≠ ${hashLabel(value!)}` : hashLabel(value!), negated }]
-    }
-    const inMatch = /^([A-Za-z0-9_]+)\s+(not\s+)?in\s*\[([^\]]+)\]$/.exec(clean)
-    if (inMatch) {
-      const negated = Boolean(inMatch[2])
-      const vals = inMatch[3]!
-        .split(',')
-        .map((v) => v.trim().replace(/^['"]|['"]$/g, ''))
-        .filter(Boolean)
-      return vals.flatMap((v, idx): ConditionToken[] =>
-        idx === 0
-          ? [{ kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }]
-          : [{ kind: 'join', label: 'or' }, { kind: 'pill', label: negated ? `≠ ${hashLabel(v)}` : hashLabel(v), negated }],
-      )
-    }
-    const notMatch = /^not\s+([A-Za-z0-9_-]+)$/.exec(clean)
-    if (notMatch) {
-      return [{ kind: 'pill', label: `≠ ${hashLabel(notMatch[1]!)}`, negated: true }]
-    }
-    return [{ kind: 'pill', label: hashCondition(clean) }]
-  }
-
-  const orParts = raw.split(/\s*(?:\|\||\bor\b)\s*/)
-  const tokens: ConditionToken[] = []
-  orParts.forEach((orPart, orIdx) => {
-    if (orIdx > 0) tokens.push({ kind: 'join', label: 'or' })
-    const andParts = orPart.split(/\s*(?:&&|\band\b)\s*/)
-    andParts.forEach((andPart, andIdx) => {
-      if (andIdx > 0) tokens.push({ kind: 'join', label: '&' })
-      tokens.push(...formatAtom(andPart))
-    })
-  })
-  return tokens
-}
+export { conditionTokensOf, type ConditionToken }
 
 const styles = stylex.create({
   list: {

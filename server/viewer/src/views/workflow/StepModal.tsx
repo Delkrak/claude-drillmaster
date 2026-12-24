@@ -2,8 +2,8 @@ import * as stylex from '@stylexjs/stylex'
 import { useEffect } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ShownMeasure, StepProcess, WorkItemPageStep } from '../../types'
-import { ConditionTags, tokenizeConditionString } from '../../ui/LabelTag'
-import { hashCondition, readsLabelsTip } from '../labelWords'
+import { ConditionTags, conditionTokensOf } from '../../ui/LabelTag'
+import { readsLabelsTip } from '../labelWords'
 import { StepRunSection } from '../item/StepDetail'
 import { Facts, GateStop, StepSpecBody, stopKindOf } from './StepProcess'
 
@@ -112,6 +112,20 @@ const styles = stylex.create({
     alignItems: 'center',
     gap: space.sm,
   },
+  stepNum: {
+    fontFamily: font.mono,
+    fontSize: font.sizeXs,
+    fontWeight: font.weightHeavy,
+    color: colors.dim,
+    backgroundColor: colors.surface,
+    borderWidth: shape.borderWidth,
+    borderStyle: 'solid',
+    borderColor: colors.panelRule,
+    borderRadius: '4px',
+    paddingInline: '6px',
+    paddingBlock: '1px',
+    fontVariantNumeric: 'tabular-nums',
+  },
   title: {
     margin: 0,
     fontSize: '18px',
@@ -218,11 +232,11 @@ export function StepModal({
 
   const resolvedProcess = process ?? step.process
   const kind = stopKindOf(step.gate, resolvedProcess?.when ?? step.when)
-  const conditionLabel = step.alternative
-    ? hashCondition(step.alternative.value, resolvedProcess?.labels)
-    : step.when
-      ? `if ${hashCondition(step.when, resolvedProcess?.labels)}`
-      : null
+  const conditionTokens = conditionTokensOf(
+    { alternative: step.alternative, when: step.when, labels: resolvedProcess?.labels },
+    Boolean(step.alternative),
+  )
+  const coveredCondition = step.alternative?.value ?? step.when ?? null
   const conditionTip = resolvedProcess?.labels.length ? readsLabelsTip(resolvedProcess.labels) : undefined
 
   return (
@@ -239,7 +253,7 @@ export function StepModal({
           <div {...stylex.props(styles.headTop)}>
             <p {...stylex.props(styles.eyebrow)}>
               {workItem ? `${workItem.issue} · ` : ''}
-              {stage.name}
+              {String(stage.n).padStart(2, '0')} · {stage.name}
             </p>
             {prev ? (
               <button
@@ -264,12 +278,15 @@ export function StepModal({
           </div>
           <div {...stylex.props(styles.titleRow)}>
             <GateStop kind={kind} size={18} />
+            <span aria-hidden {...stylex.props(styles.stepNum)}>
+              {stage.n}.{step.n}
+            </span>
             <h2 {...stylex.props(styles.title)}>{step.name}</h2>
-            {conditionLabel && <ConditionTags tokens={tokenizeConditionString(conditionLabel)} tip={conditionTip} size="md" />}
+            {conditionTokens.length > 0 && <ConditionTags tokens={conditionTokens} tip={conditionTip} size="md" />}
           </div>
           {resolvedProcess && (
             <div {...stylex.props(styles.metaRow)}>
-              <Facts process={resolvedProcess} before={null} coveredCondition={conditionLabel} />
+              <Facts process={resolvedProcess} before={null} coveredCondition={coveredCondition} />
             </div>
           )}
         </header>
