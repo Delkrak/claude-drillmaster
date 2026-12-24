@@ -935,7 +935,7 @@ export function PoliciesPage({ projectId, at, policy }: { projectId: string; at:
   const loaded = usePolled(() => api.workflowPage(projectId, at), `policies:${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const page = loaded.status === 'ready' ? loaded.data : null
   const version = page?.workflow_version
-  const staged = page ? stagedIndicatorOf(page.staged) : null
+  const staged = page ? stagedIndicatorOf(page) : null
   return (
     <RefLinks.Provider value={refHrefOf(projectId, at, loaded.status === 'ready' ? loaded.data : null)}>
     <Shell

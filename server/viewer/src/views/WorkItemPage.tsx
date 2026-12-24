@@ -369,7 +369,7 @@ export function WorkItemPage({ projectId, workItemId, at }: { projectId: string;
     })
 
   const page = loaded.status === 'ready' ? loaded.data : null
-  const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data.staged) : null
+  const staged = loadedWorkflow.status === 'ready' ? stagedIndicatorOf(loadedWorkflow.data) : null
   return (
     <RefLinks.Provider value={refHrefOf(projectId, at, loadedWorkflow.status === 'ready' ? loadedWorkflow.data : null)}>
     <Shell

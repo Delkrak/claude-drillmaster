@@ -141,7 +141,7 @@ const styles = stylex.create({
 export function SettingsPage({ projectId, at }: { projectId: string; at: string | null }) {
   const loaded = usePolled(() => api.workflowPage(projectId, at), `settings:${projectId}@${at ?? 'now'}`, at ? null : undefined, projectId)
   const version = loaded.status === 'ready' ? loaded.data.workflow_version : undefined
-  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data.staged) : null
+  const staged = loaded.status === 'ready' ? stagedIndicatorOf(loaded.data) : null
 
   return (
     <Shell title="Settings" version={version} aside={<ProjectNav projectId={projectId} at={at} version={version} nowHref={href.settings(projectId)} currentPage="settings" staged={staged} />}>
