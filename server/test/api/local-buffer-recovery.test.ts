@@ -89,8 +89,6 @@ describe('the local events.jsonl keeps only what the remote lacks (issue #68)', 
     const handIn = await broken.callTool(w.work, 'work_item_report', { token: item.agent_token, kind: 'assumption', text: 'a', artifacts: ['shot.png'] })
     expect(textOf(handIn)).toMatch(/stores nothing until it can/)
     expect(existsSync(path.join(w.projectDir(), 'artifacts'))).toBe(false)
-    await broken.hook(w.work, 'UserPromptSubmit', { session_id: 's2', prompt: '/drillmaster:upgrade' })
-    await expect(broken.movePin(w.work)).rejects.toThrow(/stores nothing until it can.*Nothing moved/)
     const setupAgain = await broken.callTool(w.work, 'workflow_setup', { objective: 'x', measures: OBJECTIVE.measures, drillmaster_repository: w.remote, folder: 'shop' })
     expect(textOf(setupAgain)).toMatch(/stores nothing until it can/)
 

@@ -33,6 +33,11 @@ export async function readProjectServerInfo(projectKeyOfServer: string, env: Nod
 
 export { VERSION } from './version.js'
 export { oldPluginRuns } from './oldPlugin.js'
+export { keepHookWaiting } from './adapters/waitingHooks.js'
+export { buildOf, ownBuild } from './builds.js'
+export { localPin } from './localPin.js'
+export { noteOwnerCommand } from './ownerCommand.js'
+export { upgradeEnded } from './upgradeMark.js'
 
 /** The project's server and the Drillmaster version it runs, when the one its daemon.json names still runs and serves that project. */
 export async function runningProjectServerOf(projectKeyOfServer: string, env: NodeJS.ProcessEnv = process.env) {

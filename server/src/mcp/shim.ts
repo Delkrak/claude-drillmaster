@@ -3,14 +3,28 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { defaultFolderOf } from '../adapters/projects.js'
 import { NOT_A_PROJECT, refusalOfOldCall, TOOLS, type ToolDefinition, type ToolResult } from '../app.js'
+import { ownBuild } from '../builds.js'
 import { requestJson } from '../client.js'
 import { projectToServe } from '../projectLocator.js'
-import { findOrStartProjectServer } from '../projectServer.js'
-import { upgradeInSession, UPGRADE_TOOL } from '../upgrade.js'
+import { CannotServeProject, findOrStartProjectServer } from '../projectServer.js'
+import { localPin } from '../localPin.js'
+import { buildForSession, projectsRootOf } from '../sessionBuild.js'
+import { isUpgrading } from '../upgradeMark.js'
+import { NOT_SENT } from './bridge.js'
 import { VERSION } from '../version.js'
 import { openViewer, systemBrowserOf, VIEWER_OPEN_ARGUMENTS, VIEWER_OPEN_TOOL } from '../viewer.js'
 
+/** Claude Code gives up on a list of tools that takes too long, and the session then has none. */
+const LIST_WITHIN_MS = 20_000
+
 const errorResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }], isError: true })
+
+/**
+ * Whether a failed call certainly reached no server, so the session's bridge may make it again (round
+ * 36, D3): its port refused it, or this build no longer serves the project because the pin moved.
+ */
+const reachedNoServer = (error: unknown, projectKey: string, env: NodeJS.ProcessEnv) =>
+  (error as { cause?: { code?: string } }).cause?.code === 'ECONNREFUSED' || (error instanceof CannotServeProject && (localPin(projectsRootOf(env), projectKey) ?? VERSION) !== VERSION)
 
 /** The Drillmaster repository a setup call names, so its project can be served before .drillmaster exists. */
 function setupPlaceOf(projectDir: string, toolName: string, toolArgs: Record<string, unknown>) {
@@ -19,8 +33,9 @@ function setupPlaceOf(projectDir: string, toolName: string, toolArgs: Record<str
 }
 
 /**
- * Claude Code's MCP server for one work folder. It forwards to the server of the folder's project,
- * which runs at the version the project pins; in a folder that isn't a project yet, only setup works.
+ * This build's MCP program for one work folder, behind the session's bridge (see bridge.ts), which adds
+ * the upgrade tool. It forwards to the server of the folder's project, which runs at the version the
+ * project pins; in a folder that isn't a project yet, only setup works.
  */
 export async function runShim(env: NodeJS.ProcessEnv = process.env) {
   const projectDir = env.CLAUDE_PROJECT_DIR ?? process.cwd()
@@ -50,31 +65,25 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
     }
   }
 
-  /** Answered here too: it moves the pin whatever version runs, and says what stands in the way. */
-  const upgrade = async (): Promise<CallToolResult> => {
-    const { text, isError } = await upgradeInSession(projectDir, env, serverUrlOf)
-    const project = projectToServe(projectDir)
-    if (project) serverUrlByProject.delete(project.key)
-    return { content: [{ type: 'text', text }], ...(isError ? { isError } : {}) }
-  }
-
   mcp.setRequestHandler(ListToolsRequestSchema, async () => {
-    const ownTools = [VIEWER_OPEN_TOOL, UPGRADE_TOOL]
     const project = projectToServe(projectDir)
-    if (!project) return { tools: [...TOOLS, ...ownTools] }
-    try {
-      const { tools } = await requestJson<{ tools: ToolDefinition[] }>(await serverUrlOf(project), 'GET', '/tools')
-      return { tools: [...tools, ...ownTools] }
-    } catch {
-      // No server can serve the project (its pin, say): the tools are still listed, each says why
-      // when called, and the upgrade tool can run.
-      return { tools: [...TOOLS, ...ownTools] }
-    }
+    const ownTools = { tools: [...TOOLS, VIEWER_OPEN_TOOL] }
+    // The start of a server waits for an upgrade, minutes long.
+    if (!project || isUpgrading(projectsRootOf(env), project.key)) return ownTools
+    // It stands in for the pinned build, which did not start in this session: that one's server is for the other sessions.
+    if ((await buildForSession(project, env)).root !== ownBuild().root) return ownTools
+    // When no server can serve the project (its pin, say), the tools are still listed, and each says why when called.
+    const fromServer = serverUrlOf(project)
+      .then((url) => requestJson<{ tools: ToolDefinition[] }>(url, 'GET', '/tools'))
+      .then(({ tools }) => ({ tools: [...tools, VIEWER_OPEN_TOOL] }))
+      .catch(() => ownTools)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<typeof ownTools>((resolve) => (timer = setTimeout(() => resolve(ownTools), LIST_WITHIN_MS)))
+    return Promise.race([fromServer, late]).finally(() => clearTimeout(timer))
   })
 
   mcp.setRequestHandler(CallToolRequestSchema, async (request): Promise<CallToolResult> => {
     if (request.params.name === VIEWER_OPEN_TOOL.name) return viewerOpen(request.params.arguments ?? {})
-    if (request.params.name === UPGRADE_TOOL.name) return upgrade()
     const toolArgs = request.params.arguments ?? {}
     const project = projectToServe(projectDir, setupPlaceOf(projectDir, request.params.name, toolArgs))
     // An old setup call names the new one, also where there is no project yet (issue #39).
@@ -92,7 +101,8 @@ export async function runShim(env: NodeJS.ProcessEnv = process.env) {
     } catch (error) {
       // The server may have stopped, for example after `drillmaster upgrade`: find or start it again on the next call.
       serverUrlByProject.delete(project.key)
-      return errorResult(`Drillmaster server error: ${error instanceof Error ? error.message : String(error)}`)
+      const result = errorResult(`Drillmaster server error: ${error instanceof Error ? error.message : String(error)}`)
+      return reachedNoServer(error, project.key, env) ? { ...result, _meta: { [NOT_SENT]: true } } : result
     }
   })
 

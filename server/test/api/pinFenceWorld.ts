@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { expect } from 'vitest'
 import type { Drillmaster } from '../../src/app.js'
@@ -21,6 +21,8 @@ export async function pinTo(w: World, version: string) {
   const scratch = path.join(w.dir, 'pin-scratch')
   await mkdir(scratch, { recursive: true })
   await pinByHand(w.remote, 'shop', version, scratch)
+  // A pin goes back only by hand, and then this machine's own file of it must go too.
+  await rm(path.join(w.projectDir(), 'pin.json'), { force: true })
 }
 export const mainOf = (w: World) => git(w.remote, 'rev-parse', 'main')
 export const session = async (w: World, app: Drillmaster, id = 's1', work = w.work) => {

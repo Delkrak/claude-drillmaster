@@ -94,6 +94,7 @@ import { workflowPageView } from './core/workflowPage.js'
 import * as work from './core/work.js'
 import { MEASURE_COLORS, parseWorkflowZero, toSemver, type WorkflowDocument } from './core/workflow.js'
 import { compareVersions } from './core/versions.js'
+import { keepLocalPin, localPin } from './localPin.js'
 import { heldBecause, isUpgradeCommand, pinNotice, refusalUnderPin, TOOLS_FOR_ANY_PIN, UPGRADE_SKILL } from './pins.js'
 import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type ProjectRef, type ReviewRequest, type ReviewResult } from './ports.js'
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
@@ -908,6 +909,10 @@ const MAX_SESSIONS_TOLD_UPGRADE_LINE = 1000
 export class Drillmaster {
   private readonly lockByProject = new Map<string, Promise<unknown>>()
   private readonly knownVersionsByProject = new Map<string, KnownVersions>()
+  /** Waiting hook events this version could not make events of (round 36, D8), until the server ends. */
+  private readonly unreadableHooksByProject = new Map<string, Set<string>>()
+  /** Waiting hook events stored whole whose file could not be removed yet, until the server ends. */
+  private readonly storedHooksByProject = new Map<string, Set<string>>()
   private readonly publishChainByProject = new Map<string, Promise<void>>()
   private readonly repositoryProblemByProject = new Map<string, string>()
   /** The pin of each project's Drillmaster repository, as last read; null when it has none. */
@@ -1012,7 +1017,11 @@ export class Drillmaster {
         if (clone) await publisher.ensureClone()
         const read = await publisher.localEvents()
         // The pin of the clone holds until a fetch brings another (round 34, D6): no call waits for a fetch to know it.
-        if (!this.pinByProject.has(project.key)) this.keepPin(project.key, read.pin ?? null)
+        // A read without the clone's lock may have found a newer one since (round 36, D2): the pin never goes back.
+        if (!this.pinByProject.has(project.key)) {
+          const known = localPin(this.options.repositories!.projectsRoot, project.key)
+          this.keepPin(project.key, read.pin && known && compareVersions(known, read.pin) > 0 ? known : (read.pin ?? null))
+        }
         const placeFile = this.placeFile(project.key)
         if (!(await readFile(placeFile).then(() => true, () => false))) await writeFile(placeFile, JSON.stringify(project.repository) + '\n')
         if (read.waitingFor.length) {
@@ -1063,11 +1072,62 @@ export class Drillmaster {
     const previousRun = this.lockByProject.get(project.key) ?? Promise.resolve()
     // Each turn of the lock starts with every open work item on the newest workflow version (round 33, D1).
     const thisRun = previousRun.then(async () => {
+      await this.storeWaitingHooks(project)
       await this.bringUpToDate(project)
       return criticalSection(project.key, project)
     })
     this.lockByProject.set(project.key, thisRun.catch(() => {}))
     return thisRun
+  }
+
+  /**
+   * Stores the hook events that found no server (round 36, D8), oldest first, each at its own time.
+   * Inside the project lock, at the start of each turn: one written late is in before the next hook or
+   * call. Each event's id comes from its file and its type, as one hook makes at most one of each type,
+   * so a file a stopped server stored half of adds only the rest. Only the server that holds the
+   * project does it: one that is stopping leaves them to the next.
+   */
+  private async storeWaitingHooks(project: ProjectRef) {
+    const files = this.ports.waitingHooks
+    const log = this.logOf(project.key)
+    if (!files || !log.loaded || this.options.mayTrim?.() === false) return
+    const unreadable = this.unreadableHooksByProject.get(project.key) ?? new Set<string>()
+    this.unreadableHooksByProject.set(project.key, unreadable)
+    const stored = this.storedHooksByProject.get(project.key) ?? new Set<string>()
+    this.storedHooksByProject.set(project.key, stored)
+    const remove = (name: string) => {
+      try {
+        files.remove(project.key, name)
+        stored.delete(name)
+      } catch {
+        // Held by another program for a moment: the next turn removes it, and stores nothing of it, as the state has moved on.
+        stored.add(name)
+      }
+    }
+    for (const { name, at, hookEvent, payload } of files.list(project.key).waiting) {
+      if (unreadable.has(name)) continue
+      if (stored.has(name)) {
+        remove(name)
+        continue
+      }
+      const { events, state } = await log.snapshot()
+      const known = new Set(events.map((event) => event.id))
+      let outcome: ReturnType<typeof handleHook>
+      try {
+        outcome = handleHook(state, hookEvent, payload as HookPayload, this.options.recordRawHookPayloads ?? false)
+      } catch {
+        // Kept for a later version, and named at session start: it must not hold up the rest.
+        unreadable.add(name)
+        continue
+      }
+      for (const [index, event] of outcome.events.entries()) {
+        const id = `ev_${name}-${event.type}`
+        if (!known.has(id)) await this.appendEvent(project, event, { id, at: new Date(Date.parse(at) + index).toISOString() })
+      }
+      remove(name)
+      const sessionId = payload.session_id
+      if (typeof sessionId === 'string' && TRANSCRIPT_READ_HOOKS.has(hookEvent)) this.runInBackground(async () => this.readTranscriptsOf(project, sessionId))
+    }
   }
 
   /**
@@ -1115,16 +1175,17 @@ export class Drillmaster {
   }
 
   /**
-   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `publish`
+   * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `at`: when
+   * it happened, for one that waited for a server; by default now. `publish`
    * false: the caller publishes once the whole call is stored, as a start does.
    */
-  private async appendEvent(project: ProjectRef, newEvent: NewEvent, options: { id?: string; publish?: boolean } = {}): Promise<DrillmasterEvent> {
+  private async appendEvent(project: ProjectRef, newEvent: NewEvent, options: { id?: string; at?: string; publish?: boolean } = {}): Promise<DrillmasterEvent> {
     const known = await this.versionsOf(project.key)
     const workItemId = 'work_item_id' in newEvent && typeof newEvent.work_item_id === 'string' ? newEvent.work_item_id : undefined
     const madeUnder = (workItemId ? known.items.get(workItemId) : undefined) ?? known.workflow
     const storedEvent = {
       id: options.id ?? this.ports.ids.next('ev'),
-      at: this.now(),
+      at: options.at ?? this.now(),
       ...(madeUnder ? { workflow_version: madeUnder } : {}),
       drillmaster_version: VERSION,
       ...(this.options.repositories ? { writer: this.options.repositories.writer } : {}),
@@ -1168,6 +1229,8 @@ export class Drillmaster {
   private keepPin(projectKey: string, pin: string | null) {
     this.pinByProject.set(projectKey, pin)
     this.pinsKeptByProject.set(projectKey, (this.pinsKeptByProject.get(projectKey) ?? 0) + 1)
+    // The sessions on this machine follow the pin by this file (round 36, D2).
+    if (pin && this.options.repositories) keepLocalPin(this.options.repositories.projectsRoot, projectKey, pin)
   }
 
   /** The pin that keeps this server from working on the project, when it is not this build's version (round 34, D6). */
@@ -1366,6 +1429,8 @@ export class Drillmaster {
     if (log.conversionProblems.length) {
       notes.push(`Drillmaster ${VERSION} could not read a part of this project's old workflow versions, and leaves it out: ${log.conversionProblems.join('; ')}. The log keeps it as it was written.`)
     }
+    const unknownHooks = (this.ports.waitingHooks?.list(project.key).unknown ?? 0) + (this.unreadableHooksByProject.get(project.key)?.size ?? 0)
+    if (unknownHooks) notes.push(`${unknownHooks} hook event${unknownHooks === 1 ? '' : 's'} on this machine ${unknownHooks === 1 ? 'waits' : 'wait'} in a form Drillmaster ${VERSION} can't read, such as one of a newer version: kept as they are, in the project's waiting-hooks folder.`)
     const kept = this.keptOnMachineByProject.get(project.key)
     if (kept) notes.push(`${kept} event${kept === 1 ? '' : 's'} that the Drillmaster repository doesn't have ${kept === 1 ? 'is' : 'are'} kept on this machine: events of other machines no longer in their files, or of work items this machine doesn't know yet.`)
     if (this.options.repositories && this.publisherFor(project)) {
@@ -1385,35 +1450,6 @@ export class Drillmaster {
    * is the upgrade command, as typed (Agent calling the skill by itself is no message of Owner's).
    * Never back. What the hold kept is published at once, and this server serves on.
    */
-  async movePin(projectDir: string) {
-    const project = this.projectOf(projectDir)
-    const publisher = this.publisherFor(project)
-    if (!publisher) throw new UserError('This project has no Drillmaster repository to pin a version in.', 409)
-    const log = this.logOf(project.key)
-    const events = await log.events()
-    // The pin never moves before a publish that can't run (issue #68).
-    if (!log.loaded) throw new UserError(`${log.notLoadedMessage()} Nothing moved.`, 503)
-    const latest = events.findLast((event) => event.type === 'work_trace' && event.hook === 'UserPromptSubmit')
-    const words = latest?.type === 'work_trace' ? wordsOfTrace(latest) : undefined
-    if (!words || !isUpgradeCommand(words)) {
-      const said = words ? `; Owner's latest message is "${words.length > 80 ? `${words.slice(0, 80)}...` : words}"` : ''
-      throw new UserError(`Drillmaster moves the pin only when Owner's latest message is the command ${UPGRADE_SKILL}${said}. Nothing moved. Ask Owner to type it (again, if Owner just did: a message can be missed).`, 403)
-    }
-    return this.inRepositoryChain(project, async () => {
-      // Never back, never below the repository's layout: the publisher's own rule for every pin. From
-      // the pin a fetch that worked shows, never from the clone as last fetched (round 30, D5e).
-      const nothingMoved = (error: unknown) => {
-        if (error instanceof RepositoryConflict) throw new UserError(`${error.message} Nothing moved. Update the plugin as the Drillmaster README says ("Upgrading").`, 409)
-        throw new UserError(`${error instanceof Error ? error.message : String(error)} Nothing moved.`, 503)
-      }
-      const from = (await publisher.checkPin(VERSION).catch(nothingMoved)) ?? null
-      if (from !== VERSION) await publisher.pushPin(VERSION).catch(nothingMoved)
-      this.keepPin(project.key, VERSION)
-      const published = await this.publishNow(project, publisher)
-      return { from, to: VERSION, moved: from !== VERSION, published }
-    })
-  }
-
   /** Fetches what other machines pushed, for every project this server has seen, every `intervalMs`. */
   syncRepositoriesEvery(intervalMs: number, onTick?: () => void) {
     const timer = setInterval(() => {

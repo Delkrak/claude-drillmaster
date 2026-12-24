@@ -42,7 +42,8 @@ describe('a server whose pin is still behind it (T6)', () => {
     expect([...new Set(await typesSince(w, updated, before))].sort()).toEqual(['session_registered', 'session_transcript', 'work_trace'])
 
     await updated.hook(w.work, 'UserPromptSubmit', { session_id: 's1', prompt: '/drillmaster:upgrade' })
-    expect(await updated.movePin(w.work)).toMatchObject({ from: OLDER, to: VERSION, moved: true, published: true })
+    await pinTo(w, VERSION)
+    await session(w, updated, 's3')
     expect((await gate(w, updated, agent_token)).isError).toBeUndefined()
     await updated.idle()
     expect([...remoteIds(w.remote)]).toEqual(expect.arrayContaining((await updated.events(w.work)).filter((event) => event.type === 'gate_verdict').map((event) => event.id)))

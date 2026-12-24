@@ -2,26 +2,31 @@ import { createRequire as __drillmasterRequire } from 'node:module'; const requi
 import {
   CannotServeProject,
   FIRST_PROJECT_SERVER_VERSION,
-  UPGRADE_SKILL,
+  buildForSession,
   cannotServeReason,
   findOrStartProjectServer,
+  newerWaitsNotice,
   nodeArgsFrom,
   ownBuildServes,
   ownCliCommand,
-  pinStanding,
   pinnedVersion,
-  refusesPinMove,
   serverCommandFor,
   stopProjectServer,
   upgradeProject
-} from "./chunk-D3BBSAFD.js";
-import "./chunk-4UQBVINC.js";
+} from "./chunk-DUO4MIOM.js";
+import {
+  UPGRADE_SKILL,
+  pinStanding,
+  refusesPinMove
+} from "./chunk-4FLGSH6Y.js";
 export {
   CannotServeProject,
   FIRST_PROJECT_SERVER_VERSION,
   UPGRADE_SKILL,
+  buildForSession,
   cannotServeReason,
   findOrStartProjectServer,
+  newerWaitsNotice,
   nodeArgsFrom,
   ownBuildServes,
   ownCliCommand,

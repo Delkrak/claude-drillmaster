@@ -39,6 +39,9 @@ them. Build for the current form only:
 - Old data that has no simple conversion becomes deprecated (`server/src/core/deprecated/README.md`).
 - The current workflow and open work items must continue to work after the upgrade.
 - A trace, token or session event may only get new fields.
+- An open session keeps the tool descriptions it started with, and works on after an upgrade. So when a
+  tool's call gets another form, the old form is answered with the new one (`refusalOfOldCall` in
+  `server/src/app.ts`), never with a bare error.
 - Only the conversions compare `drillmaster_version`.
 
 ## Building and shipping

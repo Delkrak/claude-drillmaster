@@ -9,8 +9,10 @@ import { nodeClaimPorts } from './daemon/claimPorts.js'
 import { compareVersions, SEMVER } from './core/workflow.js'
 import { repositoryOptionsFromEnv } from './env.js'
 import type { DrillmasterRepositoryPlace } from './ports.js'
+import { keepLocalPin, localPin } from './localPin.js'
+import { markWhenFree, UPGRADE_WAIT_MS, upgradeEnded } from './upgradeMark.js'
 import { drillmasterHome, projectServerInfoFile, projectToServe, readProjectServerInfo, runningProjectServerOf, type DaemonInfo, type ProjectToServe } from './projectLocator.js'
-import { pinStanding, UPGRADE_SKILL } from './pins.js'
+import { pinStanding, UPGRADE_SKILL, wayForward } from './pins.js'
 import { VERSION } from './version.js'
 
 export class CannotServeProject extends Error {}
@@ -22,13 +24,12 @@ const OWN_SERVER_EXIT_WAIT_MS = 5_000
 const STOP_TIMEOUT_MS = 10_000
 /** How long the stop request may take: a server busy under load may not answer at once. */
 const STOP_REQUEST_MS = 2_000
-/** How long `drillmaster upgrade` waits for the project's server to finish its work and exit (Q1 of round 30). */
-const UPGRADE_EXIT_WAIT_MS = 60_000
 /** How long another start may take to announce itself after the server started here exited. */
 const AFTER_EXIT_GRACE_MS = 3_000
 /** The first Drillmaster that runs one server per project, which every pin must be at least. */
 export const FIRST_PROJECT_SERVER_VERSION = '0.3.0'
 export { pinStanding, refusesPinMove, UPGRADE_SKILL } from './pins.js'
+export { buildForSession, newerWaitsNotice } from './sessionBuild.js'
 
 const majorOf = (version: string) => version.split('.')[0]
 
@@ -49,10 +50,10 @@ export function cannotServeReason(version: string) {
   }
   const standing = pinStanding(version)
   if (standing === 'newer') {
-    return `This project is pinned to Drillmaster ${version}, newer than this plugin's ${VERSION}: a session on a newer plugin moved it. Update the plugin as the Drillmaster README says ("Upgrading"), then start a new session.`
+    return `This project is pinned to Drillmaster ${version}, newer than this plugin's ${VERSION}: a session on a newer plugin moved it. ${wayForward(version)}`
   }
   if (standing === 'other major') {
-    return `This project is pinned to Drillmaster ${version}, another major version than this plugin's ${VERSION}, which can't serve it; ${UPGRADE_SKILL} can't move it either, as no server here runs to read Owner's words. Move it from a terminal: node "${ownCliCommand()}" upgrade --project <work folder>.`
+    return `This project is pinned to Drillmaster ${version}, another major version than this plugin's ${VERSION}, which can't serve it; ${UPGRADE_SKILL} doesn't move it either. Move it from a terminal: node "${ownCliCommand()}" upgrade --project <work folder>.`
   }
   return undefined
 }
@@ -72,7 +73,9 @@ export function serverCommandFor(version: string, projectKeyOfServer: string) {
  */
 export async function pinnedVersion(key: string, place: DrillmasterRepositoryPlace, env: NodeJS.ProcessEnv, { strict = false }: { strict?: boolean } = {}) {
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
-  return (await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPinWithoutLock({ strict })) ?? VERSION
+  const pin = await RepositoryPublisher.forProject(projectsRoot, key, place, writer).readPinWithoutLock({ strict })
+  if (pin) keepLocalPin(projectsRoot, key, pin)
+  return pin ?? VERSION
 }
 
 const isPathLike = (value: string) => value.startsWith('.') || path.isAbsolute(value)
@@ -111,6 +114,8 @@ export type StartCommand = (version: string, projectKeyOfServer: string) => { co
  * it can't serve (newer, or another major) is refused at once, and no older server is used for it.
  */
 export async function findOrStartProjectServer(project: ProjectToServe, env: NodeJS.ProcessEnv = process.env, startCommand: StartCommand = serverCommandFor): Promise<string> {
+  // No server starts while an upgrade runs (round 36, D6): it would hold the pin's move up, or serve an old one.
+  await upgradeEnded(path.join(drillmasterHome(env), 'projects'), project.key)
   const running = await runningProjectServerOf(project.key, env)
   if (running?.version === VERSION) return running.url
   const version = await pinnedVersion(project.key, project.place, env)
@@ -266,34 +271,81 @@ export async function stopProjectServer(projectKeyOfServer: string, env: NodeJS.
 }
 
 /**
- * Pins this build's version for the project, from the CLI. The pin is checked first, reading only
- * (never back, never below the repository's layout), so a refused pin leaves the server running.
- * Then the running server stops, and the pin is pushed only once its process has exited, so nothing
- * else writes to the project's clone; the next session or tool call starts this build. A server that
- * has not exited within `exitWithinMs` (it may be judging measures) is waited for again on the next
- * run, and nothing moves meanwhile.
+ * Pins this build's version for the project (round 36, D6): a session's upgrade runs it from the build
+ * it moves to, and Owner can from a terminal. The pin is checked first, reading only (never back,
+ * never below the repository's layout), and so is that this build can read the project's log, so a
+ * refusal leaves the server running. Then the project is marked as upgrading, each server of it is
+ * stopped and waited for, as its calls finish first, and only then the pin is pushed: nothing else
+ * writes to the project's clone. The next session or tool call starts this build. When a server has
+ * not exited within `exitWithinMs` nothing moves.
  */
-export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv = process.env, { exitWithinMs = UPGRADE_EXIT_WAIT_MS }: { exitWithinMs?: number } = {}) {
+export async function upgradeProject(projectDir: string, env: NodeJS.ProcessEnv = process.env, { exitWithinMs = UPGRADE_WAIT_MS }: { exitWithinMs?: number } = {}) {
   const project = projectToServe(projectDir)
   if (!project) throw new CannotServeProject(`${projectDir} is not a Drillmaster project: it has no .drillmaster file.`)
   const { writer, projectsRoot } = repositoryOptionsFromEnv(env)
   const publisher = RepositoryPublisher.forProject(projectsRoot, project.key, project.place, writer)
   // From the pin a fetch that worked shows, never from the clone as last fetched.
-  const from = await publisher.checkPin(VERSION).catch((error: unknown) => {
-    if (error instanceof RepositoryConflict) throw new CannotServeProject(`${error.message} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`)
-    throw new CannotServeProject(`${error instanceof Error ? error.message : String(error)} Nothing moved.`)
+  const checkedPin = () =>
+    publisher.checkPin(VERSION).catch((error: unknown) => {
+      if (error instanceof RepositoryConflict) throw new CannotServeProject(`${error.message} This plugin is ${VERSION}: update it as the Drillmaster README says ("Upgrading").`)
+      throw new CannotServeProject(`${messageOf(error)} Nothing moved.`)
+    })
+  let from = await checkedPin()
+  await checkLogReads(publisher)
+  const { unmark, waited } = await markWhenFree(projectsRoot, project.key).catch((error: unknown) => {
+    throw new CannotServeProject(`${messageOf(error)} Nothing moved.`)
   })
-  const infoFile = projectServerInfoFile(project.key, env)
-  const { stopped, exited, pid, refused } = await stopProjectServer(project.key, env, undefined, { exitWithinMs, waitForSilent: true })
-  if (refused !== undefined) throw new CannotServeProject(`The project's server (pid ${pid}, named in ${infoFile}) refused to stop: ${refused}. Nothing moved.`)
-  const notExited = (serverPid: number | undefined) =>
-    new CannotServeProject(
-      `The project's server (pid ${serverPid}, named in ${infoFile}) has not exited; it may still be finishing its work (a publish, or measures being judged). Nothing moved. Run drillmaster upgrade again in a few minutes, with no Claude Code session open in this project: a session would start another server beside it. If pid ${serverPid} is not a Drillmaster server (one that crashed leaves its daemon.json, and another program may get its pid), remove that daemon.json and run it again.`,
-    )
-  if (stopped && !exited) throw notExited(pid)
-  // A session's hook may have started another server while this one was waited for.
-  const now = await readProjectServerInfo(project.key, env)
-  if (now && now.pid !== pid && processRuns(now.pid)) throw notExited(now.pid)
-  await publisher.pushPin(VERSION)
-  return { project, from: from ?? null, version: VERSION, stopped }
+  try {
+    // Another upgrade may have moved the pin since it was read, here or to a newer version: then its new server is left alone.
+    // A pin that was this build's already is another machine's move: the old server here is still to stop.
+    if (waited || (from !== VERSION && localPin(projectsRoot, project.key) !== from)) {
+      const before = from
+      from = await checkedPin()
+      if (from === VERSION) {
+        keepLocalPin(projectsRoot, project.key, VERSION)
+        return { project, from: before ?? null, version: VERSION, stopped: false }
+      }
+    }
+    const stopped = await stopEveryServer(project.key, env, exitWithinMs)
+    await publisher.pushPin(VERSION)
+    keepLocalPin(projectsRoot, project.key, VERSION)
+    return { project, from: from ?? null, version: VERSION, stopped }
+  } finally {
+    unmark()
+  }
+}
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The pin never moves to a build that would then store nothing, as it can't read the log (issue #68). */
+async function checkLogReads(publisher: RepositoryPublisher) {
+  const unreadable = await publisher.localEvents().then(
+    ({ ownWaitingFor }) => (ownWaitingFor.length ? `this machine's own events there name ${ownWaitingFor.join(', ')}, which main doesn't have` : undefined),
+    messageOf,
+  )
+  if (unreadable) throw new CannotServeProject(`Drillmaster ${VERSION} can't read this project's clone of its Drillmaster repository: ${unreadable}. Nothing moved.`)
+}
+
+/**
+ * Stops the project's server, and any other that takes the project over meanwhile: a session of
+ * 0.31.0 does not know the mark, and starts one at its next call. True when there was one.
+ */
+async function stopEveryServer(key: string, env: NodeJS.ProcessEnv, exitWithinMs: number) {
+  const deadline = Date.now() + exitWithinMs
+  const infoFile = projectServerInfoFile(key, env)
+  let any = false
+  for (;;) {
+    const { stopped, exited, pid, refused } = await stopProjectServer(key, env, undefined, { exitWithinMs: Math.max(0, deadline - Date.now()), waitForSilent: true })
+    if (refused !== undefined) throw new CannotServeProject(`The project's server (pid ${pid}, named in ${infoFile}) refused to stop: ${refused}. Nothing moved.`)
+    any ||= stopped
+    const now = await readProjectServerInfo(key, env)
+    const another = now && now.pid !== pid && processRuns(now.pid)
+    if (!another && (exited || !stopped)) return any
+    if (Date.now() >= deadline) {
+      const running = another ? now.pid : pid
+      throw new CannotServeProject(
+        `The project's server (pid ${running}, named in ${infoFile}) has not exited; it may still be finishing its work (a gate review, a publish, or measures being judged). Nothing moved. Upgrade again in a few minutes. If pid ${running} is not a Drillmaster server (one that crashed leaves its daemon.json, and another program may get its pid), remove that daemon.json first.`,
+      )
+    }
+  }
 }

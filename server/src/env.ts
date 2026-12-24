@@ -1,3 +1,4 @@
+import { claudeProgram } from './claudeProgram.js'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -5,6 +6,7 @@ import { ClaudeReviewer } from './adapters/claudeReviewer.js'
 import { randomIds, steppingClock, systemClock } from './adapters/clocks.js'
 import { ScriptedReviewer, UnavailableReviewer } from './adapters/reviewers.js'
 import { FileArtifactStore } from './adapters/artifacts.js'
+import { NodeWaitingHooks } from './adapters/waitingHooks.js'
 import { DotDrillmasterResolver } from './adapters/projects.js'
 import { drillmasterHome } from './projectLocator.js'
 import { JsonlStore } from './adapters/stores.js'
@@ -41,12 +43,13 @@ export function portsFromEnv(env: NodeJS.ProcessEnv = process.env): Ports {
       ? ScriptedReviewer.fromFile(reviewerSetting.slice('scripted:'.length))
       : reviewerSetting === 'claude'
         ? new ClaudeReviewer({
-            command: env.DRILLMASTER_CLAUDE ?? 'claude',
+            ...claudeProgram(env),
             model: env.DRILLMASTER_REVIEW_MODEL,
             timeoutPerAttemptMs: secondsToMs(env.DRILLMASTER_REVIEW_TIMEOUT),
             attempts: env.DRILLMASTER_REVIEW_ATTEMPTS ? Number(env.DRILLMASTER_REVIEW_ATTEMPTS) : undefined,
           })
         : new UnavailableReviewer(),
     projects: new DotDrillmasterResolver(),
+    waitingHooks: new NodeWaitingHooks(path.join(drillmasterHome(env), 'projects')),
   }
 }

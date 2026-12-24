@@ -73,6 +73,21 @@ describe('hook.mjs', () => {
     expect(ms).toBeLessThan(5000)
   })
 
+  it('keeps an event that reaches no server, for the next one (round 36, D8)', async () => {
+    const place = { url: TEST_REPOSITORY, folder: 'hooks' }
+    const gone = path.join(home.dir, 'gone')
+    const folder = path.join(gone, 'projects', projectKey(place))
+    const waiting = () => readdirSync(path.join(folder, 'waiting-hooks')).map((file) => JSON.parse(readFileSync(path.join(folder, 'waiting-hooks', file), 'utf8')) as { format: number; hook_event: string; payload: { prompt: string } })
+    await runHook('UserPromptSubmit', { session_id: 'h1', prompt: 'none announced' }, { DRILLMASTER_HOME: gone })
+    // A port nothing listens on any more, as after a stop.
+    const closed = await listen(new Drillmaster(testPorts()))
+    await closed.close()
+    await writeFile(path.join(folder, 'daemon.json'), JSON.stringify({ port: closed.port, pid: 1, url: closed.url, version: VERSION }))
+    const { code, stdout } = await runHook('UserPromptSubmit', { session_id: 'h1', prompt: 'refused' }, { DRILLMASTER_HOME: gone })
+    expect({ code, stdout }).toEqual({ code: 0, stdout: '' })
+    expect(waiting().map(({ format, hook_event, payload }) => [format, hook_event, payload.prompt])).toEqual([[1, 'UserPromptSubmit', 'none announced'], [1, 'UserPromptSubmit', 'refused']])
+  })
+
   it('traces nothing in a folder without .drillmaster', async () => {
     const before = await count()
     const { code, stdout } = await runHook('SessionStart', { session_id: 'h9', source: 'startup' }, { CLAUDE_PROJECT_DIR: home.dir })

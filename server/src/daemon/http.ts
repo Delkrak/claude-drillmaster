@@ -213,10 +213,6 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
           }, body.define_measures ?? [])
           return sendJson(response, 201, { workflow, project: project.key })
         }
-        case 'POST /projects/pin': {
-          const body = await readJsonBody(request)
-          return sendJson(response, 200, await app.movePin(requireServedProjectDir(body.project)))
-        }
         case 'GET /tools':
           return sendJson(response, 200, { tools: app.tools() })
         case 'POST /tools/call': {
@@ -243,7 +239,15 @@ export interface RunningServer {
 
 export async function listen(app: Drillmaster, port = 0, servedProject?: string, stop?: StopRoute): Promise<RunningServer> {
   const streams = new Set<http.ServerResponse>()
-  const server = http.createServer(createRequestHandler(app, servedProject, streams, stop))
+  const handle = createRequestHandler(app, servedProject, streams, stop)
+  const unanswered = new Set<http.ServerResponse>()
+  let closing = false
+  const server = http.createServer((request, response) => {
+    unanswered.add(response)
+    response.on('close', () => unanswered.delete(response))
+    if (closing) response.setHeader('connection', 'close')
+    void handle(request, response)
+  })
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, '127.0.0.1', () => resolve())
@@ -256,6 +260,9 @@ export async function listen(app: Drillmaster, port = 0, servedProject?: string,
       new Promise((resolve) => {
         // Open streams would keep the server from closing: stopping the server ends them.
         for (const stream of streams) stream.end()
+        // And so would a session that calls without a pause: its connection ends with the answer it waits for.
+        closing = true
+        for (const response of unanswered) if (!response.headersSent) response.setHeader('connection', 'close')
         server.close(() => resolve())
       }),
   }
