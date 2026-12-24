@@ -661,10 +661,6 @@
   }
 }
 
-.xc26acl:not(#\#):not(#\#):not(#\#) {
-  align-content: center;
-}
-
 .x10ukxgv:not(#\#):not(#\#):not(#\#) {
   align-content: start;
 }
@@ -1324,10 +1320,6 @@
 
 .xju1xpo:not(#\#):not(#\#):not(#\#) {
   grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.x1mkdm3x:not(#\#):not(#\#):not(#\#) {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .x143vm9o:not(#\#):not(#\#):not(#\#) {
@@ -2560,14 +2552,6 @@
 
 .x1ba4aug:not(#\#):not(#\#):not(#\#):not(#\#) {
   min-height: 40px;
-}
-
-.x1gg8mnh:not(#\#):not(#\#):not(#\#):not(#\#) {
-  min-height: 44px;
-}
-
-.x3sc9yq:not(#\#):not(#\#):not(#\#):not(#\#) {
-  min-height: 46px;
 }
 
 .x1wxaq2x:not(#\#):not(#\#):not(#\#):not(#\#) {

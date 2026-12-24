@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { AfterStep, RemovedStage, RemovedStep, StepProcess } from '../../types'
 import { HighlightText } from '../../ui/HighlightText'
-import { ConditionTags, LabelTag, tokenizeConditionString } from '../../ui/LabelTag'
+import { ConditionTags, conditionTokensOf, LabelTag } from '../../ui/LabelTag'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
 import { TextDiff } from '../../ui/TextDiff'
 import { hashCondition, hashLabel, readsLabelsTip } from '../labelWords'
@@ -1901,7 +1901,7 @@ function StepRow({
               </h3>
               {trackSpec.branchLabel && (
                 <ConditionTags
-                  tokens={tokenizeConditionString(hashCondition(trackSpec.branchLabel, step.process.labels))}
+                  tokens={conditionTokensOf({ when: trackSpec.branchLabel, labels: step.process.labels }, false)}
                   tip={step.process.labels.length ? readsLabelsTip(step.process.labels) : undefined}
                   highlight={highlight}
                   size="md"

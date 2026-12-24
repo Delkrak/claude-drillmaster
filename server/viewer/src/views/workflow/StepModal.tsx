@@ -2,8 +2,8 @@ import * as stylex from '@stylexjs/stylex'
 import { useEffect } from 'react'
 import { colors, font, shape, space } from '../../styles/tokens.stylex'
 import type { ShownMeasure, StepProcess, WorkItemPageStep } from '../../types'
-import { ConditionTags, tokenizeConditionString } from '../../ui/LabelTag'
-import { hashCondition, readsLabelsTip } from '../labelWords'
+import { ConditionTags, conditionTokensOf } from '../../ui/LabelTag'
+import { readsLabelsTip } from '../labelWords'
 import { StepRunSection } from '../item/StepDetail'
 import { Facts, GateStop, StepSpecBody, stopKindOf } from './StepProcess'
 
@@ -232,11 +232,11 @@ export function StepModal({
 
   const resolvedProcess = process ?? step.process
   const kind = stopKindOf(step.gate, resolvedProcess?.when ?? step.when)
-  const conditionLabel = step.alternative
-    ? hashCondition(step.alternative.value, resolvedProcess?.labels)
-    : step.when
-      ? `if ${hashCondition(step.when, resolvedProcess?.labels)}`
-      : null
+  const conditionTokens = conditionTokensOf(
+    { alternative: step.alternative, when: step.when, labels: resolvedProcess?.labels },
+    Boolean(step.alternative),
+  )
+  const coveredCondition = step.alternative?.value ?? step.when ?? null
   const conditionTip = resolvedProcess?.labels.length ? readsLabelsTip(resolvedProcess.labels) : undefined
 
   return (
@@ -282,11 +282,11 @@ export function StepModal({
               {stage.n}.{step.n}
             </span>
             <h2 {...stylex.props(styles.title)}>{step.name}</h2>
-            {conditionLabel && <ConditionTags tokens={tokenizeConditionString(conditionLabel)} tip={conditionTip} size="md" />}
+            {conditionTokens.length > 0 && <ConditionTags tokens={conditionTokens} tip={conditionTip} size="md" />}
           </div>
           {resolvedProcess && (
             <div {...stylex.props(styles.metaRow)}>
-              <Facts process={resolvedProcess} before={null} coveredCondition={conditionLabel} />
+              <Facts process={resolvedProcess} before={null} coveredCondition={coveredCondition} />
             </div>
           )}
         </header>
