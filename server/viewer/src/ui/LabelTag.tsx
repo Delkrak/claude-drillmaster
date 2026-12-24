@@ -200,7 +200,7 @@ export function conditionTokensOf(
   return tokens
 }
 
-/** A condition group of one or more `#label` tags joined by readable `or` / `&` inside one soft-tinted bubble. */
+/** A condition group of one or more `#label` tags prefixed with muted `if` and joined by `or` / `&` inside one soft-tinted bubble. */
 export function ConditionTags({
   tokens,
   tip,
@@ -223,6 +223,7 @@ export function ConditionTags({
       tabIndex={tip ? 0 : undefined}
       {...stylex.props(styles.groupBubble, Boolean(tip) && styles.tipTarget)}
     >
+      <span {...stylex.props(styles.join)}>if</span>
       {tokens.map((token, idx) =>
         token.kind === 'join' ? (
           <span key={idx} {...stylex.props(styles.join)}>
