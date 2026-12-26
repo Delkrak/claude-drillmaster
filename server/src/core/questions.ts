@@ -375,6 +375,8 @@ export interface ChatDecision {
   /** For a staged edit: where the quote starts in Owner's line, and Owner's lines read for it, which it uses up. */
   quote_at?: number
   words_used?: string[]
+  /** For a staged edit: the number by which Owner's line named the change (round 37). */
+  quote_number?: number
   /** For an Owner gate that Owner rejected: the earlier steps Owner named to do again (round 33, D11). */
   redo?: string[]
 }
@@ -524,6 +526,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
                 key: question.edit,
                 ...(chat.quote_at !== undefined ? { quote_at: chat.quote_at } : {}),
                 ...(chat.words_used ? { words_used: chat.words_used } : {}),
+                ...(chat.quote_number !== undefined ? { quote_number: chat.quote_number } : {}),
               },
             ],
             lines: [

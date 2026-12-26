@@ -149,6 +149,8 @@ export interface ChangeStaged extends StagingEvent {
   quote?: string
   /** Where the quote starts in Owner's line. */
   quote_at?: number
+  /** Since 0.33.0: the number by which Owner's line named the change (round 37); that line's number is used up. */
+  quote_number?: number
   /** The edit's key, as its question names it. */
   key?: string
   /** Owner's lines read for the edit, which it used up: Owner's yes there counts for no other edit. */
@@ -811,8 +813,8 @@ export interface PostMortemWritten extends EventEnvelope {
  */
 export interface OwnerWordsJudged extends EventEnvelope {
   type: 'owner_words_judged'
-  /** undecided_why: why Drillmaster read Owner's words and left the question waiting. */
-  judged: { question: string; last_words: string; undecided_why?: string }[]
+  /** undecided_why: why Drillmaster read Owner's words and left the question waiting. staged (since 0.33.0): the reading staged this edit, so the same edit asked for again is read again. */
+  judged: { question: string; last_words: string; staged?: true; undecided_why?: string }[]
   error?: string
 }
 
