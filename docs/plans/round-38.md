@@ -197,7 +197,7 @@ all 10 `add` calls together 116,351.
 - 🟩 **B3.** The answers in `app.ts` (D1 to D6), API tests first.
 - 🟩 **B4.** `version: "staged"` (D7), API tests first.
 - 🟩 **B5.** Descriptions, skills, README, `docs/plans/README.md` (D8 to D10).
-- 🟥 **B6.** Typecheck, all tests, bundle. Draft PR on #110's branch with `Closes #109`, in the stack.
+- 🟩 **B6.** Typecheck, all tests, bundle. Draft PR on #110's branch with `Closes #109`, in the stack.
   It says what this round leaves out of the issue.
 
 ## Tests
@@ -241,11 +241,11 @@ all 10 `add` calls together 116,351.
 
 ## Verification
 
-- 🟥 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and CI green. No viewer code
+- 🟩 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and CI green. No viewer code
   changes, so the viewer tests run in CI only.
 - 🟩 **V2.** The fixture of T2 measured on #110's branch and on this one: the real sizes go in this plan and
   in the PR.
-- 🟥 **V3.** A sandbox with `--seed --reviewer claude`: stage a new step, a gate change from `owner` to
+- 🟩 **V3.** A sandbox with `--seed --reviewer claude`: stage a new step, a gate change from `owner` to
   `self`, a label's new meaning and an instruction that drops a rule. Patch one, read a final text, hand
   in, approve, apply. Look at each answer, and at whether Agent tells Owner of the warnings. Then hand
   in, and ask Owner from a new session.
