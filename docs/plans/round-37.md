@@ -187,4 +187,6 @@ Tests first in each step.
 
   Done: each line gave the right result five times of five. "Take out 3 and 4 again" failed at first, so
   "again" is an empty word now.
-- 🟥 **V3.** A sandbox and a short guide for Owner. The PR stays a draft until Owner has tested it.
+- 🟩 **V3.** A sandbox and a short guide for Owner. The PR stays a draft until Owner has tested it. Done: Owner tested it on
+  2026-12-26. Four texts on one yes and "take out 3 and 4" went as planned; "yes, 1 and 3" staged only
+  idea 1, as Agent held idea 3 back itself, so two adds on one line rest on V2.
