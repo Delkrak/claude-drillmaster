@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { DrillmasterEvent, GateSubmitted, LabelsChecked, LabelsNeeded, Position, ReportedLabel, StepSkipRequested, WorkItemStarted, WorkTrace } from './events.js'
 import { sameKey, startKeyOf } from './issueKey.js'
-import { namesStepInFull, type OwnerWords } from './ownerWords.js'
+import { MAX_QUOTE_LENGTH, namesStepInFull, type OwnerWords } from './ownerWords.js'
 import type { ChatDecision, OwnerQuestion } from './questions.js'
 import { InvalidReference, positionOfRef, readable, refInVersions, resolveRef, rulesOfStep, stepName, stepRef, versionsIn, withNames } from './refs.js'
 import type { WorkItemState } from './state.js'
@@ -253,7 +253,6 @@ function earlierStepsOf(workflow: WorkflowDocument, submission: { stage: number;
 }
 
 export const OWNER_WORDS_REVIEW_KIND = 'owner_words'
-const MAX_QUOTE_LENGTH = 200
 
 /** A question waiting for Owner, and the conversation since its window opened. */
 export interface QuestionWithWords {
@@ -279,8 +278,13 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     '  asked whether to make it. Words about staging, adding or committing files or code are about git, never about the',
     '  workflow: they accept no edit. An edit Owner just did not ask for is undecided, not rejected.',
     '  A yes stages one edit. A line marked as already used staged the change it names; it accepts another edit only',
-    '  where it names that other change itself, in other words than the ones quoted for the earlier change, and you',
-    '  quote those words, word for word. A bare yes on a used line accepts nothing more: leave the edit undecided.',
+    '  where it names that other change itself: in other words than the ones quoted for the earlier change, and you',
+    '  quote those words, word for word; or by its number, when no earlier edit used that number. A line that names',
+    '  several changes by number ("stage the new texts for changes 3, 4 and 5", "changes 3 to 5") accepts one edit of',
+    '  each, also on the same words. A line under it says which number the change of the question had when Owner said it: that',
+    '  number counts, not the one in the question\'s key, which is its number now. When Owner named a change to add by its',
+    '  number in Agent\'s list ("yes, 1 and 3"), give that number as "number", also on a line that is not used.',
+    '  A bare yes on a used line accepts nothing more: leave the edit undecided.',
     '  A skip reads Owner\'s words since the work item started. A line marked as said in advance was said before the work',
     '  item reached the step. A line said in advance counts only to skip the step, and only when Owner names it by its whole',
     '  name, and by its stage too when another stage has a step of that name, and says to skip it ("skip step write the',
@@ -312,8 +316,9 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
               `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
               ...(line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : 'before any step'}, before the work item reached this step)`] : []),
               ...(question.kind === 'item_abandon' || question.kind === 'redo_gate' || question.kind === 'redo_remove' || question.kind === 'item_goto' ? [line.on_item ? '  (said in a session on this work item)' : '  (said in another session: it counts only when it shows which work item it means)'] : []),
+              ...(line.change_number === undefined ? [] : [line.change_number === null ? '  (this change was not staged yet when Owner said this)' : `  (this change was number ${line.change_number} when Owner said this)`]),
               ...(line.used
-                ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
+                ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}${used.number !== undefined ? `, for number ${used.number}` : ''}`).join('; ')})` : '  (already used: read for an earlier staged edit; a yes in it is spent)']
                 : []),
             ]
           : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`],
@@ -325,7 +330,7 @@ export function buildOwnerWordsPrompt(questions: readonly QuestionWithWords[]) {
     'Leave out of both lists a question Owner said nothing about.',
     '',
     'Answer with JSON only:',
-    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, as the question lists it>"]}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
+    '{"decided": [{"question": "<the question\'s key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner\'s words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "number": <only for a staged_edit add that Owner named by its number in Agent\'s list: that number>, "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, as the question lists it>"]}], "undecided": [{"question": "<the question\'s key>", "why": "<one sentence>"}]}',
     'At an Owner gate, when Owner rejects and asks for earlier steps to be done again, list them in redo (only steps the question lists as earlier). Leave redo out otherwise.',
   ].join('\n')
 }
@@ -362,13 +367,13 @@ function askedBy<Question extends { key: string; shown?: string }>(questions: re
   return partOf.length === 1 && questions.length === 1 ? partOf[0] : undefined
 }
 
-type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknown; quote?: unknown; redo?: unknown }
+type DecidedCandidate = { question?: unknown; decision?: unknown; event?: unknown; quote?: unknown; redo?: unknown; number?: unknown }
 
 /**
  * The decisions that name a question asked and one of Owner's lines. An answer in the older form, a list of
  * acceptances, still reads.
  */
-export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], answer: unknown): (ChatDecision & { key: string; quote_verbatim: boolean })[] {
+export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], answer: unknown): (ChatDecision & { key: string; quote_verbatim: boolean; number?: number })[] {
   const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { decided?: unknown; accepted?: unknown } | undefined
   const candidates: DecidedCandidate[] | undefined = Array.isArray(parsed?.decided)
     ? parsed.decided
@@ -388,7 +393,7 @@ export function readOwnerWordsAnswer(questions: readonly QuestionWithWords[], an
     // A redo only with an Owner gate's rejection, and only of the earlier steps it lists (round 33, D11).
     const earlier = asked.question.kind === 'owner_gate' ? (asked.question.earlier_steps ?? []) : []
     const redo = decision === 'rejected' && Array.isArray(candidate.redo) ? [...new Set(candidate.redo.filter((step): step is string => typeof step === 'string').map((step) => step.trim().replace(/^step\s+/i, '')).filter((step) => earlier.includes(step)))] : []
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...(redo.length ? { redo } : {}) }]
+    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...(Number.isInteger(candidate.number) ? { number: candidate.number as number } : {}), ...(redo.length ? { redo } : {}) }]
   })
 }
 

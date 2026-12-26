@@ -39,7 +39,7 @@ import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, 
 import type { Conversion } from './core/deprecated/index.js'
 import { upgradeEventsOf } from './core/placement.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
-import { placeOfQuote } from './core/stagingWords.js'
+import { placeOfEdit } from './core/stagingWords.js'
 import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, itemGotoQuestion, redoGateQuestion, redoRemoveQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, shownKeyOf, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, positionOfRef, refOfGuid, resolveRef, ruleNamesOf, stageRef, stepGuidAt, stepName, stepNameOf, stepRef, withNames, type Versions } from './core/refs.js'
 import * as render from './core/render.js'
@@ -80,6 +80,7 @@ import {
   workReportsOf,
   workTracesOf,
   type ProjectState,
+  changeNumberAt,
 } from './core/state.js'
 import { componentHistory } from './core/history.js'
 import * as views from './core/views.js'
@@ -524,7 +525,7 @@ export const TOOLS: ToolDefinition[] = [
       "Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says \"stage\" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.",
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       '- add {change, purpose, ops}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), and its workflow operations. Once the version applies, each open work item moves to it at once, on its step.',
-      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
+      "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes, in words or by number (\"changes 3, 4 and 5\", \"3 to 5\"), stages one edit of each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
       '- patch {n, patch: {change?, purpose?, ops?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
       '  Each change\'s operations see the workflow as the changes before it leave it. A reference that does not resolve yet can be staged; before_hand_in in the answer lists what to mend before the hand-in. An edit that makes a later change point at another stage, step or rule than before, or changes which rules its steps check, is refused, naming the changes to fix.',
       '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
@@ -2581,9 +2582,11 @@ export class Drillmaster {
    * decideFromOwnerWords, with the reading's error, if it failed. One reading stages at most one edit
    * of the staged change: another it would stage is left unread, so it is read again on words the
    * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
-   * quote names something else in that line (placeOfQuote).
+   * quote or its number names something else in that line (placeOfEdit), judged on the words as they are
+   * after the reading: another call can have used them meanwhile (round 37, D6). `unread` says why an
+   * edit was left unread.
    */
-  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; error?: string }> {
+  private async readOwnerWords(projectDir: string, isOfInterest: (question: OwnerQuestion) => boolean, extraQuestions: (state: ProjectState, events: readonly DrillmasterEvent[]) => OwnerQuestion[] = () => []): Promise<{ lines: string[]; rejected: string[]; unread?: Record<string, string>; error?: string }> {
     const questionsOf = (state: ProjectState, events: readonly DrillmasterEvent[]) => [...new Map([...pendingOwnerQuestions(state), ...extraQuestions(state, events)].map((question) => [wordsKeyOf(question), question])).values()]
     const events = await this.events(projectDir)
     const state = foldState(events)
@@ -2591,7 +2594,7 @@ export class Drillmaster {
       .filter(isOfInterest)
       .flatMap((question) => {
         const key = wordsKeyOf(question)
-        const words = ownerWordsIn(events, wordsWindowOf(state, question))
+        const words = wordsFor(state, events, question)
         const lastOwnerWords = words.findLast((line) => line.by === 'owner')
         return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, shown: shownKeyOf(state, question), question, words, lastOwnerWords: lastOwnerWords.event_id }] : []
       })
@@ -2612,7 +2615,9 @@ export class Drillmaster {
       const lines: string[] = []
       const rejected: string[] = []
       const unread = new Set<string>()
-      let stagedOne = false
+      const whyUnread: Record<string, string> = {}
+      /** The edit this reading staged: at most one. */
+      let stagedKey: string | undefined
       for (const decision of decisions) {
         const currentEvents = await this.logOf(projectId).events()
         const current = foldState(currentEvents)
@@ -2647,20 +2652,30 @@ export class Drillmaster {
         }
         let chat: ChatDecision = decision
         if (question.kind === 'staged_edit' && decision.decision === 'accepted') {
-          if (stagedOne) {
+          if (stagedKey !== undefined) {
             unread.add(decision.key)
             continue
           }
-          const words = toRead.find((read) => read.key === decision.key)!.words
-          const line = words.find((candidate) => candidate.by === 'owner' && candidate.event_id === decision.owner_words)!
-          const place = placeOfQuote(line, decision.quote, decision.quote_verbatim)
+          const read = new Set(toRead.find((asked) => asked.key === decision.key)!.words.map((line) => line.event_id))
+          const words = wordsFor(current, currentEvents, question).filter((line) => read.has(line.event_id))
+          const lineAt = words.findIndex((candidate) => candidate.by === 'owner' && candidate.event_id === decision.owner_words)
+          const line = words[lineAt]
+          if (!line) {
+            unread.add(decision.key)
+            whyUnread[decision.key] = `Owner's words ("${decision.quote}") count no more: another edit was staged on newer words of Owner's while Drillmaster read them.`
+            continue
+          }
+          const { staging } = question
+          const { quote_verbatim: verbatim, number, ...said } = decision
+          const before = words.slice(words.findLastIndex((earlier, index) => index < lineAt && earlier.by === 'owner') + 1, lineAt)
+          const place = placeOfEdit(line, before, { quote: said.quote, verbatim, ...(staging.action === 'add' ? { ...(number !== undefined ? { number } : {}) } : { numberNow: staging.n }) })
           if ('why' in place) {
             undecided[decision.key] = place.why
             continue
           }
           const usedUp = words.filter((candidate) => candidate.by === 'owner' && !candidate.used).map((candidate) => candidate.event_id)
-          chat = { ...decision, quote_at: place.at, words_used: [...new Set([...usedUp, line.event_id])] }
-          stagedOne = true
+          chat = { ...said, quote_at: place.at, words_used: [...new Set([...usedUp, line.event_id])], ...(place.number !== undefined ? { quote_number: place.number } : {}) }
+          stagedKey = decision.key
         }
         const decided = decideOwnerQuestion(current, question, chat)
         for (const newEvent of decided.events) await this.appendEvent(project, withOwnerSession(currentEvents, newEvent))
@@ -2668,8 +2683,8 @@ export class Drillmaster {
         if (decision.decision === 'rejected') rejected.push(decision.key)
       }
       const judged = toRead.filter(({ key }) => !unread.has(key))
-      if (judged.length) await this.appendEvent(project, { type: 'owner_words_judged', judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
-      return { lines, rejected, ...(error ? { error } : {}) }
+      if (judged.length) await this.appendEvent(project, { type: 'owner_words_judged', judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...(key === stagedKey ? { staged: true as const } : {}), ...(undecided[key] ? { undecided_why: undecided[key] } : {}) })), ...(error ? { error } : {}) })
+      return { lines, rejected, unread: whyUnread, ...(error ? { error } : {}) }
     })
   }
 
@@ -2944,6 +2959,7 @@ export class Drillmaster {
     const decided: string[] = []
     let saidNo = false
     let error: string | undefined
+    let unread: string | undefined
     // A reading stages one edit: when it staged another, this one is read again on what is left.
     for (let reading = 0; reading < 2; reading++) {
       // This edit, and Agent's waiting question: Owner's yes to it stages it at any workflow_stage call.
@@ -2951,6 +2967,7 @@ export class Drillmaster {
       decided.push(...read.lines)
       saidNo ||= read.rejected.includes(key)
       error = read.error
+      unread = read.unread?.[key]
       if (saidNo || !read.lines.length || stagedHere(await this.events(projectDir))) break
     }
     const events = await this.events(projectDir)
@@ -2963,7 +2980,7 @@ export class Drillmaster {
         if (now.stageAsk?.key !== editKey) await this.appendEvent(project, { type: 'stage_asked', staging: edit, key: editKey, ask: before.ask, on_version: now.staged?.base_version ?? now.workflow!.version })
       })
       const others = decided.length ? `${decided.join(' ')} ` : ''
-      const why = state.ownerWordsUndecided[key]
+      const why = unread ?? state.ownerWordsUndecided[key]
       const found = error
         ? `Drillmaster could not read Owner's words: ${error}${/[.!?]$/.test(error) ? '' : '.'}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ''} This is not Owner's answer.`
         : `Drillmaster did not find Owner asking for this change to the Drillmaster workflow, or saying yes to it.${why ? ` ${why}` : ''}`
@@ -2976,7 +2993,7 @@ export class Drillmaster {
     return {
       ...this.stagedView(events),
       decided_in_chat: decided,
-      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: ask Owner about the next. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`,
+      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: stage the next change that Owner's line named, or ask Owner about it. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`,
     }
   }
 
@@ -3643,6 +3660,14 @@ function withSubmissionsLinked(events: readonly NewEvent[], stored: () => readon
     const submitted = stored().findLast((candidate) => candidate.type === submittedType)
     return submitted ? { ...event, submitted_event: submitted.id } : event
   })
+}
+
+/** The conversation a question is read on; for a patch or a remove of a staged change, each Owner line with the change's number then (round 37, D2). */
+function wordsFor(state: ProjectState, events: readonly DrillmasterEvent[], question: OwnerQuestion): OwnerWords[] {
+  const words = ownerWordsIn(events, wordsWindowOf(state, question))
+  if (question.kind !== 'staged_edit' || question.staging.action === 'add') return words
+  const { n } = question.staging
+  return words.map((line) => (line.by === 'owner' ? { ...line, change_number: changeNumberAt(state, events, n, line.event_id) } : line))
 }
 
 /** Whether Owner's words that approved a hand-in name its number. */

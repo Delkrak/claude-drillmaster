@@ -204,6 +204,8 @@ export interface StagedState {
   began_at: string
   /** The last edit (add, amend, remove or rebase): Owner's words on dropping it count from there. */
   last_edit: { event: string; at: string }
+  /** Each change taken out, oldest first, with its number then: the changes after it moved up one (round 37, D2). */
+  removed?: { event: string; n: number }[]
   /** The latest hand-in; null before the first, and after an edit withdrew it. */
   hand_in: HandIn | null
   /** What Owner expects from the version, or what to watch (issue #66). */
@@ -430,7 +432,9 @@ function foldEvent(state: ProjectState, event: DrillmasterEvent) {
       if (!event.error) {
         for (const judged of event.judged) {
           const key = judged.question
-          state.ownerWordsJudged[key] = judged.last_words
+          // A staged edit asked for again is read again, on what Owner's words have left (round 37, D7).
+          if (judged.staged) delete state.ownerWordsJudged[key]
+          else state.ownerWordsJudged[key] = judged.last_words
           if (judged.undecided_why) state.ownerWordsUndecided[key] = judged.undecided_why
           else delete state.ownerWordsUndecided[key]
         }
@@ -843,8 +847,10 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
       const index = (event.n ?? 0) - 1
       const old = edited.changes[index]
       if (!old) return
-      if (event.edit === 'remove') edited.changes.splice(index, 1)
-      else
+      if (event.edit === 'remove') {
+        edited.changes.splice(index, 1)
+        edited.removed = [...(edited.removed ?? []), { event: event.id, n: index + 1 }]
+      } else
         edited.changes[index] = {
           ...old,
           ...(event.change !== undefined ? { change: event.change } : {}),
@@ -899,6 +905,18 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
 }
 
 /**
+ * The number that staged change `n` had when Owner said a line (round 37, D2): each change taken out
+ * after the line, at or below its number, had moved it up one. Null when it was not staged yet then.
+ */
+export function changeNumberAt(state: ProjectState, events: readonly DrillmasterEvent[], n: number, line: string): number | null {
+  const change = state.staged?.changes[n - 1]
+  const placeOf = new Map(events.map((event, index) => [event.id, index]))
+  const said = placeOf.get(line)
+  if (!change || said === undefined || (placeOf.get(change.added_by) ?? Infinity) > said) return null
+  return [...(state.staged!.removed ?? [])].reverse().reduce((number, removed) => ((placeOf.get(removed.event) ?? -1) > said && removed.n <= number ? number + 1 : number), n)
+}
+
+/**
  * A staged edit uses Owner's words up: they count from it on, and the lines read for it are read
  * again only marked, with what they staged, so a line naming more than one change stages each.
  */
@@ -910,7 +928,7 @@ function useStagingWords(state: ProjectState, event: ChangeStaged, change: strin
   }
   const used: Record<string, UsedQuote[]> = {}
   for (const line of new Set([...(event.words_used ?? []), event.owner_words])) used[line] = [...(state.stagingWordsUsed[line] ?? [])]
-  used[event.owner_words]!.push({ change, quote: event.quote ?? '', at: event.quote_at ?? -1 })
+  used[event.owner_words]!.push({ change, quote: event.quote ?? '', at: event.quote_at ?? -1, ...(event.quote_number !== undefined ? { number: event.quote_number } : {}) })
   state.stagingWordsUsed = used
 }
 

@@ -144,6 +144,21 @@ describe("Drillmaster reading Owner's words", () => {
     expect(buildOwnerWordsPrompt(read)).toContain('- w8 t Owner: "sure"\n  (already used: read for an earlier staged edit; a yes in it is spent)')
   })
 
+  it('says which number an earlier edit used, and which number the change had when Owner said the line (round 37)', () => {
+    const line = { event_id: 'w9', at: 't', by: 'owner' as const, words: 'the new texts for changes 3 and 4' }
+    const prompt = buildOwnerWordsPrompt([{ key: 'gate', question: gate!, words: [{ ...line, change_number: 4, used: [{ change: 'three', quote: 'changes 3 and 4', at: 18, number: 3 }] }] }])
+    expect(prompt).toContain('  (this change was number 4 when Owner said this)\n  (already used: it staged "three", quoting "changes 3 and 4", for number 3)')
+    expect(prompt).toContain('or by its number, when no earlier edit used that number')
+    expect(prompt).toContain('"number": <only for a staged_edit add')
+    expect(buildOwnerWordsPrompt([{ key: 'gate', question: gate!, words: [{ ...line, change_number: null }] }])).toContain('(this change was not staged yet when Owner said this)')
+  })
+
+  it("keeps the number the reader gives for an add, when it is one", () => {
+    const answer = (number: unknown) => readOwnerWordsAnswer(questions, { decided: [{ question: 'gate', decision: 'accepted', event: 'w1', quote: 'A is good to go', number }] })[0]
+    expect(answer(3)).toMatchObject({ number: 3 })
+    for (const other of ['3', null, 2.5]) expect(answer(other)).not.toHaveProperty('number')
+  })
+
   it("keeps an acceptance only when it cites Owner's words", () => {
     expect(
       readOwnerWordsAnswer(questions, {

@@ -21,7 +21,24 @@ export interface OwnerWords {
   own_words?: string
   /** In an abandon's window (issue #44): the line was said in a session on that work item. */
   on_item?: true
+  /** In a line of AskUserQuestion answers: each question with its answer, by its place in `words` (round 37). */
+  answers?: readonly OwnerSpan[]
+  /** For a patch or a remove of a staged change: its number when Owner said the line; null when it was not staged yet. */
+  change_number?: number | null
 }
+
+/** A piece of an Owner line: a question of Agent's with Owner's answer, and what in it Owner said. */
+export interface OwnerSpan {
+  at: number
+  end: number
+  question?: string
+  question_at?: { at: number; end: number }
+  /** The answer and the note, without the words around them. */
+  own: readonly { at: number; end: number }[]
+}
+
+/** The most of Owner's words a decision keeps as its quote. */
+export const MAX_QUOTE_LENGTH = 200
 
 /** A staged edit's quote in an Owner line it used: the change it staged, the words and where they start. */
 export interface UsedQuote {
@@ -29,6 +46,8 @@ export interface UsedQuote {
   quote: string
   /** Where the quote starts in the line; -1 when unknown, which blocks the whole line. */
   at: number
+  /** The number by which the line named the change, when it did (round 37): that number is used up. */
+  number?: number
 }
 
 /**
@@ -63,9 +82,41 @@ const AGENT_LINES_BEFORE_OWNER = 2
 export function wordsOfTrace(trace: WorkTrace): string | undefined {
   if (trace.hook === 'UserPromptSubmit') return trace.prompt?.trim() || undefined
   if (trace.hook === 'PostToolUse' && trace.answers?.length) {
-    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || '(no option)'}"${answer.notes ? ` with the note "${answer.notes}"` : ''}`).join('\n')
+    return trace.answers.map((answer) => piecesOfAnswer(answer).map((piece) => piece.text).join('')).join('\n')
   }
   return undefined
+}
+
+/** An answer in AskUserQuestion as a line says it, piece by piece: Agent's question, what Owner said, and the words around them. */
+function piecesOfAnswer(answer: NonNullable<WorkTrace['answers']>[number]): { text: string; by?: 'question' | 'owner' }[] {
+  return [
+    { text: 'In AskUserQuestion "' },
+    { text: answer.question, by: 'question' },
+    { text: '", Owner answered "' },
+    answer.answer ? { text: answer.answer, by: 'owner' } : { text: '(no option)' },
+    { text: '"' },
+    ...(answer.notes ? [{ text: ' with the note "' }, { text: answer.notes, by: 'owner' as const }, { text: '"' }] : []),
+  ]
+}
+
+/** Where each answer of an AskUserQuestion line stands in wordsOfTrace; undefined for any other trace. */
+export function answersOfTrace(trace: WorkTrace): OwnerSpan[] | undefined {
+  if (trace.hook !== 'PostToolUse' || !trace.answers?.length) return undefined
+  let at = 0
+  return trace.answers.map((answer) => {
+    const start = at
+    const own: { at: number; end: number }[] = []
+    let question_at: { at: number; end: number } | undefined
+    for (const piece of piecesOfAnswer(answer)) {
+      const place = { at, end: at + piece.text.length }
+      if (piece.by === 'owner') own.push(place)
+      if (piece.by === 'question') question_at = place
+      at = place.end
+    }
+    const end = at
+    at += 1 // The line break between two answers.
+    return { at: start, end, question: answer.question, ...(question_at ? { question_at } : {}), own }
+  })
 }
 
 /** Owner's own words in a trace that records Owner speaking: an AskUserQuestion answer without Agent's question. */
@@ -173,6 +224,7 @@ export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsW
       const usedHere = used[event.id]
       const index = from + offset
       const own = ownWordsOfTrace(event)
+      const answers = answersOfTrace(event)
       const line: OwnerWords = {
         event_id: event.id,
         at: event.at,
@@ -182,6 +234,7 @@ export function ownerWordsIn(events: readonly DrillmasterEvent[], window: WordsW
         ...(event.stage !== null && event.step !== null ? { at_step: stepNameOf(versions, event) } : {}),
         ...(index >= start && index < atStep ? { in_advance: true as const } : {}),
         ...(own ? { own_words: own } : {}),
+        ...(answers ? { answers } : {}),
         ...(window.since === 'event' && window.item !== undefined && event.work_item_id === window.item ? { on_item: true as const } : {}),
       }
       if (index >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), line])
