@@ -11,7 +11,8 @@ the two for hours. After this round:
 - Agent has a test for each sentence, where it writes, and wrong and right examples in the skill;
 - a hand-in with a sentence in the wrong place is **refused**, and Owner can overrule that, which stays in the
   notes of the step or rule;
-- what may not work, but is in the right place, is a **warning**, and Owner judges it.
+- what may not work, but is in the right place, is a **warning**: Owner is made aware of it,
+  and has nothing to decide.
 
 Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 
@@ -52,6 +53,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   interpretation thing, so it should result in a warning."
 - 🟥 **Q5. What does an error do?** "error refuse handin".
 - 🟥 **Q6. What if Drillmaster is wrong?** "yes, owner can overrule as always".
+- 🟧 **Q4b. What does Owner do with a warning?** "Owner should not judge a warning, he should just be aware of it."
 - 🟧 **Q7. Which sentences can be an error?** "it should look at the content of the updated step and judge
   that." So the whole step is judged as it is after the change, old sentences too.
 - 🟧 **Q8. How long does an overrule count?** Not in a hidden memory: "I don't mind the idea of having a notes
@@ -99,15 +101,16 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   | Step: "Write the specification. It must have a mock." | Step: "Write the specification, following {{rule spec "has a mock"}}." Rule: "A specification has a mock." |
   | Step: "Leave the mock out only when Owner says that it is not necessary." | Rule: "A specification has a mock, unless Owner says that it is not necessary." |
 
-  Warnings, which Owner judges:
+  Warnings, which Owner only needs to know of:
 
   | May not work | Better |
   |---|---|
   | Step *write a draft* refers to the rule "A specification has Owner's approval." | The step where Owner approves refers to it. |
   | Step: "Correct each failure. Then go back to line 1." | Step: "Repeat until a review finds no failure, at most three times. Then ask Owner." |
-- 🟥 **D4. `commit-workflow-changes`** says what to do with a refused hand-in: show Owner each error, with
+- 🟧 **D4. `commit-workflow-changes`** says what to do with a refused hand-in: show Owner each error, with
   the sentence, why, and a text that fixes it. Owner fixes it (an edit, with Owner's yes, as always) or
-  overrules it. The warnings are shown with the review.
+  overrules it. The warnings are shown with the review, for Owner to know: Agent asks
+  nothing about them, and the approval needs no answer to them.
 - 🟥 **D5. The concept skill and the README** say it in one or two sentences each, where they describe the
   hand-in and the rules of a step.
 
@@ -280,7 +283,8 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   sentences that Owner kept one by one does not refuse.
 - 🟥 **T3.** A hand-in with an error of each kind is refused, with both in one answer, no hand-in number used
   and nothing to approve. "Approve workflow x.y.z" after it approves nothing.
-- 🟥 **T4.** Warnings alone: the hand-in goes through, and they stand at the top of the review.
+- 🟧 **T4.** Warnings alone: the hand-in goes through, they stand at the top of the review, and no question to Owner is
+  about them.
 - 🟧 **T5.** `hand_in` again with nothing changed: the same refusal, and the reviewer was called once. Then one of
   two errors of the same kind in one step is overruled: the other still refuses. Then both: handed in,
   still one reviewer call, and the changes list both overrules. The same with a restarted server.
