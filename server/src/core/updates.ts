@@ -19,11 +19,11 @@ export const canonicalJson = (value: unknown): string =>
 const withoutNumber = ({ n: _n, ...rest }: { n: number } & Record<string, unknown>) => canonicalJson(rest)
 
 /**
- * A step with the labels its `if` names given by GUID, as `workflow` lists them: a label renamed, or
- * named differently in two versions as an input's option, leaves the step unchanged.
+ * A step or a stage with the labels its `if` names given by GUID, as `workflow` lists them: a label renamed, or
+ * named differently in two versions as an input's option, leaves it unchanged.
  */
-const withLabelsByGuid = (workflow: WorkflowDocument, step: WorkStep) =>
-  step.if ? { ...step, if: conditionText(mapLabels(parseCondition(step.if), (name) => workflow.labels.find((label) => label.name === name)?.guid ?? name)) } : step
+export const withLabelsByGuid = <Part extends { if?: string | undefined }>(workflow: WorkflowDocument, part: Part): Part =>
+  part.if ? { ...part, if: conditionText(mapLabels(parseCondition(part.if), (name) => workflow.labels.find((label) => label.name === name)?.guid ?? name)) } : part
 
 /** The rules a step's gate checks, by GUID and stored text: a rename changes none of them (round 35, D10). */
 const rulesBehind = (workflow: WorkflowDocument, step: WorkStep) => {

@@ -45,6 +45,22 @@ change of 5 small changes, so it is a guide only; the build measures the real an
 With 10 changes of 1,500 to 2,000 characters, today: `add` 20,628, `show` 20,334, `hand_in` 26,950, and
 all 10 `add` calls together 116,351.
 
+**The build, measured (V2).** The fixture of T2, ten changes of about 1,900 characters each, on 0.33.0
+(#110's branch) and on 0.34.0:
+
+| Call | 0.33.0 | 0.34.0 |
+|---|---|---|
+| `add`, the 1st change | 2,835 | 501 |
+| `add`, the 10th change | 22,886 | 499 |
+| all 10 `add` calls | 128,514 | 4,998 |
+| `patch` | 22,611 | 511 |
+| `remove` | 20,503 | 562 |
+| `note` | 22,240 | 68 |
+| `show` | 22,126 | 4,750 |
+| `show {n}` | not possible | 1,712 |
+| one step with `version: "staged"` | not possible | 1,980 |
+| `hand_in` | 26,717 | 5,556 |
+
 ## What Owner decided
 
 - Agent reads final texts with `version: "staged"`, in the two tools that already read the workflow.
@@ -65,7 +81,7 @@ all 10 `add` calls together 116,351.
 
 ### The answers
 
-- 🟥 **D1. `add`, `patch` and `remove` answer in short:**
+- 🟩 **D1. `add`, `patch` and `remove` answer in short:**
   - `edited`: a row `{edit, n, change, level}` for each edit staged during the call. It is a list
     because Owner's yes to Agent's waiting question can stage that edit in the same call. The rows are
     found by following the staging events of the call. `edit` is the action Agent called: `patch`, not
@@ -87,13 +103,13 @@ all 10 `add` calls together 116,351.
   - After the last change is taken out: `staged: null`, as today, with the `edited` row.
   - Not in it: the purpose, the operations, the other changes, and an empty `hand_in`.
   - A refusal stays as it is.
-- 🟥 **D2. `note`, `advice` and `rebase` answer in short too:** `version_note`, `redo_advice` or
+- 🟩 **D2. `note`, `advice` and `rebase` answer in short too:** `version_note`, `redo_advice` or
   `rebased` (the numbers of the changes whose operations were rewritten), then `after_version` and what
   D1 gives only when there. They have `edited` and
   `decided_in_chat` when the call staged the waiting question. The note says when a hand-in was
   withdrawn. A rebase with nothing to do writes no event, so a hand-in stands, and the note says that
   nothing changed.
-- 🟥 **D3. `show` gives the list:** per change `n`, its line, its purpose and its level. Then `staged_on`,
+- 🟩 **D3. `show` gives the list:** per change `n`, its line, its purpose and its level. Then `staged_on`,
   `after_version`, `level`, `version_note`, `redo_advice`, `hand_in`, and what D1 gives only when there, with
   the list of what moved. Also as today: the edits of other machines that were ignored.
   - Agent's own waiting question is there whole, with its operations: nothing else holds that edit.
@@ -104,13 +120,13 @@ all 10 `add` calls together 116,351.
   - Nothing staged: `staged: null`, with the waiting question if there is one, as today.
   - One line at the end says how to read more: `show {n}`, and `version: "staged"`. A session that was
     open before the upgrade learns it there.
-- 🟥 **D4. `show {n}` gives one change as it was staged:** `n`, its line, purpose, level and `ops`. No
+- 🟩 **D4. `show {n}` gives one change as it was staged:** `n`, its line, purpose, level and `ops`. No
   more, except `decided_in_chat` when the call decided something.
   - It reads Owner's words first, as `show` does. `n` counts after that.
   - An `n` that is not there is refused, as in `patch`.
   - When the staged changes do not apply, the level is `?`, as today, and the operations are still
     there: no edit is accepted then, so Agent drops the staged change and stages it again from them.
-- 🟥 **D5. `hand_in` answers with the hand-in first** (`n`, `version`, `review`, `decided`: the same form, which
+- 🟩 **D5. `hand_in` answers with the hand-in first** (`n`, `version`, `review`, `decided`: the same form, which
   the sandbox script and the skills read). Then the rest of D3, with Agent's waiting question as one line,
   and the note. One function makes both answers.
   - `warnings`: one line for each check or decision that the staged changes take away or alter, compared
@@ -131,16 +147,16 @@ all 10 `add` calls together 116,351.
     `gateChanges` also returns the lost rules.
   - Labels in an `if` are matched by GUID too (`withLabelsByGuid`, shared for stages), so a rename gives
     no line. A new step gives none. Without any, the key is left out.
-- 🟥 **D6. What waits for Owner (`waiting_for_owner`)** has only each question's `header` and `question`, and
+- 🟩 **D6. What waits for Owner (`waiting_for_owner`)** has only each question's `header` and `question`, and
   `still_waiting_because` when Owner's words did not decide it, in `show` and `hand_in`. Its `decides_on`
   repeats the changes, the note and the review. The reviewer that reads Owner's words still gets it,
   and so do the answers about work items.
 
 ### Reading the result
 
-- 🟥 **D7. `workflow_find` and `workflow_get` take `version: "staged"`:** the workflow as the staged changes
+- 🟩 **D7. `workflow_find` and `workflow_get` take `version: "staged"`:** the workflow as the staged changes
   leave it, in the same form as a committed version, with `staged: true` and `staged_on`.
-  - One function in `core/stage.ts` finds the workflow for a `version`, for both tools: nothing given, a
+  - One function in `core/stagedAnswers.ts` finds the workflow for a `version`, for both tools: nothing given, a
     number, or `"staged"`. `app.ts` gives what it finds to `viewWorkflow` and `findWorkflowParts`.
   - Nothing staged, or changes that do not apply: refused, and it says which. A workflow that is not
     ready for a hand-in yet, for example with a broken reference, is not refused: that is normal while
@@ -157,7 +173,7 @@ all 10 `add` calls together 116,351.
 
 ### What Agent is told
 
-- 🟥 **D8. The descriptions and the skills** say the one rule, in few words. `n` is also for `show`.
+- 🟩 **D8. The descriptions and the skills** say the one rule, in few words. `n` is also for `show`.
   - `stage-workflow-change`: Agent opens a change with `show {n}` before it patches or rebases one that
     it did not write in this session. It reads a final text with `version: "staged"` before it shows it
     to Owner, and never writes it from memory. When an edit brings a warning that Owner did not ask for,
@@ -167,67 +183,67 @@ all 10 `add` calls together 116,351.
     explains it. It shows a full text in chat when Owner asks. It always does so for a change to a label,
     the objective or a tool capture, and names a removed rule that no step used: the process page does
     not show those as changed.
-- 🟥 **D9. A session that was open before the upgrade works on.** No call gets another form: `show` and
+- 🟩 **D9. A session that was open before the upgrade works on.** No call gets another form: `show` and
   every edit are called as before, and only the answers are shorter. `n` and `version` are in the old
   input schemas already, so `show {n}` and `"staged"` pass there too.
-- 🟥 **D10. The README** says it in the tool table and in steps 13 and 14.
+- 🟩 **D10. The README** says it in the tool table and in steps 13 and 14.
 
 ## Build steps
 
-- 🟥 **B1.** Merge #110's branch. Check the plan against what it changed: the note of an edit, the
+- 🟩 **B1.** Merge #110's branch. Check the plan against what it changed: the note of an edit, the
   description, the skill, and how many edits one call can stage (D1, T3). If a decision has to change,
   ask Owner first. Version 0.34.0.
-- 🟥 **B2.** `warnings` in `core/stage.ts`, unit tests first (D5).
-- 🟥 **B3.** The answers in `app.ts` (D1 to D6), API tests first.
-- 🟥 **B4.** `version: "staged"` (D7), API tests first.
-- 🟥 **B5.** Descriptions, skills, README, `docs/plans/README.md` (D8 to D10).
+- 🟩 **B2.** `warnings` in `core/stage.ts`, unit tests first (D5).
+- 🟩 **B3.** The answers in `app.ts` (D1 to D6), API tests first.
+- 🟩 **B4.** `version: "staged"` (D7), API tests first.
+- 🟩 **B5.** Descriptions, skills, README, `docs/plans/README.md` (D8 to D10).
 - 🟥 **B6.** Typecheck, all tests, bundle. Draft PR on #110's branch with `Closes #109`, in the stack.
   It says what this round leaves out of the issue.
 
 ## Tests
 
-- 🟥 **T1.** `add`, `patch` and `remove` on a staged change of 10: the answer has the edited change's row, and
+- 🟩 **T1.** `add`, `patch` and `remove` on a staged change of 10: the answer has the edited change's row, and
   no change's purpose or operations, and no other change's line. One patch gives a long new purpose. The
   `edit` of a patch is `patch`, and `level` is the change's own.
-- 🟥 **T2.** The size, on 10 large changes as a fixture in `server/test/fixtures`: each edit of the
+- 🟩 **T2.** The size, on 10 large changes as a fixture in `server/test/fixtures`: each edit of the
   fixture, which brings no warning, is under 1,000 characters, and the 10th `add` is no longer than the
   first by more than 100. `show` and `hand_in` hold no `ops`, apart from a waiting question on `show`.
-- 🟥 **T3.** An `add` whose call also stages Agent's waiting question: two rows, each with its right `n`. The
+- 🟩 **T3.** An `add` whose call also stages Agent's waiting question: two rows, each with its right `n`. The
   same with a waiting `remove` that moves the numbers, with a waiting patch of a change that the call
   takes out, and with `note` as the call. Also a waiting `add` that changes a step which the call takes
   out: the answer has both rows and `does_not_apply`.
-- 🟥 **T4.** `remove` of the last change; `remove` of an earlier one says that the later ones have one number
+- 🟩 **T4.** `remove` of the last change; `remove` of an earlier one says that the later ones have one number
   less. An edit, a note, advice and a rebase each say once that they withdrew a hand-in, and say
   nothing of it when there was none.
-- 🟥 **T5.** `before_hand_in` is in the answer of the edit that breaks something, and gone after the edit that
+- 🟩 **T5.** `before_hand_in` is in the answer of the edit that breaks something, and gone after the edit that
   mends it. `workflow_moved` is in an edit without the list, and in `show` with it.
-- 🟥 **T6.** `note`, `advice` and `rebase`: their short answers. A rebase with nothing to do keeps the hand-in.
-- 🟥 **T7.** `show`, `show {n}`, `show {n: 99}`; both forms record Owner's answer. `show` with nothing
+- 🟩 **T6.** `note`, `advice` and `rebase`: their short answers. A rebase with nothing to do keeps the hand-in.
+- 🟩 **T7.** `show`, `show {n}`, `show {n: 99}`; both forms record Owner's answer. `show` with nothing
   staged and a waiting question. Staged changes that do not apply: `show`, `show {n}` with its
   operations, and `note`.
-- 🟥 **T8.** `warnings`: an instruction that drops a rule, and one that drops a policy; a gate, an `if` and a
+- 🟩 **T8.** `warnings`: an instruction that drops a rule, and one that drops a policy; a gate, an `if` and a
   `skippable` changed on a step, and an `if` on a stage; one set for the first time, and one taken away;
   a step taken out. None for a rule that a gate now also checks, a new step or a renamed
   label, or for a gate changed and changed back. An edit gives only its own: none for a new name of a step that
   lost a rule before, and none when it brings back one of two lost rules, which `show` then has no more.
-- 🟥 **T9.** `hand_in`: the hand-in comes first, the review and the note are in it once, and a waiting question
+- 🟩 **T9.** `hand_in`: the hand-in comes first, the review and the note are in it once, and a waiting question
   is one line. `show` gives the same with the waiting question whole, and `still_waiting_because` when Owner's
   words did not decide it.
-- 🟥 **T10.** `"staged"` in both tools: a step, stage, rule and policy after two changes to it; the
+- 🟩 **T10.** `"staged"` in both tools: a step, stage, rule and policy after two changes to it; the
   objective and a measure in `workflow_get`; on workflow 0.0.0; with a broken reference; nothing staged;
   does not apply; moved, also when another version has the same number; the hint on the version it makes;
   it writes no event.
-- 🟥 **T11.** The tests that read the old answers (`stage`, `retro`, `retro-light`, `upgrade-notice`,
+- 🟩 **T11.** The tests that read the old answers (`stage`, `retro`, `retro-light`, `upgrade-notice`,
   `names`, `owner-chat`, and the unit tests `find` and `state`) read the new form, and still check what
   they checked.
-- 🟥 **T12.** The input schemas of 0.32.0 have `n` as an integer and `version` as a string, so the calls of
+- 🟩 **T12.** The input schemas of 0.32.0 have `n` as an integer and `version` as a string, so the calls of
   D9 pass in a session with the old descriptions.
 
 ## Verification
 
 - 🟥 **V1.** `npm run typecheck`, `npm test`, `npm run bundle`, and CI green. No viewer code
   changes, so the viewer tests run in CI only.
-- 🟥 **V2.** The fixture of T2 measured on #110's branch and on this one: the real sizes go in this plan and
+- 🟩 **V2.** The fixture of T2 measured on #110's branch and on this one: the real sizes go in this plan and
   in the PR.
 - 🟥 **V3.** A sandbox with `--seed --reviewer claude`: stage a new step, a gate change from `owner` to
   `self`, a label's new meaning and an instruction that drops a rule. Patch one, read a final text, hand

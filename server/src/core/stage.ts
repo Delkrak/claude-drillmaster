@@ -1,22 +1,20 @@
 import { z } from 'zod'
 import { workflowEdits } from './changesPage.js'
 import type { StagedChange } from './events.js'
-import { guidFromSeed, rulesOfStep } from './refs.js'
+import { guidFromSeed, rulesOfStep, stageRef, stepRef } from './refs.js'
 import { findVersion, type ProjectState } from './state.js'
 import { applyWorkflowOps, gateChanges, InvalidChange, levelOfChange, whyNotReady, WorkflowOp, type MakeGuid } from './retro.js'
-import { canonicalJson, stepUnchanged } from './updates.js'
+import { canonicalJson, stepUnchanged, withLabelsByGuid } from './updates.js'
 import { bumpVersion, type VersionLevel, type WorkflowDocument } from './workflow.js'
 
 /**
  * What one staged change did to the workflow: the GUIDs of what it added, changed or removed, its
- * level, and which rules a step's gate checks more or no longer (round 35, D9): `rules` by GUID, to
- * compare, and `gates` in words.
+ * level, and which rules a step's gate checks more or no longer, by GUID (round 35, D9).
  */
 export interface ChangeEffect {
   touched: string[]
   steps: string[]
   rules: string[]
-  gates: string[]
   level: VersionLevel
 }
 
@@ -76,7 +74,7 @@ export function effectOf(before: WorkflowDocument, after: WorkflowDocument, ops:
     const was = rulesBefore.get(step) ?? []
     return [...guids.filter((guid) => !was.includes(guid)).map((guid) => `${step} +${guid}`), ...was.filter((guid) => !guids.includes(guid)).map((guid) => `${step} -${guid}`)]
   })
-  return { touched, steps, rules: rules.sort(), gates: gateChanges(before, after).map((change) => change.line), level: levelOfChange(before, after, ops) }
+  return { touched, steps, rules: rules.sort(), level: levelOfChange(before, after, ops) }
 }
 
 export interface StagedResult {
@@ -110,6 +108,50 @@ export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pic
   const level = levelOfChange(base, workflow, allOps)
   return { workflow: { ...workflow, version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects }
 }
+
+/**
+ * A check or a decision that the staged changes take away or alter (round 38, D5). `key` says what is
+ * lost by GUID, so a new name makes no new loss; `rule` is the rule a gate no longer checks.
+ */
+export type Loss = { key: string; ref: string } & ({ rule: string } | { what: string })
+
+/** The fields of a stage or step that decide whether it is done, and who judges it. */
+const DECIDING_FIELDS = ['gate', 'if', 'skippable'] as const
+
+/** What the workflow `after` no longer checks or decides as `before` does. */
+export function lossesOf(before: WorkflowDocument, after: WorkflowDocument): Loss[] {
+  const partsIn = (workflow: WorkflowDocument) =>
+    workflow.stages.flatMap((stage) => [
+      { guid: stage.guid, ref: stageRef(stage), isStep: false, fields: { if: stage.if } as Partial<Record<(typeof DECIDING_FIELDS)[number], string>>, byGuid: withLabelsByGuid(workflow, { if: stage.if }) },
+      ...stage.steps.map((step) => ({
+        guid: step.guid,
+        ref: stepRef(workflow, { stage: stage.n, step: step.n }),
+        isStep: true,
+        fields: { gate: step.gate, if: step.if, skippable: step.skippable },
+        byGuid: withLabelsByGuid(workflow, { gate: step.gate, if: step.if, skippable: step.skippable }),
+      })),
+    ])
+  const earlier = partsIn(before)
+  const later = new Map(partsIn(after).map((part) => [part.guid, part]))
+  const lostRules = gateChanges(before, after).flatMap((gate) => gate.lost.map((rule) => ({ key: `${gate.step_guid} rule ${rule.guid}`, ref: gate.ref, rule: `rule ${rule.ref}` })))
+  const others = earlier.flatMap((was) => {
+    const is = later.get(was.guid)
+    if (!is) return was.isStep ? [{ key: `${was.guid} taken out`, ref: was.ref, what: `taken out, its gate was ${was.fields.gate}` }] : []
+    const [old, now] = [was.byGuid as typeof was.fields, is.byGuid as typeof is.fields]
+    return DECIDING_FIELDS.filter((field) => old[field] !== now[field]).map((field) => ({ key: `${was.guid} ${field} ${now[field] ?? ''}`, ref: is.ref, what: `${field} ${was.fields[field] ?? 'none'} -> ${is.fields[field] ?? 'none'}` }))
+  })
+  return [...lostRules, ...others]
+}
+
+/** The losses as Agent and Owner read them: one line for each, and the rules of one gate together. */
+export function warningsOf(losses: readonly Loss[]): string[] {
+  const rulesOf = new Map<string, string[]>()
+  for (const loss of losses) if ('rule' in loss) rulesOf.set(loss.ref, [...(rulesOf.get(loss.ref) ?? []), loss.rule])
+  return [...[...rulesOf].map(([ref, rules]) => `${ref}: no longer checks ${rules.join(', ')}`), ...losses.flatMap((loss) => ('what' in loss ? [`${loss.ref}: ${loss.what}`] : []))]
+}
+
+/** The warnings that a call brought: those of the losses that were not there before it. */
+export const broughtWarnings = (was: readonly Loss[], is: readonly Loss[]) => warningsOf(is.filter((loss) => !was.some((earlier) => earlier.key === loss.key)))
 
 /**
  * Checks an edit of the staged change: every change must still apply, and every change after the

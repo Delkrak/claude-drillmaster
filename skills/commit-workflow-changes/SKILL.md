@@ -32,8 +32,16 @@ matters. Names, references and values stay plain.
    `workflow_stage({action: "hand_in"})`. Drillmaster reviews it (what it sees wrong or missing),
    and reads the note and the current version's
    scoreboard with it. It names the workflow version the hand-in makes.
-5. **Ask Owner:** show every change, the note, the redo advice, and Drillmaster's review, then
-   ask with your own AskUserQuestion, and don't fill in `answers`:
+5. **Ask Owner:** show every change, each of the `warnings`, the note, the redo advice, and
+   Drillmaster's review.
+   - The answer lists the changes in short. Open each one that you did not write in this session
+     with `workflow_stage({action: "show", n})` before you explain it.
+   - Show a full text in chat when Owner asks for it: read it with `workflow_find` or
+     `workflow_get` and `version: "staged"`.
+   - Always show the full text of a change to a label, the objective or a tool capture, and name a
+     removed rule that no step used: the viewer's process page does not mark those.
+
+   Then ask with your own AskUserQuestion, and don't fill in `answers`:
    - first option: "Approve workflow x.y.z (hand-in N)", the version and number the hand-in has;
    - second option: "Send it back", with a note on what to change.
 

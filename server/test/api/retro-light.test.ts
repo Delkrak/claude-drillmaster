@@ -37,10 +37,10 @@ describe("the note on a staged version (issue #66)", () => {
     await stage({ action: 'hand_in' })
     expect((await staged())!.hand_in).not.toBeNull()
     const noted = await stage({ action: 'note', text: 'fewer test runs' })
-    expect(noted.structuredContent).toMatchObject({ version_note: 'fewer test runs', hand_in: null })
+    expect(noted.structuredContent).toEqual({ version_note: 'fewer test runs', after_version: '3.1.0', note: 'Hand-in 1 is withdrawn.' })
     expect((await staged())!.note).toBe('fewer test runs')
     // show and the review prompt carry it.
-    expect((await stage({ action: 'show' })).structuredContent).toMatchObject({ version_note: 'fewer test runs' })
+    expect((await stage({ action: 'show' })).structuredContent).toMatchObject({ version_note: 'fewer test runs', hand_in: null })
     ports.reviewer.enqueue('stage_review', reviewOf())
     await stage({ action: 'hand_in' })
     expect(ports.reviewer.requests.filter((request) => request.kind === 'stage_review').at(-1)!.prompt).toContain('fewer test runs')

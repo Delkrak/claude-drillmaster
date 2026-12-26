@@ -97,6 +97,13 @@ export function stagedEditWords(state: ProjectState, edit: StagedEdit) {
   return `change the staged change "${named ?? `number ${edit.n}`}": ${parts.join(', ') || 'nothing'}`
 }
 
+/** The edit in one line, without the texts a patch gives: for the answers to Agent, who wrote them (round 38). */
+export function stagedEditSummary(state: ProjectState, edit: StagedEdit) {
+  if (edit.action !== 'amend') return stagedEditWords(state, edit)
+  const parts = [edit.change !== undefined ? 'its line' : '', edit.purpose !== undefined ? 'its purpose' : '', edit.ops !== undefined ? 'its workflow operations' : ''].filter(Boolean)
+  return `change ${parts.join(' and ')} in the staged change "${state.staged?.changes[edit.n - 1]?.change ?? `number ${edit.n}`}"`
+}
+
 /** Whether Owner asked for this edit of the staged change, or said yes to it: read when Agent stages it. */
 export function stagedEditQuestion(state: ProjectState, edit: StagedEdit): OwnerQuestion | undefined {
   if (!state.workflow) return undefined
@@ -530,7 +537,7 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
               },
             ],
             lines: [
-              `Owner agreed to ${stagedEditWords(state, question.staging)}${inChat(chat)}. ${action === 'remove' ? 'The change is taken out.' : 'It is staged.'}${state.staged?.hand_in ? ` Hand-in ${state.staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ''}`,
+              `Owner agreed to ${stagedEditSummary(state, question.staging)}${inChat(chat)}. ${action === 'remove' ? 'The change is taken out.' : 'It is staged.'}${state.staged?.hand_in ? ` Hand-in ${state.staged.hand_in.n} is withdrawn: hand it in again when Owner is happy with it.` : ''}`,
             ],
           }
         : {
@@ -618,4 +625,10 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
     ...(question.kind === 'step_skip' ? { inAdvance: true } : {}),
     ...(question.kind === 'owner_gate' && question.opens_at ? { opensAt: question.opens_at } : {}),
   }
+}
+
+/** Why Owner's latest words did not decide a question that still waits, if Drillmaster read some. */
+export function whyStillWaiting(state: ProjectState, question: OwnerQuestion) {
+  const why = state.ownerWordsUndecided[wordsKeyOf(question)]
+  return why ? { still_waiting_because: why } : {}
 }

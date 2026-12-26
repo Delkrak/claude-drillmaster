@@ -2,8 +2,8 @@ import { labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, Position } from './events.js'
 import { sameKey } from './issueKey.js'
 import { InvalidReference, parseRef, readable, resolveRef, rulesOfStep, ruleName, stageRef, stepGuidAt, stepName, stepRef, writeNames } from './refs.js'
-import { findVersion, foldState, namedLabelsOf, WorkflowQueryError, type ProjectState, type WorkItemState } from './state.js'
-import { toSemver, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
+import { findVersion, foldState, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
+import { type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, queueOf, redoHeadOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
 import { oneLineSummaryOf } from './workItemPage.js'
 
@@ -284,8 +284,6 @@ export function findWorkItems(events: readonly DrillmasterEvent[], query: WorkIt
 export interface WorkflowPartsQuery {
   refs?: readonly string[]
   text?: string
-  /** As workflow_get takes it: "1.2.0", or a major version as a number. */
-  version?: string | number
 }
 
 type Link = { ref: string; name: string; gate: WorkStep['gate'] }
@@ -371,14 +369,11 @@ function partsOf(workflow: WorkflowDocument) {
 export type WorkflowPart = ReturnType<typeof partsOf>[number]['part']
 
 /** The parts of the workflow that refs name or words find, with their full texts and links both ways. */
-export function findWorkflowParts(state: ProjectState, query: WorkflowPartsQuery): { version: string; parts: WorkflowPart[] } {
-  if (!state.workflow) throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).')
-  const found = query.version === undefined ? state.workflow : findVersion(state, toSemver(query.version))
-  if (!found) throw new WorkflowQueryError(`There is no workflow version ${query.version}; the latest is ${state.workflow.version}.`)
+export function findWorkflowParts(stored: WorkflowDocument, query: WorkflowPartsQuery): WorkflowPart[] {
   const refs = query.refs ?? []
   const query_ = words(query.text)
   if (!refs.length && !query_.length) throw new Refused('workflow_find needs `refs` or `text`: the parts refs name, or the parts words find. workflow_get describes the whole workflow, or one stage.')
-  const workflow = readable(withBuiltInStep(found))
+  const workflow = readable(withBuiltInStep(stored))
   const all = partsOf(workflow)
   const chosen: (typeof all)[number][] = []
   const add = (entry: (typeof all)[number]) => {
@@ -398,5 +393,5 @@ export function findWorkflowParts(state: ProjectState, query: WorkflowPartsQuery
       if (query_.every((word) => texts.some((text) => text.includes(word)))) add(entry)
     }
   }
-  return { version: found.version, parts: chosen.map((entry) => entry.part) }
+  return chosen.map((entry) => entry.part)
 }
