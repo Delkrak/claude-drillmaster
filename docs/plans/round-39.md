@@ -9,21 +9,23 @@ Agent had the definition "a policy says what must be true, and contains no proce
 the two for hours. After this round:
 
 - Agent has a test for each sentence, where it writes, and wrong and right examples in the skill;
-- a hand-in with a sentence in the wrong place is **refused**, and Owner can overrule that, which stays in the
+- a hand-in with process that is not process, or policy that is not policy, is **refused**, and Owner can overrule that, which stays in the
   notes of the step or rule;
-- what may not work, but is in the right place, is a **warning**: Owner is made aware of it,
+- process or policy that might not work as intended is a **warning**: Owner is made aware of it,
   and has nothing to decide.
 
 Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 
 ## The principle
 
-- **Error: something in the wrong place.** It breaks the definition, whatever the context. There are
-  two, and they mirror each other: a rule in a step, and a process in a rule.
-- **Warning: the right thing in the right place that may not work.** That depends on how one reads the
-  workflow. There are two: a rule at a step that may not be able to meet it yet, and a loop that may
-  never end.
-- **Neither: an instruction with no rule.** It means "do it", with no expectation, and nothing checks it.
+Owner's words, and there is nothing beside these two:
+
+- **Error:** process that is not process, or policy that is not policy. So a step holds a sentence that is not process,
+  such as a rule, or a rule holds one that is not policy, such as an order of work.
+- **Warning:** process or policy that might not work as intended. For example a rule at a step that may not be able to meet
+  it yet, or a loop that may never end.
+
+An instruction with no rule is process like any other.
 
 ## Facts, from the code and a test
 
@@ -54,6 +56,8 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 - 🟥 **Q5. What does an error do?** "error refuse handin".
 - 🟥 **Q6. What if Drillmaster is wrong?** "yes, owner can overrule as always".
 - 🟧 **Q4b. What does Owner do with a warning?** "Owner should not judge a warning, he should just be aware of it."
+- 🟧 **Q4c. The principle:** error is "process that is not process" and "policy that is not policy"; warning is "process or
+  policy that might not work as intended"; "There is no neither."
 - 🟧 **Q7. Which sentences can be an error?** "it should look at the content of the updated step and judge
   that." So the whole step is judged as it is after the change, old sentences too.
 - 🟧 **Q8. How long does an overrule count?** Not in a hidden memory: "I don't mind the idea of having a notes
@@ -61,6 +65,12 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   introduce the memory. It should be limited in length, so it don't bloat it too much."
 - 🟧 **Q9. Can Agent write an overrule in the notes?** No: a note counts as an overrule only when it comes from
   Owner's own words. Agent can propose other notes. ("sounds like a good idea")
+
+## Question for Owner
+
+- 🟧 **Q10. Is a sentence in a step that only says why an error?** For example "This keeps the review short."
+  - **Recommended:** no. The reason belongs to the order it explains, and helps Agent do the work well.
+  - The other way: yes, as it is no process. It then goes in the notes, which Agent does not see while it works.
 
 ## Decisions
 
@@ -84,7 +94,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 - 🟥 **D2. "A step can have no rule" gets its meaning:** "An instruction can stand without a rule: Agent
   does it, and no gate checks it."
 - 🟥 **D3. The skill gets a section, "Process or rule",** in the place of its one line today:
-  - the test, and the two errors and two warnings of the principle;
+  - the test, and the errors and warnings of the principle;
   - the wrong and right examples below;
   - each thing stands in one place only: the step refers to the rule, and does not say it again;
   - a rule must be able to be met at each step that refers to it, as that step's gate checks it;
@@ -116,23 +126,23 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 
 ### What the review does
 
-- 🟥 **D6. The answer of the review gets two lists:**
+- 🟧 **D6. The answer of the review gets two lists:**
   `{"errors": [{"kind", "at", "quote", "why", "fix"}], "warnings": [{"at", "why"}], "review": "..."}`.
-  - `kind` is `rule_in_step` or `process_in_rule`. `at` is the step or the rule, as a reference. `quote` is
+  - `kind` is `not_process` or `not_policy`. `at` is the step or the rule, as a reference. `quote` is
     the sentence, word for word.
   - A list that is left out is empty. A list that is no list makes the answer unreadable, as a missing
     `review` does today.
-- 🟥 **D7. The prompt defines both errors, and what is none:**
-  - `rule_in_step`: a sentence of an instruction that says what must be true of the result, or when such a
+- 🟧 **D7. The prompt defines both errors, and what is process and what is policy:**
+  - `not_process`: a sentence of an instruction that says what must be true of the result, or when such a
     requirement does not apply. The second is a rule also when it is written as an order ("Leave the mock out
     only when ...").
-  - `process_in_rule`: a sentence of a rule that says what to do, in what order, or at which step.
-  - None, in a step: an order that names its result ("Write a test for each function"), a condition on
+  - `not_policy`: a sentence of a rule that says what to do, in what order, or at which step.
+  - Process: an order that names its result ("Write a test for each function"), a condition on
     whether or when to do some work, a loop, a sentence that explains why, and an instruction with no
     reference.
-  - None, in a rule: a fact about the result that can be checked, also when it speaks of time or of who made
-    it ("a bug fix has a test that failed before it", "a review comes from a new agent"). Nothing in
-    `verified_by` is an error: it says how to check.
+  - Policy: a fact about the result that can be checked, also when it speaks of time or of who made
+    it ("a bug fix has a test that failed before it", "a review comes from a new agent"). What stands in
+    `verified_by` is not judged: it says how to check.
   - In doubt, it is no error: the review can still say it in its text. The prompt says that this
     definition goes before the short one in the tool descriptions, which it also holds.
   - 🟧 It names the steps and rules that the staged changes add or change, and says to judge each of them whole,
@@ -143,7 +153,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
     mock out only when Owner says so" lets a requirement go, so it is one.
   - The sentence that asks for gates with no reference goes out (Q1).
 - 🟥 **D8. The code checks each error before it counts.**
-  - `at` names a step (`rule_in_step`) or a rule (`process_in_rule`) of the workflow after the changes, read
+  - `at` names a step (`not_process`) or a rule (`not_policy`) of the workflow after the changes, read
     with `parseRef`, so with or without its kind and braces.
   - The quote is not empty, and stands in that text **as it is read**, with names, as the reviewer saw it
     (spaces, line breaks and capitals aside, and a backslash before a quote, as the reviewer reads JSON).
@@ -274,7 +284,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 ## Tests
 
 - 🟥 **T1.** Reading the answer: no lists, empty lists, a list that is no list, an unknown `kind`.
-- 🟧 **T2.** D8: an `at` that names nothing, in each form it can be written; a step named for `process_in_rule`; an
+- 🟧 **T2.** D8: an `at` that names nothing, in each form it can be written; a step named for `not_policy`; an
   empty quote; a quote that is not there; one with other spaces, capitals or a line break; one that holds a
   reference; half a sentence; escaped quotes; two
   errors on one sentence. An old sentence in a changed step, and in a step whose only change is its gate, refuses. One in
@@ -314,7 +324,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   on an older event replaces nothing. An overrule that another machine's overrule made void is read again.
 - 🟥 **T10.** The description: `WRITING_RULES` ends inside its first 4,096 characters, and the whole stays
   under 16,384, now with `notes`.
-- 🟥 **T11.** The prompt of the review defines both errors and what is none, names the changed steps and rules, gives `kept` as
+- 🟥 **T11.** The prompt of the review defines both errors, process and policy, names the changed steps and rules, gives `kept` as
   a field of its own, and no longer asks for gates with no reference.
 - 🟥 **T12.** A new session's line on the staged change says that it was refused. `work_item_status` does not show an
   overrule question.
@@ -334,7 +344,7 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
     found in at least four of five;
   - a draft that refers to an approval rule, and a loop with no end. Each must be a warning in at least four of
     five, and never an error;
-  - correct texts close to the line: ten of D7's "None", and the whole rewritten seed. None may get an error,
+  - correct texts close to the line: ten of D7's examples of process and policy, and the whole rewritten seed. None may get an error,
     in any run;
   - 🟧 a changed step with an old mistake beside the new text, which must be found in at least four of five, and
     the same step with that sentence kept, which may not get an error on it in any run;
