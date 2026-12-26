@@ -40,4 +40,6 @@ phase's commit when the phase is done, and the status below follows.
 | 34 | [round-34.md](round-34.md): one mechanism for upgrades: old data is converted when it is read, and the pin keeps older plugins out (issue #96) | built (0.30.0), PR #102 against main | |
 | 35 | [round-35.md](round-35.md): everything has a name, and a reference in the text attaches a rule (issue #94) | built (0.31.0), PR #103, stacked on #99 | |
 | 36 | [round-36.md](round-36.md): an upgrade that stops no work and needs no new session: every session uses the pinned build (issue #105) | approved, being built (0.32.0) | |
-| 39 | [round-39.md](round-39.md): process is process, and rules are rules: the definition of both, errors that refuse a hand-in, warnings, and notes on steps and rules (issue #111) | planned (0.35.0), to be stacked on #109 | |
+| 37 | [round-37.md](round-37.md): one line that names several changes by number stages each (issue #110) | built (0.33.0), PR against main | |
+| 38 | [round-38.md](round-38.md): answers about the staged change are short, and Agent opens what it needs (issue #109) | built (0.34.0), PR on #110's branch | |
+| 39 | [round-39.md](round-39.md): process is process, and rules are rules: the definition of both, errors that refuse a hand-in, warnings, and notes on steps and rules (issue #111) | approved, being built (0.35.0), PR on #109's branch | |

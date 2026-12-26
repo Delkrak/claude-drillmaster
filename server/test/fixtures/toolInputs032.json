@@ -1,0 +1,21 @@
+{
+  "from": "The inputs of these tools in Drillmaster 0.32.0, without their descriptions",
+  "tools": {
+    "workflow_stage": {
+      "n": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "workflow_get": {
+      "version": {
+        "type": "string"
+      }
+    },
+    "workflow_find": {
+      "version": {
+        "type": "string"
+      }
+    }
+  }
+}

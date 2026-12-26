@@ -131,7 +131,8 @@ describe('the improvement loop', () => {
   it('stages what Owner agrees change by change, refusing one that does not apply', async () => {
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const build = await tool('workflow_stage', { action: 'add', change: 'add a build stage whose first step runs the tests', purpose: 'Owner corrected missing test runs', ops: [{ op: 'add_policy', name: 'test', rules: [testRule] }, BUILD_STAGE] })
-    expect(build.value).toMatchObject({ changes: [{ n: 1, level: 'major' }], staged_on: '0.0.0', after_version: '1.0.0' })
+    expect(build.value).toMatchObject({ edited: [{ n: 1, level: 'major' }], after_version: '1.0.0' })
+    expect((await tool('workflow_stage', { action: 'show' })).value).toMatchObject({ staged_on: '0.0.0' })
     // Staged right after a retrospective, it names none: the two flows keep no link (issue #64).
     expect(build.value).not.toHaveProperty('retrospectives')
     // A yes stages one change: Owner asks for each.
@@ -163,7 +164,8 @@ describe('the improvement loop', () => {
     expect(await ownerDecides(app, PROJECT, () => 'Reject', SESSION)).toMatch(/Owner sent workflow 1\.0\.0 \(hand-in 1\) back in chat.*\/drillmaster:stage-workflow-change/)
     await hook('UserPromptSubmit', { prompt: 'change the workflow so' })
     const removed = await tool('workflow_stage', { action: 'remove', n: 2 })
-    expect(removed.value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
+    expect(removed.value).toMatchObject({ edited: [{ edit: 'remove', n: 2, change: 'measure time too' }], changes: 1 })
+    expect((await tool('workflow_stage', { action: 'show' })).value).toMatchObject({ changes: [{ change: 'add a build stage whose first step runs the tests' }], hand_in: null })
     // The note: what Owner expects from the version; staging it withdraws no hand-in here, as none is out.
     expect((await tool('workflow_stage', { action: 'note', text: 'Owner stops asking for the tests' })).value).toMatchObject({ version_note: 'Owner stops asking for the tests' })
     expect((await tool('workflow_stage', { action: 'hand_in' })).value).toMatchObject({ hand_in: { n: 2 }, version_note: 'Owner stops asking for the tests' })

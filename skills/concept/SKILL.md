@@ -238,9 +238,10 @@ Owner changes the workflow whenever Owner wants, from a retrospective's proposal
 idea. It is apart from the retrospective, and keeps no link to one. It has two steps:
 
 1. **Staging** (`/drillmaster:stage-workflow-change`): Agent stages each change to the Drillmaster
-   workflow that Owner asks for or says yes to, one yes per change: the *staged change*, one per
-   project, which Owner watches on the viewer's process page. It can carry *redo advice*: which
-   earlier steps open work items can need to do again after the change.
+   workflow that Owner asks for or says yes to, one yes per change (a line that names several, in
+   words or by number, stages one edit of each): the *staged change*, one per project, which Owner
+   watches on the viewer's process page. It can carry *redo advice*: which earlier steps open work
+   items can need to do again after the change.
 2. **Committing** (`/drillmaster:commit-workflow-changes`): when Owner is happy with it, Agent hands
    it in, with a note on what Owner expects from the version if Owner gave one. Drillmaster reviews
    the hand-in, and Owner approves it in Owner's own words by naming the workflow version it makes
