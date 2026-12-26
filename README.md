@@ -268,7 +268,8 @@ any time. It keeps no link to a retrospective.
     **Drillmaster** stages a change only when it finds **Owner** asking for that change to the
     Drillmaster workflow, or saying yes when **Agent** asked ("Do you want to change the Drillmaster
     workflow: ...?"), in Owner's own words; "stage my changes" about files is git's, and stages
-    nothing here. A yes stages one change; a line that names several stages each. A refused edit
+    nothing here. A yes stages one change; a line that names several, in words or by
+    number ("changes 3, 4 and 5", "3 to 5"), stages one edit of each. A refused edit
     waits as Agent's question, on `show` and the process page, until Owner answers. A `rebase` only
     moves references: a change that would do something else is taken out and added again.
 14. **Owner** runs `/drillmaster:commit-workflow-changes` when happy with it. **Agent** hands it in
@@ -360,7 +361,7 @@ sequenceDiagram
 | `/drillmaster:work` | How Agent runs a work item with the drillmaster tools: start it by its ticket's key, do each step, report, report its labels, hand in each gate, ask Owner, and deliver it with the post mortem. |
 | `/drillmaster:upgrade` | Owner types it to get the newest plugin and move the project, and every open session of it, to that version (see Upgrading). |
 | `/drillmaster:retrospective` | What has happened since the last retrospective: a summary built from the log, which Agent analyses with Owner, proposing changes and recording its analysis and proposals. It changes nothing, and ends by offering staging. |
-| `/drillmaster:stage-workflow-change` | Stages the changes to the Drillmaster workflow that Owner asks for, one yes per change, at any time: from a retrospective's proposal or Owner's own idea. It hands nothing in. |
+| `/drillmaster:stage-workflow-change` | Stages the changes to the Drillmaster workflow that Owner asks for, one yes per change or one line that names several, at any time: from a retrospective's proposal or Owner's own idea. It hands nothing in. |
 | `/drillmaster:commit-workflow-changes` | Hands the staged change in, lists every change with the note and Drillmaster's review, and asks Owner to approve the workflow version it makes ("Approve workflow 0.4.0 (hand-in 4)"). Owner's yes applies it as one workflow version. |
 
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
@@ -433,7 +434,7 @@ on different versions run side by side and know nothing of each other.
 | `workflow_find` | Returns the parts of the workflow that refs name (`rule pr described`, `step build "run the tests"`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
 | `workflow_setup` | Creates workflow `0.0.0`, once per project: the objective, its measures and the Drillmaster repository. |
 | `workflow_retrospective` | `{}` returns a summary of what happened since the last retrospective, built from the log, at any time; `{retro_id, analysis, proposals}` records Agent's analysis and proposals; `{retro_id}` reads one back. It changes nothing in the workflow. |
-| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change or one line that names several) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_item_start` | Starts a work item by its ticket's key, with a title, a description, the labels Agent reports at start and the last stage this session works on (`target_stage`). Returns the token and the first step in full. |
 | `work_item_resume` | Takes up an open work item in a later session, by its key or its work item id, through the stage that session works on. Returns a new token and the step to do. |
 | `work_item_update` | Changes the work item's key, title or description, saying why. |

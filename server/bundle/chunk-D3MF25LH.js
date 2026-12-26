@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.32.0";
+var VERSION = "0.33.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -20799,14 +20799,43 @@ function guidFromSeed(seed) {
 }
 
 // src/core/ownerWords.ts
+var MAX_QUOTE_LENGTH = 200;
 var MAX_OWNER_WORDS = 40;
 var AGENT_LINES_BEFORE_OWNER = 2;
 function wordsOfTrace(trace) {
   if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
   if (trace.hook === "PostToolUse" && trace.answers?.length) {
-    return trace.answers.map((answer) => `In AskUserQuestion "${answer.question}", Owner answered "${answer.answer || "(no option)"}"${answer.notes ? ` with the note "${answer.notes}"` : ""}`).join("\n");
+    return trace.answers.map((answer) => piecesOfAnswer(answer).map((piece) => piece.text).join("")).join("\n");
   }
   return void 0;
+}
+function piecesOfAnswer(answer) {
+  return [
+    { text: 'In AskUserQuestion "' },
+    { text: answer.question, by: "question" },
+    { text: '", Owner answered "' },
+    answer.answer ? { text: answer.answer, by: "owner" } : { text: "(no option)" },
+    { text: '"' },
+    ...answer.notes ? [{ text: ' with the note "' }, { text: answer.notes, by: "owner" }, { text: '"' }] : []
+  ];
+}
+function answersOfTrace(trace) {
+  if (trace.hook !== "PostToolUse" || !trace.answers?.length) return void 0;
+  let at = 0;
+  return trace.answers.map((answer) => {
+    const start = at;
+    const own2 = [];
+    let question_at;
+    for (const piece of piecesOfAnswer(answer)) {
+      const place = { at, end: at + piece.text.length };
+      if (piece.by === "owner") own2.push(place);
+      if (piece.by === "question") question_at = place;
+      at = place.end;
+    }
+    const end = at;
+    at += 1;
+    return { at: start, end, question: answer.question, ...question_at ? { question_at } : {}, own: own2 };
+  });
 }
 function ownWordsOfTrace(trace) {
   if (trace.hook === "UserPromptSubmit") return trace.prompt?.trim() || void 0;
@@ -20880,6 +20909,7 @@ function ownerWordsIn(events, window) {
       const usedHere = used[event.id];
       const index = from + offset;
       const own2 = ownWordsOfTrace(event);
+      const answers = answersOfTrace(event);
       const line = {
         event_id: event.id,
         at: event.at,
@@ -20889,6 +20919,7 @@ function ownerWordsIn(events, window) {
         ...event.stage !== null && event.step !== null ? { at_step: stepNameOf(versions, event) } : {},
         ...index >= start && index < atStep2 ? { in_advance: true } : {},
         ...own2 ? { own_words: own2 } : {},
+        ...answers ? { answers } : {},
         ...window.since === "event" && window.item !== void 0 && event.work_item_id === window.item ? { on_item: true } : {}
       };
       if (index >= start || usedHere) turns.push([...agentLines.slice(-AGENT_LINES_BEFORE_OWNER), line]);
@@ -21149,7 +21180,8 @@ function foldEvent(state, event) {
       if (!event.error) {
         for (const judged of event.judged) {
           const key = judged.question;
-          state.ownerWordsJudged[key] = judged.last_words;
+          if (judged.staged) delete state.ownerWordsJudged[key];
+          else state.ownerWordsJudged[key] = judged.last_words;
           if (judged.undecided_why) state.ownerWordsUndecided[key] = judged.undecided_why;
           else delete state.ownerWordsUndecided[key];
         }
@@ -21526,8 +21558,10 @@ function foldStaging(state, event) {
       const index = (event.n ?? 0) - 1;
       const old = edited.changes[index];
       if (!old) return;
-      if (event.edit === "remove") edited.changes.splice(index, 1);
-      else
+      if (event.edit === "remove") {
+        edited.changes.splice(index, 1);
+        edited.removed = [...edited.removed ?? [], { event: event.id, n: index + 1 }];
+      } else
         edited.changes[index] = {
           ...old,
           ...event.change !== void 0 ? { change: event.change } : {},
@@ -21576,6 +21610,13 @@ function foldStaging(state, event) {
   }
   state.latestStagingEvent = event.id;
 }
+function changeNumberAt(state, events, n, line) {
+  const change = state.staged?.changes[n - 1];
+  const placeOf = new Map(events.map((event, index) => [event.id, index]));
+  const said = placeOf.get(line);
+  if (!change || said === void 0 || (placeOf.get(change.added_by) ?? Infinity) > said) return null;
+  return [...state.staged.removed ?? []].reverse().reduce((number4, removed) => (placeOf.get(removed.event) ?? -1) > said && removed.n <= number4 ? number4 + 1 : number4, n);
+}
 function useStagingWords(state, event, change) {
   state.stagingWordsSince = event.id;
   if (!event.owner_words) {
@@ -21584,7 +21625,7 @@ function useStagingWords(state, event, change) {
   }
   const used = {};
   for (const line of /* @__PURE__ */ new Set([...event.words_used ?? [], event.owner_words])) used[line] = [...state.stagingWordsUsed[line] ?? []];
-  used[event.owner_words].push({ change, quote: event.quote ?? "", at: event.quote_at ?? -1 });
+  used[event.owner_words].push({ change, quote: event.quote ?? "", at: event.quote_at ?? -1, ...event.quote_number !== void 0 ? { number: event.quote_number } : {} });
   state.stagingWordsUsed = used;
 }
 function moveTo(state, item, at, position) {
@@ -22835,7 +22876,6 @@ function earlierStepsOf(workflow, submission, named, field) {
   ];
 }
 var OWNER_WORDS_REVIEW_KIND = "owner_words";
-var MAX_QUOTE_LENGTH = 200;
 function buildOwnerWordsPrompt(questions) {
   return [
     "You are Drillmaster. These questions wait for Owner. Read what Owner said, in chat and in answers to Agent's own",
@@ -22850,8 +22890,13 @@ function buildOwnerWordsPrompt(questions) {
     "  asked whether to make it. Words about staging, adding or committing files or code are about git, never about the",
     "  workflow: they accept no edit. An edit Owner just did not ask for is undecided, not rejected.",
     "  A yes stages one edit. A line marked as already used staged the change it names; it accepts another edit only",
-    "  where it names that other change itself, in other words than the ones quoted for the earlier change, and you",
-    "  quote those words, word for word. A bare yes on a used line accepts nothing more: leave the edit undecided.",
+    "  where it names that other change itself: in other words than the ones quoted for the earlier change, and you",
+    "  quote those words, word for word; or by its number, when no earlier edit used that number. A line that names",
+    '  several changes by number ("stage the new texts for changes 3, 4 and 5", "changes 3 to 5") accepts one edit of',
+    "  each, also on the same words. A line under it says which number the change of the question had when Owner said it: that",
+    "  number counts, not the one in the question's key, which is its number now. When Owner named a change to add by its",
+    `  number in Agent's list ("yes, 1 and 3"), give that number as "number", also on a line that is not used.`,
+    "  A bare yes on a used line accepts nothing more: leave the edit undecided.",
     "  A skip reads Owner's words since the work item started. A line marked as said in advance was said before the work",
     "  item reached the step. A line said in advance counts only to skip the step, and only when Owner names it by its whole",
     '  name, and by its stage too when another stage has a step of that name, and says to skip it ("skip step write the',
@@ -22882,7 +22927,8 @@ function buildOwnerWordsPrompt(questions) {
           `- ${line.event_id} ${line.at} Owner: ${JSON.stringify(line.words)}`,
           ...line.in_advance ? [`  (said in advance, ${line.at_step ? `at step ${line.at_step}` : "before any step"}, before the work item reached this step)`] : [],
           ...question.kind === "item_abandon" || question.kind === "redo_gate" || question.kind === "redo_remove" || question.kind === "item_goto" ? [line.on_item ? "  (said in a session on this work item)" : "  (said in another session: it counts only when it shows which work item it means)"] : [],
-          ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
+          ...line.change_number === void 0 ? [] : [line.change_number === null ? "  (this change was not staged yet when Owner said this)" : `  (this change was number ${line.change_number} when Owner said this)`],
+          ...line.used ? [line.used.length ? `  (already used: it staged ${line.used.map((used) => `"${used.change}", quoting ${JSON.stringify(used.quote)}${used.number !== void 0 ? `, for number ${used.number}` : ""}`).join("; ")})` : "  (already used: read for an earlier staged edit; a yes in it is spent)"] : []
         ] : [`- (${line.at}) Agent: ${JSON.stringify(line.words)}`]
       ),
       ""
@@ -22892,7 +22938,7 @@ function buildOwnerWordsPrompt(questions) {
     "Leave out of both lists a question Owner said nothing about.",
     "",
     "Answer with JSON only:",
-    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, as the question lists it>"]}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`,
+    `{"decided": [{"question": "<the question's key>", "decision": "accepted" or "rejected", "event": "<the event id of Owner's words that decide>", "quote": "<those words, short>", "why": "<one sentence>", "number": <only for a staged_edit add that Owner named by its number in Agent's list: that number>, "redo": ["<only for an Owner gate Owner rejected: an earlier step Owner asked to do again, as the question lists it>"]}], "undecided": [{"question": "<the question's key>", "why": "<one sentence>"}]}`,
     "At an Owner gate, when Owner rejects and asks for earlier steps to be done again, list them in redo (only steps the question lists as earlier). Leave redo out otherwise."
   ].join("\n");
 }
@@ -22932,7 +22978,7 @@ function readOwnerWordsAnswer(questions, answer) {
     const quote = verbatim ? candidate.quote.trim() : words.words;
     const earlier = asked.question.kind === "owner_gate" ? asked.question.earlier_steps ?? [] : [];
     const redo = decision === "rejected" && Array.isArray(candidate.redo) ? [...new Set(candidate.redo.filter((step) => typeof step === "string").map((step) => step.trim().replace(/^step\s+/i, "")).filter((step) => earlier.includes(step)))] : [];
-    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...redo.length ? { redo } : {} }];
+    return [{ key: asked.key, decision, owner_words: words.event_id, quote: quote.slice(0, MAX_QUOTE_LENGTH), quote_verbatim: verbatim, ...Number.isInteger(candidate.number) ? { number: candidate.number } : {}, ...redo.length ? { redo } : {} }];
   });
 }
 var MAX_UNDECIDED_WHY_LENGTH = 600;
@@ -23859,6 +23905,7 @@ export {
   versionsIn,
   newGuid,
   guidFromSeed,
+  MAX_QUOTE_LENGTH,
   ownerWordsIn,
   CONDITION_KEYWORDS,
   LABEL_NAME,
@@ -23898,6 +23945,7 @@ export {
   withTrace,
   isStagingEvent,
   stagingBaseOf,
+  changeNumberAt,
   stepKeyOf,
   lastStepOf,
   transcriptKey,

@@ -41,3 +41,4 @@ phase's commit when the phase is done, and the status below follows.
 | 35 | [round-35.md](round-35.md): everything has a name, and a reference in the text attaches a rule (issue #94) | built (0.31.0), PR #103, stacked on #99 | |
 | 36 | [round-36.md](round-36.md): an upgrade that stops no work and needs no new session: every session uses the pinned build (issue #105) | approved, being built (0.32.0) | |
 | 38 | [round-38.md](round-38.md): answers about the staged change are short, and Agent opens what it needs (issue #109) | approved, being built (0.34.0), stacked on #110's round 37 | |
+| 37 | [round-37.md](round-37.md): one line that names several changes by number stages each (issue #110) | built (0.33.0), PR against main | |

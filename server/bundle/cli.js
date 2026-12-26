@@ -33,7 +33,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-DUO4MIOM.js";
+} from "./chunk-DZ2SO42Q.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -52,6 +52,7 @@ import {
   JudgedMeasure,
   LABELS_REVIEW_KIND,
   LabelsNeeded,
+  MAX_QUOTE_LENGTH,
   MEASURE_COLORS,
   MIGRATION_STAGE_GUID,
   MIGRATION_STEP_GUID,
@@ -93,6 +94,7 @@ import {
   buildOwnerWordsPrompt,
   buildSkipPrompt,
   bumpVersion,
+  changeNumberAt,
   changedLabels,
   compareVersions,
   conditionInWords,
@@ -283,7 +285,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-4FLGSH6Y.js";
+} from "./chunk-D3MF25LH.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -9254,7 +9256,8 @@ function decideOwnerQuestion(state, question, chat) {
             quote: chat.quote,
             key: question.edit,
             ...chat.quote_at !== void 0 ? { quote_at: chat.quote_at } : {},
-            ...chat.words_used ? { words_used: chat.words_used } : {}
+            ...chat.words_used ? { words_used: chat.words_used } : {},
+            ...chat.quote_number !== void 0 ? { quote_number: chat.quote_number } : {}
           }
         ],
         lines: [
@@ -12298,23 +12301,162 @@ async function sessionsToSweep(files, state, events, nowMs) {
   return sweep;
 }
 
-// src/core/stagingWords.ts
-var BARE_WORDS = new Set(
-  "yes yeah yep yup ya ok okay k sure fine good great nice perfect cool alright right correct agreed agree absolutely definitely certainly indeed please pls thanks thank you go ahead on do it that this those these them both all too also and the a an of to one ones other others same sounds looks seems like lets let's let us me we i please then now so well sir it's that's is are be will would should could can just really very much lot lots love idea ideas suggestion suggestions proposal proposals plan change changes changed make made add added stage staged update apply do does done workflow drillmaster with in for my your our you it's yes".split(/\s+/)
+// src/core/changeNumbers.ts
+var EMPTY_WORDS = new Set(
+  "yes yeah yep yup ya ok okay k sure fine good great nice perfect cool alright right correct agreed agree absolutely definitely certainly indeed please pls thanks thank you go ahead on do it that this those these them both all too also and the a an of to one ones other others same sounds looks seems like lets let's let us me we i please then now so well sir it's that's is are be will would should could can just really very much lot lots love idea ideas suggestion suggestions proposal proposals plan change changes changed make made add added stage staged update apply do does done workflow drillmaster with in for my your our you it's yes two three four five six seven eight nine ten every everything each new text texts take out remove again patch recommended".split(/\s+/)
 );
-function namesSomething(quote2) {
-  const words2 = quote2.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
-  return words2.some((word) => !BARE_WORDS.has(word));
+var isEmptyWord = (word) => EMPTY_WORDS.has(word.toLowerCase().replace(/\u2019/g, "'"));
+function namesSomething(words2) {
+  return (words2.toLowerCase().match(/[\p{L}\p{N}'\u2019]+/gu) ?? []).some((word) => !isEmptyWord(word) && !/^\d+$/.test(word));
 }
-function placeOfQuote(line, quote2, verbatim) {
-  if (!line.used) return { at: verbatim ? Math.max(0, line.words.indexOf(quote2)) : -1 };
-  const used = line.used;
+var INTRODUCES = /^(changes?|numbers?)$/i;
+var SINGULAR = /^(change|number)$/i;
+var LIST_WORDS = /* @__PURE__ */ new Set([",", "and", "&"]);
+var EXCLUDES = /(?<![\p{L}\p{N}])(not|no|but|except|without|don['\u2019]?t|skip|leave)(?![\p{L}\p{N}])/iu;
+var SPEAKS_OF_CHANGES = /(?<![\p{L}\p{N}])changes?(?![\p{L}\p{N}])/iu;
+function tokensOf(text) {
+  return [...text.matchAll(/[\p{L}\p{N}]+(?:['\u2019][\p{L}]+|[./:](?=[\p{L}\p{N}])[\p{L}\p{N}]+|-(?=[\p{L}])[\p{L}\p{N}]+)*%?|[^\s]/gu)].map((match) => {
+    const at = match.index;
+    const number2 = /^\d+(['\u2019]s)?$/.test(match[0]) && !/[\p{L}][-./:_]$/u.test(text.slice(0, at)) && !/[./:$_]$/.test(text.slice(0, at));
+    return { text: match[0], at, end: at + match[0].length, kind: number2 ? "number" : /^[\p{L}\p{N}]/u.test(match[0]) ? "word" : "mark" };
+  });
+}
+function itemAt(tokens, start, spoken) {
+  const first = tokens[start]?.text === "#" ? start + 1 : start;
+  const low = tokens[first];
+  if (low?.kind !== "number") return void 0;
+  const from = Number.parseInt(low.text, 10);
+  const joint = tokens[first + 1];
+  const last = tokens[first + 2]?.text === "#" ? first + 3 : first + 2;
+  const high = tokens[last];
+  const to = high?.kind === "number" ? Number.parseInt(high.text, 10) : 0;
+  const isTight = joint?.at === low.end && high?.at === joint.end;
+  const isDash = joint?.text === "-" || joint?.text === "\u2013";
+  const isRange = joint && high && to > from && (isDash ? spoken || isTight : spoken && /^(to|through)$/i.test(joint.text));
+  return isRange ? { from, to, at: low.at, end: high.end, next: last + 1 } : { from, to: from, at: low.at, end: low.end, next: first + 1 };
+}
+function introducedNumbers(tokens) {
+  const found = [];
+  tokens.forEach((token, index) => {
+    if (!INTRODUCES.test(token.text)) return;
+    const singular = SINGULAR.test(token.text);
+    let next = index + 1;
+    for (let item = itemAt(tokens, next, !singular); item; item = itemAt(tokens, next, !singular)) {
+      const after = tokens[item.next];
+      const countsElse = after?.kind === "word" && !LIST_WORDS.has(after.text.toLowerCase()) && !isEmptyWord(after.text);
+      if (singular && next > index + 1 && countsElse) return;
+      found.push(item);
+      next = item.next;
+      while (tokens[next] && LIST_WORDS.has(tokens[next].text.toLowerCase())) next++;
+      if (next === item.next) return;
+    }
+  });
+  return found;
+}
+function plainNumbers(tokens) {
+  const words2 = tokens.filter((token) => token.kind === "word");
+  if (words2.some((token) => !isEmptyWord(token.text) && !/^through$/i.test(token.text))) return void 0;
+  if (tokens.some((token, index) => SINGULAR.test(token.text) && /^(to|through)$/i.test(tokens[index + 2]?.text ?? "") && tokens[index + 3]?.kind === "number")) return void 0;
+  const items = [];
+  for (let index = 0; index < tokens.length; ) {
+    const item = itemAt(tokens, index, true);
+    if (item) items.push(item);
+    index = item?.next ?? index + 1;
+  }
+  return items.length ? { only: words2.every((token) => /^(and|to|through)$/i.test(token.text)), items } : void 0;
+}
+function sentencesOf(text) {
+  const starts = [];
+  let lineAt = 0;
+  for (const line of text.split("\n")) {
+    starts.push({ at: lineAt, from: lineAt });
+    if (/^\s*\d+[.)](?=\s|$)/.test(line)) {
+      for (const marker of line.matchAll(/(?<=^|\s)(\d+)[.)](?=\s|$)/g)) starts.push({ at: lineAt + marker.index, from: lineAt + marker.index + marker[0].length, marker: Number(marker[1]) });
+    }
+    lineAt += line.length + 1;
+  }
+  return starts.flatMap((start, index) => {
+    const end = starts[index + 1]?.at ?? text.length;
+    const sentences = [];
+    let at = start.from;
+    for (const stop of [...text.slice(start.from, end).matchAll(/[.!?;](?=\s)/g)].map((match) => start.from + match.index + 1).concat(end)) {
+      if (stop > at) sentences.push({ at, end: stop, text: text.slice(at, stop), ...start.marker !== void 0 ? { marker: start.marker } : {} });
+      at = stop;
+    }
+    return sentences;
+  });
+}
+var spansOf = (line) => line.answers ?? [{ at: 0, end: line.words.length, own: [{ at: 0, end: line.words.length }] }];
+function numberMentions(line, before) {
+  const mentions = [];
+  const excluded = [];
+  for (const span of spansOf(line)) {
+    const asks = span.question ?? before.map((said) => said.words).join("\n");
+    for (const own of span.own) {
+      for (const sentence of sentencesOf(line.words.slice(own.at, own.end))) {
+        const tokens = tokensOf(sentence.text);
+        if (EXCLUDES.test(sentence.text)) {
+          if (sentence.marker !== void 0) excluded.push({ from: sentence.marker, to: sentence.marker });
+          tokens.forEach((_token, index) => {
+            const item = itemAt(tokens, index, true);
+            if (item) excluded.push(item);
+          });
+          continue;
+        }
+        const plain = plainNumbers(tokens);
+        const items = plain && (!plain.only || SPEAKS_OF_CHANGES.test(asks)) ? plain.items : introducedNumbers(tokens);
+        const start = own.at + sentence.at;
+        for (const item of items) mentions.push({ from: item.from, to: item.to, at: start + item.at, end: start + item.end, sentence: { at: start, end: own.at + sentence.end } });
+      }
+    }
+  }
+  const holds = (range, n) => range.from <= n && n <= range.to;
+  return { of: (n) => excluded.some((range) => holds(range, n)) ? [] : mentions.filter((mention) => holds(mention, n)) };
+}
+function listsNumber(before, n) {
+  const item = new RegExp(`(^|\\n)[ \\t>*_-]*(#${n}(?!\\d)|\\(?${n}[.):])`);
+  return before.some((said) => said.by === "agent" && item.test(said.words));
+}
+
+// src/core/stagingWords.ts
+var overlap = (one, other) => one.at < other.end && other.at < one.end;
+var stretchOf = (line, used) => used.at < 0 ? { at: 0, end: line.words.length } : { at: used.at, end: used.quote.length >= MAX_QUOTE_LENGTH ? line.words.length : used.at + used.quote.length };
+function placeOfEdit(line, before, claim) {
+  const at = claim.verbatim ? Math.max(0, line.words.indexOf(claim.quote)) : -1;
+  const mentions = numberMentions(line, before);
+  const isStaged = claim.numberNow !== void 0;
+  const number2 = isStaged ? line.change_number ?? void 0 : claim.number !== void 0 && listsNumber(before, claim.number) ? claim.number : void 0;
+  const named = number2 === void 0 ? [] : mentions.of(number2);
+  if (number2 !== void 0 && named.length) {
+    const earlier = line.used?.find((used) => used.number !== void 0 ? used.number === number2 : named.some((mention) => overlap(mention, stretchOf(line, used))));
+    if (!earlier) return { at, number: number2 };
+    const now = isStaged && claim.numberNow !== number2 ? ` (now number ${claim.numberNow})` : "";
+    return { why: `Owner's line names change ${number2}${now}, and that already staged "${earlier.change}"; one line stages one edit of a change it names by number.` };
+  }
+  return line.used ? placeOfWords(line, line.used, claim, (n) => mentions.of(n).map((mention) => mention.sentence)) : { at };
+}
+function placeOfWords(line, used, { quote: quote2, verbatim }, sentencesNaming) {
   const staged = used.length ? used.map((earlier) => `"${earlier.change}"`).join(", ") : "another change";
   if (!verbatim) return { why: `Owner's line was already used to stage ${staged}, and the words given for this edit are not in it word for word.` };
-  if (!namesSomething(quote2)) return { why: `Owner's "${quote2}" was already used to stage ${staged}; a yes stages one change, so Owner must name this one.` };
-  const taken = (at) => used.some((earlier) => earlier.at < 0 || at < earlier.at + earlier.quote.length && earlier.at < at + quote2.length);
-  for (let at = line.words.indexOf(quote2); at >= 0; at = line.words.indexOf(quote2, at + 1)) if (!taken(at)) return { at };
-  return { why: `Owner's words "${quote2}" already staged ${staged}; they count for no other change.` };
+  const taken = used.flatMap((earlier) => [stretchOf(line, earlier), ...earlier.number !== void 0 ? sentencesNaming(earlier.number) : []]);
+  let isNamed = false;
+  for (let at = line.words.indexOf(quote2); at >= 0; at = line.words.indexOf(quote2, at + 1)) {
+    const place = { at, end: at + quote2.length };
+    if (!namesInPlace(line, used, place)) continue;
+    isNamed = true;
+    if (!taken.some((stretch) => overlap(stretch, place))) return { at };
+  }
+  return isNamed ? { why: `Owner's words "${quote2}" already staged ${staged}; they count for no other change.` } : { why: `Owner's "${quote2}" was already used to stage ${staged}; a yes stages one change, so Owner must name this one.` };
+}
+function namesInPlace(line, used, place) {
+  if (!line.answers) return namesSomething(line.words.slice(place.at, place.end));
+  const answer = spansOf(line).find((span) => span.at <= place.at && place.end <= span.end);
+  if (!answer) return false;
+  const within = (stretch) => overlap(stretch, place) ? line.words.slice(Math.max(stretch.at, place.at), Math.min(stretch.end, place.end)) : "";
+  const own = answer.own.map(within).join(" ");
+  if (namesSomething(own)) return true;
+  const isFirst = !used.some((earlier) => overlap(stretchOf(line, earlier), answer));
+  return isFirst && own.trim() !== "" && answer.question_at !== void 0 && namesSomething(within(answer.question_at));
 }
 
 // src/core/history.ts
@@ -13394,7 +13536,7 @@ var TOOLS = [
       'Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says "stage" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.',
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
       "- add {change, purpose, ops}: stage one change to the Drillmaster workflow, in Owner's words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), and its workflow operations. Once the version applies, each open work item moves to it at once, on its step.",
-      `  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked ("Do you want to change the Drillmaster workflow: <change>?"). A yes stages one change; a line of Owner's that names several changes stages each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.`,
+      `  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked ("Do you want to change the Drillmaster workflow: <change>?"). A yes stages one change; a line of Owner's that names several changes, in words or by number ("changes 3, 4 and 5", "3 to 5"), stages one edit of each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.`,
       "- patch {n, patch: {change?, purpose?, ops?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner's words, as add does.",
       "  Each change's operations see the workflow as the changes before it leave it. A reference that does not resolve yet can be staged; before_hand_in in the answer lists what to mend before the hand-in. An edit that makes a later change point at another stage, step or rule than before, or changes which rules its steps check, is refused, naming the changes to fix.",
       "- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner's approval stands, and your question that waits for Owner. It reads Owner's words on them first.",
@@ -15251,7 +15393,9 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
    * decideFromOwnerWords, with the reading's error, if it failed. One reading stages at most one edit
    * of the staged change: another it would stage is left unread, so it is read again on words the
    * first did not use up. A staged edit on an Owner line an earlier edit used counts only where its
-   * quote names something else in that line (placeOfQuote).
+   * quote or its number names something else in that line (placeOfEdit), judged on the words as they are
+   * after the reading: another call can have used them meanwhile (round 37, D6). `unread` says why an
+   * edit was left unread.
    */
   async readOwnerWords(projectDir, isOfInterest, extraQuestions = () => []) {
     const questionsOf = (state2, events2) => [...new Map([...pendingOwnerQuestions(state2), ...extraQuestions(state2, events2)].map((question) => [wordsKeyOf(question), question])).values()];
@@ -15259,7 +15403,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     const state = foldState(events);
     const toRead = questionsOf(state, events).filter(isOfInterest).flatMap((question) => {
       const key = wordsKeyOf(question);
-      const words2 = ownerWordsIn(events, wordsWindowOf(state, question));
+      const words2 = wordsFor(state, events, question);
       const lastOwnerWords = words2.findLast((line) => line.by === "owner");
       return lastOwnerWords && state.ownerWordsJudged[key] !== lastOwnerWords.event_id ? [{ key, shown: shownKeyOf(state, question), question, words: words2, lastOwnerWords: lastOwnerWords.event_id }] : [];
     });
@@ -15279,7 +15423,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       const lines = [];
       const rejected = [];
       const unread = /* @__PURE__ */ new Set();
-      let stagedOne = false;
+      const whyUnread = {};
+      let stagedKey;
       for (const decision of decisions) {
         const currentEvents = await this.logOf(projectId).events();
         const current = foldState(currentEvents);
@@ -15308,20 +15453,30 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         }
         let chat = decision;
         if (question.kind === "staged_edit" && decision.decision === "accepted") {
-          if (stagedOne) {
+          if (stagedKey !== void 0) {
             unread.add(decision.key);
             continue;
           }
-          const words2 = toRead.find((read) => read.key === decision.key).words;
-          const line = words2.find((candidate) => candidate.by === "owner" && candidate.event_id === decision.owner_words);
-          const place = placeOfQuote(line, decision.quote, decision.quote_verbatim);
+          const read = new Set(toRead.find((asked) => asked.key === decision.key).words.map((line2) => line2.event_id));
+          const words2 = wordsFor(current, currentEvents, question).filter((line2) => read.has(line2.event_id));
+          const lineAt = words2.findIndex((candidate) => candidate.by === "owner" && candidate.event_id === decision.owner_words);
+          const line = words2[lineAt];
+          if (!line) {
+            unread.add(decision.key);
+            whyUnread[decision.key] = `Owner's words ("${decision.quote}") count no more: another edit was staged on newer words of Owner's while Drillmaster read them.`;
+            continue;
+          }
+          const { staging } = question;
+          const { quote_verbatim: verbatim, number: number2, ...said } = decision;
+          const before = words2.slice(words2.findLastIndex((earlier, index) => index < lineAt && earlier.by === "owner") + 1, lineAt);
+          const place = placeOfEdit(line, before, { quote: said.quote, verbatim, ...staging.action === "add" ? { ...number2 !== void 0 ? { number: number2 } : {} } : { numberNow: staging.n } });
           if ("why" in place) {
             undecided[decision.key] = place.why;
             continue;
           }
           const usedUp = words2.filter((candidate) => candidate.by === "owner" && !candidate.used).map((candidate) => candidate.event_id);
-          chat = { ...decision, quote_at: place.at, words_used: [.../* @__PURE__ */ new Set([...usedUp, line.event_id])] };
-          stagedOne = true;
+          chat = { ...said, quote_at: place.at, words_used: [.../* @__PURE__ */ new Set([...usedUp, line.event_id])], ...place.number !== void 0 ? { quote_number: place.number } : {} };
+          stagedKey = decision.key;
         }
         const decided = decideOwnerQuestion(current, question, chat);
         for (const newEvent of decided.events) await this.appendEvent(project2, withOwnerSession(currentEvents, newEvent));
@@ -15329,8 +15484,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         if (decision.decision === "rejected") rejected.push(decision.key);
       }
       const judged = toRead.filter(({ key }) => !unread.has(key));
-      if (judged.length) await this.appendEvent(project2, { type: "owner_words_judged", judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...undecided[key] ? { undecided_why: undecided[key] } : {} })), ...error ? { error } : {} });
-      return { lines, rejected, ...error ? { error } : {} };
+      if (judged.length) await this.appendEvent(project2, { type: "owner_words_judged", judged: judged.map(({ key, lastOwnerWords }) => ({ question: key, last_words: lastOwnerWords, ...key === stagedKey ? { staged: true } : {}, ...undecided[key] ? { undecided_why: undecided[key] } : {} })), ...error ? { error } : {} });
+      return { lines, rejected, unread: whyUnread, ...error ? { error } : {} };
     });
   }
   /**
@@ -15570,11 +15725,13 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     const decided = [];
     let saidNo = false;
     let error;
+    let unread;
     for (let reading = 0; reading < 2; reading++) {
       const read = await this.readOwnerWords(projectDir, (question) => question.kind === "staged_edit", (state2) => [stagedEditQuestion(state2, edit)].filter((question) => question !== void 0));
       decided.push(...read.lines);
       saidNo ||= read.rejected.includes(key);
       error = read.error;
+      unread = read.unread?.[key];
       if (saidNo || !read.lines.length || stagedHere(await this.events(projectDir))) break;
     }
     const events = await this.events(projectDir);
@@ -15586,7 +15743,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         if (now.stageAsk?.key !== editKey) await this.appendEvent(project2, { type: "stage_asked", staging: edit, key: editKey, ask: before.ask, on_version: now.staged?.base_version ?? now.workflow.version });
       });
       const others = decided.length ? `${decided.join(" ")} ` : "";
-      const why = state.ownerWordsUndecided[key];
+      const why = unread ?? state.ownerWordsUndecided[key];
       const found = error ? `Drillmaster could not read Owner's words: ${error}${/[.!?]$/.test(error) ? "" : "."}${/No reviewer is configured/.test(error) ? " Drillmaster's reviewer is off (DRILLMASTER_REVIEWER); turn it on with DRILLMASTER_REVIEWER=claude, or in a sandbox start it with --reviewer claude." : ""} This is not Owner's answer.` : `Drillmaster did not find Owner asking for this change to the Drillmaster workflow, or saying yes to it.${why ? ` ${why}` : ""}`;
       throw new UserError(
         `${others}Not staged: ${found} Ask Owner: "${before.ask}" It waits as your question: workflow_stage show and the viewer's process page show it, and Owner's yes stages it at your next workflow_stage call. Owner's words about files, commits or code are about git, not about the Drillmaster workflow.`,
@@ -15597,7 +15754,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     return {
       ...this.stagedView(events),
       decided_in_chat: decided,
-      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: ask Owner about the next. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`
+      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: stage the next change that Owner's line named, or ask Owner about it. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`
     };
   }
   rebaseStaged(projectDir, rewritten) {
@@ -16159,6 +16316,12 @@ function withSubmissionsLinked(events, stored) {
     const submitted = stored().findLast((candidate) => candidate.type === submittedType);
     return submitted ? { ...event, submitted_event: submitted.id } : event;
   });
+}
+function wordsFor(state, events, question) {
+  const words2 = ownerWordsIn(events, wordsWindowOf(state, question));
+  if (question.kind !== "staged_edit" || question.staging.action === "add") return words2;
+  const { n } = question.staging;
+  return words2.map((line) => line.by === "owner" ? { ...line, change_number: changeNumberAt(state, events, n, line.event_id) } : line);
 }
 function showsItem(read, decision, item) {
   const words2 = read.find((question) => question.key === decision.key)?.words ?? [];
