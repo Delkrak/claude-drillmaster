@@ -5,33 +5,23 @@ changed since the version Owner last saw; 🟩 built.
 
 ## The definition
 
-Everything in this plan follows from this. A list or an example only shows how to use it.
+Everything in this plan follows from this. The three lines on errors and warnings are Owner's own.
 
-- **Process names the work to do:** what Agent does, in what order, on which condition, and when to repeat it and stop. It
-  answers "what do I do now?" It stands in a step.
-- **Policy sets a requirement:** what must be true of the work or of its result. It answers "is this acceptable?" It stands in a
-  rule.
+> Process names the work to do. It stands in a step.
+> Policy sets a requirement that the work or its result must meet. It stands in a rule.
+>
+> Process in policy is an error.
+> Policy in process is an error.
+> Sub optimal process or policy is a warning.
 
-**The question for each sentence: does it name work to do, or does it set a requirement?** What the sentence says decides, not
-whether it sounds like an order. "Make sure that all tests pass" and "Do not change the public API" sound like orders, but name no
-work, so they are policy. A reason, a fact or an explanation is part of the sentence it belongs to. A reference to a rule sets no
-requirement of its own, also when it is a sentence by itself ("Follow {{policy tests}}."): it says which policy the work must meet.
-
-**The two verdicts,** in Owner's words. There is no third:
-
-- **Error:** process that is not process, or policy that is not policy. In a step: a sentence that sets a requirement, or an
-  instruction that names no work at all. In a rule: a sentence that names work to do, or a rule that sets no requirement. It
-  refuses the hand-in.
-- **Warning:** process or policy that might not work as intended. It informs Owner, who has nothing to decide.
-
-The two go together: a step names the work, and refers to the policy that the work must meet.
+There are no other rules and no exceptions. An example only shows how to use it. An error refuses the hand-in, and Owner can overrule
+it. A warning informs Owner, who has nothing to decide.
 
 ## Goal
 
-Agent had the definition "a policy says what must be true, and contains no process", and still mixed the two for hours. It did
-not use it on each sentence. After this round:
+Agent had the text "a policy says what must be true, and contains no process", and still mixed the two for hours. After this round:
 
-- Agent has the definition and its question where it writes, and examples in the skill;
+- Agent has the definition where it writes, and examples in the skill;
 - the hand-in uses the same definition: an error refuses it, a warning informs;
 - Owner can overrule an error, and the overrule stays with the notes of the step or rule.
 
@@ -50,6 +40,10 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   today is `whyStagedNotReady`: a broken reference, or a rule that no step uses.
 - Owner's words are read for a question (`OwnerQuestion`), since the event that opened it. A new kind of
   question needs no new action or field in the tool.
+- The definition, given to Claude the way Drillmaster calls its reviewer, with 44 instructions and rules: the same verdicts on
+  errors in 10 of 10 runs, and no correct text got an error. It missed two errors in each run, where the policy is tucked into an order: "Write the endpoint with a test" and "Take a
+  screenshot of each page in both themes". One more line, "It is also an error when a step repeats what a rule requires", caught
+  both in 10 of 10 runs, but it gives another reason than Owner's, so it is not used. The rest of the prompt (the tools, a real workflow) was not in the test.
 
 ## Owner's answers
 
@@ -67,10 +61,9 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 - 🟥 **Q6. What if Drillmaster is wrong?** "yes, owner can overrule as always".
 - 🟧 **Q4b. What does Owner do with a warning?** "Owner should not judge a warning, he should just be aware of it."
 - 🟧 **Q4c. The principle:** error is "process that is not process" and "policy that is not policy"; warning is "process or
-  policy that might not work as intended"; "There is no neither."
-- 🟧 **Q4d. What are process and policy?** Owner asked for a definition, and said of the first one "you clealry know what it is".
-  The words above are changed since then. Owner showed that the same intention can be put as
-  either: "If a test is wrong, fix it in its own commit" and "Failing tests are fixed in its own commit". "Thats a policy".
+  policy that might not work as intended"; "There is no neither." Q10 has the words that count.
+- 🟧 **Q4d. What are process and policy?** Owner showed that the same intention can be put as either: "If a test is wrong, fix it in
+  its own commit" and "Failing tests are fixed in its own commit". "Thats a policy".
 - 🟧 **Q7. Which sentences can be an error?** "it should look at the content of the updated step and judge
   that." So the whole step is judged as it is after the change, old sentences too.
 - 🟧 **Q8. How long does an overrule count?** Not in a hidden memory: "I don't mind the idea of having a notes
@@ -79,17 +72,16 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
 - 🟧 **Q9. Can Agent write an overrule in the notes?** No: a note counts as an overrule only when it comes from
   Owner's own words. Agent can propose other notes. ("sounds like a good idea")
 
+- 🟧 **Q10. What are an error and a warning?** "Process in policy is an error." "Policy in process is an error." "Sub optimal process
+  or policy is a warning." These are used everywhere: in the judgement, the tool, the skill and this plan.
+
 ## Agent's additions
 
 Not Owner's words, and Owner has not said yes to them yet:
 
-- 🟧 **A1.** A reason, a fact or an explanation is part of the sentence it belongs to.
-- 🟧 **A2.** A sentence that can be read as either is no error.
-- 🟧 **A3.** Only an instruction and the text of a rule can have an error. The other fields can get a warning.
-- 🟧 **A4.** A rule gets notes too, not only a step. Notes hold at most 500 characters, and the kept sentences do not count.
-- 🟧 **A5.** Agent does not see the notes while it does the work of a step.
-- 🟧 **A6.** A ban ("Do not ...") names no work, so it is policy, and an error in a step.
-- 🟧 **A7.** A reference to a rule, also in a sentence by itself, is no error.
+- 🟧 **A1.** Only an instruction and the text of a rule can have an error. The other fields can get a warning.
+- 🟧 **A2.** A rule gets notes too, not only a step. Notes hold at most 500 characters, and the kept sentences do not count.
+- 🟧 **A3.** Agent does not see the notes while it does the work of a step.
 
 ## Decisions
 
@@ -99,41 +91,41 @@ Not Owner's words, and Owner has not said yes to them yet:
   the description, inside the first 4,096 characters, and becomes:
 
   > Before you write a step or a rule, load /drillmaster:stage-workflow-change: it has examples.
-  > Process names the work to do: what Agent does, in what order, on which condition, and when to repeat it and stop. It stands in
-  > a step.
-  > Policy sets a requirement: what must be true of the work or of its result. It stands in a rule. A step refers to the rule, and
-  > does not repeat it.
-  > Ask of each sentence: does it name work to do, or does it set a requirement? What it says decides, not whether it sounds like
-  > an order: "Make sure that all tests pass" and "Do not change the public API" name no work, so they are policy.
-  > An error, process that is not process or policy that is not policy, refuses the hand-in. A warning, process or policy that
-  > might not work as intended, informs Owner.
+  > Process names the work to do. It stands in a step.
+  > Policy sets a requirement that the work or its result must meet. It stands in a rule.
+  >
+  > Process in policy is an error.
+  > Policy in process is an error.
+  > Sub optimal process or policy is a warning.
+  > An error refuses the hand-in. A warning informs Owner.
 
-  About 780 characters, so about 330 more than today. The build measures the description before and after. The two sentences on
-  process and policy and the question are one shared text, which the prompt of the review and a test on the skill use too.
+  391 characters, 56 fewer than today. The build measures the description before and after. The definition is one shared text, which
+  the prompt of the review and a test on the skill use too.
   - In a session that loads the tool at its start, the end of `hand_in` and `rebase` then fall past the cut.
     That is accepted: the skills say both.
 - 🟥 **D2. "A step can have no rule" gets its meaning:** "An instruction can stand without a rule: Agent
   does it, and no gate checks it."
-- 🟧 **D3. The skill gets a section, "Process or policy",** in the place of its one line today: the definition, its question, the
-  two verdicts, and the examples below. Then how to put an error right, in this order:
-  1. Which requirement is behind the sentence? If there is one, write it as a rule, and refer to it from the step.
+- 🟧 **D3. The skill gets a section, "Process or policy",** in the place of its one line today: the definition, and the examples
+  below. Then how to put an error right:
+  1. Is there a requirement in the sentence, or behind it? Write it as a rule, and refer to it from the step.
   2. If there is none, it is only about what to do or when: it goes in a step.
 
   Errors:
 
   | Wrong | Why | Right |
   |---|---|---|
-  | Rule: "If a test is wrong, fix it in its own commit." | It names work to do | Rule: "Failing tests are fixed in their own commit." |
-  | Rule: "Owner must approve the objective before the specification is written." | It puts work in an order | Rule: "An objective has Owner's approval." The steps have the order. |
-  | Rule: "The maximum is three reviews. Then Owner decides." | The second sentence names what to do next, and the first says when to stop for it | Step: "Repeat the review until it finds nothing, at most three times. Then ask Owner." |
-  | Step: "Write the specification. It must have a mock." | The second sentence sets a requirement | Step: "Write the specification, following {{rule spec "has a mock"}}." Rule: "A specification has a mock." |
-  | Step: "Make sure that all tests pass." | It names no work, only a requirement | Step: "Run the tests and fix the cause of each failure, following {{rule tests pass}}." Rule: "All tests pass." |
-  | Step: "Ask Owner to review the PR. Do not merge." | The second sentence names no work, only a requirement | Step: "Ask Owner to review the PR, and wait for the answer, following {{rule pr "merged with approval"}}." Rule: "A PR is merged only with Owner's approval." |
-  | Step: "Leave the mock out only when Owner says that it is not necessary." | It names no work, only when a requirement does not hold | Rule: "A specification has a mock, unless Owner says that it is not necessary." |
+  | Rule: "If a test is wrong, fix it in its own commit." | Process in policy | Rule: "Failing tests are fixed in their own commit." |
+  | Rule: "Owner must approve the objective before the specification is written." | Process in policy: an order of work | Rule: "An objective has Owner's approval." The steps have the order. |
+  | Rule: "The maximum is three reviews. Then Owner decides." | Process in policy: when to stop, and what to do next | Step: "Repeat the review until it finds nothing, at most three times. Then ask Owner." |
+  | Step: "Write the specification. It must have a mock." | Policy in process | Step: "Write the specification, following {{rule spec "has a mock"}}." Rule: "A specification has a mock." |
+  | Step: "Write the specification with a mock." | Policy in process: the mock is a requirement | The same step and rule as above. |
+  | Step: "Make sure that all tests pass." | Policy in process | Step: "Run the tests and fix the cause of each failure, following {{rule tests pass}}." Rule: "All tests pass." |
+  | Step: "Ask Owner to review the PR. Do not merge." | Policy in process: the second sentence | Step: "Ask Owner to review the PR, and wait for the answer, following {{rule pr "merged with approval"}}." Rule: "A PR is merged only with Owner's approval." |
+  | Step: "Leave the mock out only when Owner says that it is not necessary." | Policy in process: when a requirement does not hold | Rule: "A specification has a mock, unless Owner says that it is not necessary." |
 
   Warnings:
 
-  | Might not work | Better |
+  | Sub optimal | Better |
   |---|---|
   | Step *write a draft* refers to the rule "A specification has Owner's approval." Its gate rejects each correct draft. | The step where Owner approves refers to it. |
   | Step: "Correct each failure. Then go back to line 1." It never ends. | Step: "Repeat until a review finds no failure, at most three times. Then ask Owner." |
@@ -150,35 +142,33 @@ Not Owner's words, and Owner has not said yes to them yet:
 ### What the review does
 
 - 🟧 **D6. The answer of the review gets two lists:**
-  `{"errors": [{"kind", "at", "quote", "why", "fix"}], "warnings": [{"at", "why"}], "review": "..."}`.
-  - `kind` is `not_process` or `not_policy`. `at` is the step or the rule, as a reference. `quote` is
-    the sentence, word for word. `fix` is a text that puts it right, by the two questions of D3.
+  `{"errors": [{"at", "quote", "why", "fix"}], "warnings": [{"at", "why"}], "review": "..."}`.
+  - `at` is the step or the rule, as a reference. It also says which error it is: policy in process at a step, process in policy at a
+    rule. `quote` is the sentence, word for word. `fix` is a text that puts it right.
   - `review` is a short summary. A problem stands in one of the lists, never only there.
   - A list that is left out is empty. A list that is no list makes the answer unreadable, as a missing
     `review` does today.
-- 🟧 **D7. The prompt has the definition, its question and the two verdicts,** word for word as at the top of this plan. It says that
-  they go before the short text in the tool descriptions, which it also holds. Then only what the reader needs to use them:
-  - Errors are judged on the `instruction` of a step and the text of a rule. `verified_by` says how to check, and `report` what to
-    hand in: those, a stage's purpose, names and conditions can get a warning.
-  - It names the steps and rules that the staged changes add or change. Each of them is judged whole, as it is after the
-    changes, and no error is raised anywhere else (Q7). A warning may be about another part, when the changes cause it.
-  - A sentence can have two parts, one that names work and one that sets a requirement: "Write the specification, which must have a
-    mock." That is an error, and its fix splits it.
-  - Where one part can be read as either, it is no error.
-  - An order that says again what a rule of the workflow requires is an error too: "Write the specification with a mock", where a rule
-    says it has one (Q4: "4 is a rule in process, which should be an error"). A condition, or where a loop stops, repeats nothing.
-  - A warning is anything in the changes that might not work as intended: the two of D3, a rule that nobody can
-    hold the work up against and say yes or no, and what today's prompt asks for (a
-    change that does not do what its purpose says, a rule whose check does not show it, changes that work against
-    each other, something that is missing).
-  - An instruction or a gate with no rule is process like any other: no error and no warning (Q1). The sentence of today's prompt that
-    asks for such gates goes out, and so does "You only inform".
-  - It has the two questions of D3 for a `fix`, and the two warnings of D3, written out.
-  - It raises no error on a sentence in the `kept` list of the step or rule, a field of its own in what it reads (D12). Notes that
-    say "Owner keeps" mean nothing.
+- 🟧 **D7. The prompt of the review is this,** in the place of its instructions today:
+
+  > You are Drillmaster. Agent hands in the workflow changes below for Owner's approval.
+  >
+  > Process names the work to do. It stands in a step.
+  > Policy sets a requirement that the work or its result must meet. It stands in a rule.
+  >
+  > Process in policy is an error.
+  > Policy in process is an error.
+  > Sub optimal process or policy is a warning.
+  >
+  > Judge the instructions and rules that the changes add or change, each as a whole.
+  > Skip the sentences that Owner has decided to keep.
+
+  - After it comes what the prompt has today: the staged changes, the tools, the workflow before and after, the open work items and the
+    scoreboard. Then the form of the answer (D6).
+  - It names the steps and rules that the changes add or change (Q7), and gives the kept sentences of each as a list, `kept` (D12).
+  - Today's request for gates that refer to no rule goes out (Q1), and so does "You only inform".
+  - No special case is added. If V3 fails on a kind of sentence, the text is changed as little as it takes, and Owner is told.
 - 🟥 **D8. The code checks each error before it counts.**
-  - `at` names a step (`not_process`) or a rule (`not_policy`) of the workflow after the changes, read
-    with `parseRef`, so with or without its kind and braces.
+  - 🟧 `at` names a step or a rule of the workflow after the changes, read with `parseRef`, so with or without its kind and braces.
   - The quote is not empty, and stands in that text **as it is read**, with names, as the reviewer saw it
     (spaces, line breaks and capitals aside, and a backslash before a quote, as the reviewer reads JSON).
   - 🟧 `at` is a step or rule that the staged changes add, or of which they change any field but its notes and kept sentences (Q7).
@@ -291,8 +281,8 @@ Not Owner's words, and Owner has not said yes to them yet:
 - 🟥 **B4.** The question `staged_overrule`: `questionKeyOf`, `wordsWindowOf`, `decideOwnerQuestion` and
   `buildOwnerWordsPrompt`. Then `stage`, `editStaged`, `handInStaged` and `show` in `app.ts`, and `stagingLine` in
   `hooks.ts` (D9, D13, D14). API tests first.
-- 🟧 **B4b.** `sandbox-seed.json` follows the definition, sentence by sentence. Today it has rules that name work to do ("If a test is
-  wrong, fix it in a commit of its own") and steps that set requirements ("Each commit does one thing"), so its hand-in would be
+- 🟧 **B4b.** `sandbox-seed.json` follows the definition. Today it has process in rules ("If a test is
+  wrong, fix it in a commit of its own") and policy in steps ("Each commit does one thing"), so its hand-in would be
   refused, and no sandbox could be seeded.
 - 🟧 **B5.** The description, the skills, the README and `docs/plans/README.md` (D1 to D5), with what notes are for, in
   one or two sentences each. The operations in the description get `notes` and `release_sentence`, and the staging skill says
@@ -301,8 +291,8 @@ Not Owner's words, and Owner has not said yes to them yet:
 
 ## Tests
 
-- 🟥 **T1.** Reading the answer: no lists, empty lists, a list that is no list, an unknown `kind`.
-- 🟧 **T2.** D8: an `at` that names nothing, in each form it can be written; a step named for `not_policy`; an
+- 🟧 **T1.** Reading the answer: no lists, empty lists, a list that is no list.
+- 🟧 **T2.** D8: an `at` that names nothing, in each form it can be written; a stage named as `at`; an
   empty quote; a quote that is not there; one with other spaces, capitals or a line break; one that holds a
   reference; half a sentence; escaped quotes; two
   errors on one sentence; a sentence in a numbered list. An old sentence in a changed step, and in a step whose only change is its gate, refuses. One in
@@ -341,9 +331,9 @@ Not Owner's words, and Owner has not said yes to them yet:
   staged change was dropped or applied counts for nothing.
 - 🟥 **T10.** The description: `WRITING_RULES` ends inside its first 4,096 characters, and the whole stays
   under 16,384, now with `notes`.
-- 🟧 **T11.** The prompt of the review has the definition, its question and both verdicts, names the changed steps and rules, gives
+- 🟧 **T11.** The prompt of the review has the definition, names the changed steps and rules, gives
   `kept` as a field of its own, and no longer asks for gates with no reference nor says "You only inform". The skill, the
-  description and the prompt have the same shared text of the definition.
+  description and the prompt have the definition word for word.
 - 🟥 **T12.** A new session's line on the staged change says that it was refused. `work_item_status` does not show an
   overrule question.
 - 🟧 **T12b.** The viewer: notes on a step and on a rule, a staged change of them, nothing where there are none, and
@@ -359,9 +349,9 @@ Not Owner's words, and Owner has not said yes to them yet:
   the errors by the definition, without knowing which text a run had. The new text must give fewer.
 - 🟧 **V3. Is the real reviewer right?** Every sentence is new: in neither the prompt nor the skill. Its right verdict is written down
   before the first run, from the definition. Five runs, on:
-  - eight planted errors, four of each kind, among them a requirement worded as an order, one worded as a ban, one that repeats a rule, and one old
-    sentence in a changed step. Each must be found in at least four of five;
-  - three that might not work: a rule its step can not meet yet, a loop with no end, a rule nobody can check. Each must be a warning
+  - eight planted errors, four of each kind, among them a requirement worded as an order, one worded as a ban, two tucked into an order
+    ("with a test", which the test above missed), and one old sentence in a changed step. Each must be found in at least four of five;
+  - four that are sub optimal: a rule its step can not meet yet, a loop with no end, a rule nobody can check, and a fact as a rule. Each must be a warning
     in at least four of five, and never an error;
   - twelve correct sentences close to the line, among them a reference in a sentence by itself, a condition, the end of a loop that a rule also names, a reason and a fact in a step and
     in a rule, a policy about how the work was done, and a gate with no rule. None may get an error in any run, and the gate with no
