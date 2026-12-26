@@ -59,35 +59,35 @@ Release 0.35.0, on #109's branch (0.34.0), which is on #110's (0.33.0).
   interpretation thing, so it should result in a warning."
 - 🟥 **Q5. What does an error do?** "error refuse handin".
 - 🟥 **Q6. What if Drillmaster is wrong?** "yes, owner can overrule as always".
-- 🟧 **Q4b. What does Owner do with a warning?** "Owner should not judge a warning, he should just be aware of it."
-- 🟧 **Q4c. The principle:** error is "process that is not process" and "policy that is not policy"; warning is "process or
+- 🟥 **Q4b. What does Owner do with a warning?** "Owner should not judge a warning, he should just be aware of it."
+- 🟥 **Q4c. The principle:** error is "process that is not process" and "policy that is not policy"; warning is "process or
   policy that might not work as intended"; "There is no neither." Q10 has the words that count.
-- 🟧 **Q4d. What are process and policy?** Owner showed that the same intention can be put as either: "If a test is wrong, fix it in
+- 🟥 **Q4d. What are process and policy?** Owner showed that the same intention can be put as either: "If a test is wrong, fix it in
   its own commit" and "Failing tests are fixed in its own commit". "Thats a policy".
-- 🟧 **Q7. Which sentences can be an error?** "it should look at the content of the updated step and judge
+- 🟥 **Q7. Which sentences can be an error?** "it should look at the content of the updated step and judge
   that." So the whole step is judged as it is after the change, old sentences too.
-- 🟧 **Q8. How long does an overrule count?** Not in a hidden memory: "I don't mind the idea of having a notes
+- 🟥 **Q8. How long does an overrule count?** Not in a hidden memory: "I don't mind the idea of having a notes
   field per step either, which will make it much more flexible. I think we should include the notes field and
   introduce the memory. It should be limited in length, so it don't bloat it too much."
-- 🟧 **Q9. Can Agent write an overrule in the notes?** No: a note counts as an overrule only when it comes from
+- 🟥 **Q9. Can Agent write an overrule in the notes?** No: a note counts as an overrule only when it comes from
   Owner's own words. Agent can propose other notes. ("sounds like a good idea")
 
-- 🟧 **Q10. What are an error and a warning?** "Process in policy is an error." "Policy in process is an error." "Sub optimal process
+- 🟥 **Q10. What are an error and a warning?** "Process in policy is an error." "Policy in process is an error." "Sub optimal process
   or policy is a warning." These are used everywhere: in the judgement, the tool, the skill and this plan.
 
 ## Agent's additions
 
 Not Owner's words, and Owner has not said yes to them yet:
 
-- 🟧 **A1.** Only an instruction and the text of a rule can have an error. The other fields can get a warning.
-- 🟧 **A2.** A rule gets notes too, not only a step. Notes hold at most 500 characters, and the kept sentences do not count.
-- 🟧 **A3.** Agent does not see the notes while it does the work of a step.
+- 🟥 **A1.** Only an instruction and the text of a rule can have an error. The other fields can get a warning.
+- 🟥 **A2.** A rule gets notes too, not only a step. Notes hold at most 500 characters, and the kept sentences do not count.
+- 🟥 **A3.** Agent does not see the notes while it does the work of a step.
 
 ## Decisions
 
 ### What Agent reads
 
-- 🟧 **D1. The tool has the definition, near its start.** `WRITING_RULES` moves to right after the first line of
+- 🟥 **D1. The tool has the definition, near its start.** `WRITING_RULES` moves to right after the first line of
   the description, inside the first 4,096 characters, and becomes:
 
   > Before you write a step or a rule, load /drillmaster:stage-workflow-change: it has examples.
@@ -105,7 +105,7 @@ Not Owner's words, and Owner has not said yes to them yet:
     That is accepted: the skills say both.
 - 🟥 **D2. "A step can have no rule" gets its meaning:** "An instruction can stand without a rule: Agent
   does it, and no gate checks it."
-- 🟧 **D3. The skill gets a section, "Process or policy",** in the place of its one line today: the definition, and the examples
+- 🟥 **D3. The skill gets a section, "Process or policy",** in the place of its one line today: the definition, and the examples
   below. Then how to put an error right:
   1. Is there a requirement in the sentence, or behind it? Write it as a rule, and refer to it from the step.
   2. If there is none, it is only about what to do or when: it goes in a step.
@@ -132,7 +132,7 @@ Not Owner's words, and Owner has not said yes to them yet:
 
   It also says that Owner sees the final text, with its rules, before the question: in a message of its own, or in the
   question itself, as the question can cover the text above it. #109 gives the way to read that text.
-- 🟧 **D4. `commit-workflow-changes`** says what to do with a refused hand-in: show Owner each error, with
+- 🟥 **D4. `commit-workflow-changes`** says what to do with a refused hand-in: show Owner each error, with
   the sentence, why, and a text that fixes it. Owner fixes it (an edit, with Owner's yes, as always) or
   overrules it. The warnings are shown with the review, for Owner to know: Agent asks
   nothing about them, and the approval needs no answer to them.
@@ -141,14 +141,14 @@ Not Owner's words, and Owner has not said yes to them yet:
 
 ### What the review does
 
-- 🟧 **D6. The answer of the review gets two lists:**
+- 🟥 **D6. The answer of the review gets two lists:**
   `{"errors": [{"at", "quote", "why", "fix"}], "warnings": [{"at", "why"}], "review": "..."}`.
   - `at` is the step or the rule, as a reference. It also says which error it is: policy in process at a step, process in policy at a
     rule. `quote` is the sentence, word for word. `fix` is a text that puts it right.
   - `review` is a short summary. A problem stands in one of the lists, never only there.
   - A list that is left out is empty. A list that is no list makes the answer unreadable, as a missing
     `review` does today.
-- 🟧 **D7. The prompt of the review is this,** in the place of its instructions today:
+- 🟥 **D7. The prompt of the review is this,** in the place of its instructions today:
 
   > You are Drillmaster. Agent hands in the workflow changes below for Owner's approval.
   >
@@ -168,16 +168,16 @@ Not Owner's words, and Owner has not said yes to them yet:
   - Today's request for gates that refer to no rule goes out (Q1), and so does "You only inform".
   - No special case is added. If V3 fails on a kind of sentence, the text is changed as little as it takes, and Owner is told.
 - 🟥 **D8. The code checks each error before it counts.**
-  - 🟧 `at` names a step or a rule of the workflow after the changes, read with `parseRef`, so with or without its kind and braces.
+  - 🟥 `at` names a step or a rule of the workflow after the changes, read with `parseRef`, so with or without its kind and braces.
   - The quote is not empty, and stands in that text **as it is read**, with names, as the reviewer saw it
     (spaces, line breaks and capitals aside, and a backslash before a quote, as the reviewer reads JSON).
-  - 🟧 `at` is a step or rule that the staged changes add, or of which they change any field but its notes and kept sentences (Q7).
+  - 🟥 `at` is a step or rule that the staged changes add, or of which they change any field but its notes and kept sentences (Q7).
     A rule or label that got another name changes no step that refers to it. An error elsewhere is left out.
-  - 🟧 The quote is widened to the whole sentences it touches in that text. A sentence ends at a line break, or
+  - 🟥 The quote is widened to the whole sentences it touches in that text. A sentence ends at a line break, or
     at a `.`, `!` or `?` with a space after it. A list marker ("1. ", "- ") is no part of it. That is what Owner overrules, and what is compared, one
     sentence at a time. The stored text is what is split, and each sentence is then shown with names to match the quote.
-  - 🟧 Errors on the same sentences of the same part are one error.
-  - 🟧 An error is left out when Owner keeps each of its sentences (D12).
+  - 🟥 Errors on the same sentences of the same part are one error.
+  - 🟥 An error is left out when Owner keeps each of its sentences (D12).
   - One that names nothing or quotes nothing becomes a warning, "Could not place", with what it said.
 - 🟥 **D9. An error that counts refuses the hand-in** (a `UserError`, 409). No number is used, and there is nothing
   to approve.
@@ -187,20 +187,20 @@ Not Owner's words, and Owner has not said yes to them yet:
     the review with its warnings. So another session or machine can go on from it.
   - It is a plain event, as `stage_asked` is, and not one of the chain of staging events. So a refusal on one
     machine never makes an edit on another one ignored.
-  - 🟧 It stands while the staging event it was made on is the latest. So an edit, a rebase, the version's note, advice, a hand-in or
+  - 🟥 It stands while the staging event it was made on is the latest. So an edit, a rebase, the version's note, advice, a hand-in or
     a drop ends it, with no rule for each. The fold keeps the first refusal for each staging event, and whether one stands is
     worked out when it is read: with two clocks, it can come before the event it was made on.
   - When two hand-ins run at the same time, the second finds the refusal that stands, inside the project
     lock, and gives that one. It stores nothing.
   - `show` has it as `refused`, beside `before_hand_in`, and the line that a new session gets on the staged
     change says that the hand-in was refused.
-- 🟧 **D10. Warnings stand at the top of the review's text,** as a list under "Warnings". So `show`, the
+- 🟥 **D10. Warnings stand at the top of the review's text,** as a list under "Warnings". So `show`, the
   question Owner answers, `query_logs` and the viewer show them, with no change of their own. `show` and `hand_in` already have `warnings`, on
   the checks that a change takes away: Owner gets both as the same kind of information.
 
 ### Notes
 
-- 🟧 **D11. A step and a rule each get `notes`:** a short, optional text about how the step or rule is written, and why.
+- 🟥 **D11. A step and a rule each get `notes`:** a short, optional text about how the step or rule is written, and why.
   - Owner asked for it on a step. A rule gets it too, as an overruled process in a rule needs the same place.
   - It is for those who write and review the workflow. `workflow_get`, `workflow_find`, the reviewer of a
     hand-in and the viewer show it. Agent does not get it with the step's work, and no gate judges by it: what
@@ -212,7 +212,7 @@ Not Owner's words, and Owner has not said yes to them yet:
     notes attaches no rule to the step.
   - A change of notes only is a patch version, and otherwise like any other: the step or rule counts as changed, and
     open work items move to the version.
-- 🟧 **D12. An overrule is kept with the notes,** in a list of its own beside the text, `kept`: the sentences that Owner keeps.
+- 🟥 **D12. An overrule is kept with the notes,** in a list of its own beside the text, `kept`: the sentences that Owner keeps.
   - Agent and the reviewer read it as a list. Owner sees each as a line under the notes: `Owner keeps: "All tests must pass."` So
     nothing is hidden, and no text of Agent's can be taken for an overrule. The list needs no limit: each entry is a sentence of the
     step or rule itself.
@@ -235,7 +235,7 @@ Not Owner's words, and Owner has not said yes to them yet:
     no edit.
 
 ### Owner overrules
-- 🟧 **D13. A new kind of question, `staged_overrule`, one for each error that stands.**
+- 🟥 **D13. A new kind of question, `staged_overrule`, one for each error that stands.**
   - Its key has the refusal's event and the number of the error in it. Owner's words count since the refusal.
   - **Every `workflow_stage` call reads it first,** before the call does anything, while a refusal stands.
     So "keep the first, fix the second" counts, also when Agent's next call is the patch of the second. When
@@ -251,7 +251,7 @@ Not Owner's words, and Owner has not said yes to them yet:
   - The prompt that reads Owner's words says this.
   - An error stands while Owner does not keep each of its sentences. When Owner's words did not overrule it, `refused` and
     the repeated refusal say why, as an apply does today.
-- 🟧 **D14. The next `hand_in`:**
+- 🟥 **D14. The next `hand_in`:**
   - nothing changed, and an error stands: the same refusal, with what was overruled in this call. No reviewer call and no new
     event, so trying again never gets a hand-in through;
   - nothing changed, and none stands: it is handed in with the stored review. No second reviewer call, so no
@@ -260,39 +260,39 @@ Not Owner's words, and Owner has not said yes to them yet:
 
 ## Build steps
 
-- 🟧 **B1.** Merge #109's branch (0.34.0, checked for this version of the plan). `show` and `hand_in` answer from
+- 🟥 **B1.** Merge #109's branch (0.34.0, checked for this version of the plan). `show` and `hand_in` answer from
   `core/stagedAnswers.ts`, which gets `refused` (D9). If a decision has to change, ask Owner first. Version 0.35.0.
 - 🟥 **B2.** The answer of the review and its checks in `core/retro.ts` (D6 to D8, D10). Unit tests first.
-- 🟧 **B3.** The two events (D9, D12), in each place that lists event types: `events.ts`, the fold in `state.ts`,
+- 🟥 **B3.** The two events (D9, D12), in each place that lists event types: `events.ts`, the fold in `state.ts`,
   the current types in `deprecated/index.ts`, `isPublishMoment` in `repositoryLayout.ts`, so that they are
   published at once, the kinds in `records.ts`, and the full-log fixture. They go in the `drillmaster` folder of the
   repository, where `stage_asked` goes; its test and the README line on that folder say so. The staged state gets the ID of the
   event that began it (today only the time).
-- 🟧 **B3b.** The notes (D11, D12): the documents in `core/workflow.ts`; the operations, their level (`levelOfOp`,
+- 🟥 **B3b.** The notes (D11, D12): the documents in `core/workflow.ts`; the operations, their level (`levelOfOp`,
   `changesWhatAgentDoes`), `textsOf` and the fall of a kept sentence in `core/retro.ts`; `readable` in `core/refs.ts`;
   `applyStagedChanges`, which every reader of the staged workflow gives the overrules (`handInVersion`, `stagedAskEffect`,
   `stagedAnswers.ts`, `workflowPage.ts`, `handInStaged`, `applyStaged`), `whatChangeDid` and `partsOf` in
   `core/stage.ts`;
   `partsOf` in `core/find.ts`; the stage view of `workflow_get` (`StepView` in `core/state.ts`); `stagedPreview`, `stagedList` and
   `applyStaged`. Unit tests first.
-- 🟧 **B3c.** The viewer shows the notes and kept sentences of a step and a rule, only where there are some, the kept
+- 🟥 **B3c.** The viewer shows the notes and kept sentences of a step and a rule, only where there are some, the kept
   sentences set apart from the text, and what a staged change does to them: `processOf` and `policiesOf` in `core/workflowPage.ts`, `StepProcess.tsx`, `PoliciesPage.tsx` and
   `policiesChangedIn` in `ProjectNav.tsx`. Its tests first.
 - 🟥 **B4.** The question `staged_overrule`: `questionKeyOf`, `wordsWindowOf`, `decideOwnerQuestion` and
   `buildOwnerWordsPrompt`. Then `stage`, `editStaged`, `handInStaged` and `show` in `app.ts`, and `stagingLine` in
   `hooks.ts` (D9, D13, D14). API tests first.
-- 🟧 **B4b.** `sandbox-seed.json` follows the definition. Today it has process in rules ("If a test is
+- 🟥 **B4b.** `sandbox-seed.json` follows the definition. Today it has process in rules ("If a test is
   wrong, fix it in a commit of its own") and policy in steps ("Each commit does one thing"), so its hand-in would be
   refused, and no sandbox could be seeded.
-- 🟧 **B5.** The description, the skills, the README and `docs/plans/README.md` (D1 to D5), with what notes are for, in
+- 🟥 **B5.** The description, the skills, the README and `docs/plans/README.md` (D1 to D5), with what notes are for, in
   one or two sentences each. The operations in the description get `notes` and `release_sentence`, and the staging skill says
   how an overrule is taken back. The `hand_in` line says that an error refuses.
 - 🟥 **B6.** Typecheck, all tests, viewer tests, bundle. Draft PR on #109's branch with `Closes #111`, in the stack.
 
 ## Tests
 
-- 🟧 **T1.** Reading the answer: no lists, empty lists, a list that is no list.
-- 🟧 **T2.** D8: an `at` that names nothing, in each form it can be written; a stage named as `at`; an
+- 🟥 **T1.** Reading the answer: no lists, empty lists, a list that is no list.
+- 🟥 **T2.** D8: an `at` that names nothing, in each form it can be written; a stage named as `at`; an
   empty quote; a quote that is not there; one with other spaces, capitals or a line break; one that holds a
   reference; half a sentence; escaped quotes; two
   errors on one sentence; a sentence in a numbered list. An old sentence in a changed step, and in a step whose only change is its gate, refuses. One in
@@ -301,53 +301,53 @@ Not Owner's words, and Owner has not said yes to them yet:
   sentences that Owner kept one by one does not refuse.
 - 🟥 **T3.** A hand-in with an error of each kind is refused, with both in one answer, no hand-in number used
   and nothing to approve. "Approve workflow x.y.z" after it approves nothing.
-- 🟧 **T4.** Warnings alone: the hand-in goes through, they stand at the top of the review, and no question to Owner is
+- 🟥 **T4.** Warnings alone: the hand-in goes through, they stand at the top of the review, and no question to Owner is
   about them.
-- 🟧 **T5.** `hand_in` again with nothing changed: the same refusal, and the reviewer was called once. Then one of
+- 🟥 **T5.** `hand_in` again with nothing changed: the same refusal, and the reviewer was called once. Then one of
   two errors of the same kind in one step is overruled: the other still refuses. Then both: handed in,
   still one reviewer call, and `show` and the approval list both sentences. The same with a restarted server.
-- 🟧 **T6.** One line of Owner's overrules A and asks for the fix of B, and Agent's next call is the patch of B: both
+- 🟥 **T6.** One line of Owner's overrules A and asks for the fix of B, and Agent's next call is the patch of B: both
   count, and at the next hand-in A does not. The reviewer raises A again with a part of it: still not. That
   sentence gets other words: it counts again. A waiting question of Agent's is still there after an overrule, and the staged
   changes have the same number.
-- 🟧 **T6b.** After the apply, a new change of that step does not refuse on A. `release_sentence`, with Owner's yes: the next
+- 🟥 **T6b.** After the apply, a new change of that step does not refuse on A. `release_sentence`, with Owner's yes: the next
   change of the step refuses on it. New notes, and "", release nothing.
-- 🟧 **T6c.** No edit or rebase of Agent's adds to `kept`. Notes that say "Owner keeps: ..." overrule nothing.
-- 🟧 **T6d.** Notes: 500 characters pass and 501 do not; "" removes them; a rename follows; a notes-only change is a patch, and
+- 🟥 **T6c.** No edit or rebase of Agent's adds to `kept`. Notes that say "Owner keeps: ..." overrule nothing.
+- 🟥 **T6d.** Notes: 500 characters pass and 501 do not; "" removes them; a rename follows; a notes-only change is a patch, and
   shows as an edit of the step or rule; they are not in Agent's step nor in the gate's prompt; a reference in them
   attaches no rule. `workflow_get`, whole and by stage, and `workflow_find` give the notes and the kept sentences.
-- 🟧 **T6e.** After an overrule, each of these is staged and does not fail: an earlier change is patched; the sentence is reworded,
+- 🟥 **T6e.** After an overrule, each of these is staged and does not fail: an earlier change is patched; the sentence is reworded,
   and then put back, and is kept again; the change that added the step is patched to another name, or removed; a rebase
   onto a version that renamed a rule the sentence refers to, which stays kept, or that released a sentence which a staged change
   rewords. A released sentence that is overruled again is kept. A release of a sentence that then goes does not stop the other edits.
-- 🟧 **T7.** Words from before the refusal overrule nothing. When the reader fails, `show` answers and every other call stops.
+- 🟥 **T7.** Words from before the refusal overrule nothing. When the reader fails, `show` answers and every other call stops.
   The refusal says why words did not overrule.
-- 🟧 **T8.** `show` in another session gives the refused errors, and records an overrule. An edit, a rebase, a note
+- 🟥 **T8.** `show` in another session gives the refused errors, and records an overrule. An edit, a rebase, a note
   and advice each end the refusal and keep the overrules. A drop throws both away. An apply puts the overrules in the version.
 - 🟥 **T9.** Two machines: a refusal and an edit on the same staging event. The edit counts.
   A refusal whose clock puts it before the event it was made on still stands. Two hand-ins at the same time
-  store one refusal. 🟧 Two machines with a refusal each: the first counts. A late refusal
+  store one refusal. 🟥 Two machines with a refusal each: the first counts. A late refusal
   on an older event replaces nothing. Two machines each overrule another error: both count. An overrule that comes in after the
   staged change was dropped or applied counts for nothing.
 - 🟥 **T10.** The description: `WRITING_RULES` ends inside its first 4,096 characters, and the whole stays
   under 16,384, now with `notes`.
-- 🟧 **T11.** The prompt of the review has the definition, names the changed steps and rules, gives
+- 🟥 **T11.** The prompt of the review has the definition, names the changed steps and rules, gives
   `kept` as a field of its own, and no longer asks for gates with no reference nor says "You only inform". The skill, the
   description and the prompt have the definition word for word.
 - 🟥 **T12.** A new session's line on the staged change says that it was refused. `work_item_status` does not show an
   overrule question.
-- 🟧 **T12b.** The viewer: notes on a step and on a rule, a staged change of them, nothing where there are none, and
+- 🟥 **T12b.** The viewer: notes on a step and on a rule, a staged change of them, nothing where there are none, and
   notes that say "Owner keeps" do not look like a kept sentence.
 - 🟥 **T13.** A staged change from before this version, with a hand-in that waits, can still be approved and
   applied.
 
 ## Verification
 
-- 🟧 **V1.** `npm run typecheck`, `npm test`, the viewer tests, `npm run bundle`, and CI green.
-- 🟧 **V2. Does Agent write better?** Fresh agents get the old and the new texts (description and skill), and the
+- 🟥 **V1.** `npm run typecheck`, `npm test`, the viewer tests, `npm run bundle`, and CI green.
+- 🟥 **V2. Does Agent write better?** Fresh agents get the old and the new texts (description and skill), and the
   same six ideas that mix process and policy, none of them an example from the skill. Three runs each. Count
   the errors by the definition, without knowing which text a run had. The new text must give fewer.
-- 🟧 **V3. Is the real reviewer right?** Every sentence is new: in neither the prompt nor the skill. Its right verdict is written down
+- 🟥 **V3. Is the real reviewer right?** Every sentence is new: in neither the prompt nor the skill. Its right verdict is written down
   before the first run, from the definition. Five runs, on:
   - eight planted errors, four of each kind, among them a requirement worded as an order, one worded as a ban, two tucked into an order
     ("with a test", which the test above missed), and one old sentence in a changed step. Each must be found in at least four of five;
@@ -361,7 +361,7 @@ Not Owner's words, and Owner has not said yes to them yet:
   - the rewritten seed: no error in any run. The number of warnings is told, as Owner reads each one.
 
   If not, the prompt is changed and all is run again, with new sentences for what failed. The numbers go in the PR.
-- 🟧 **V3b. Does the real reader read an overrule?** Five runs each, with two errors that stand: "that sentence
+- 🟥 **V3b. Does the real reader read an overrule?** Five runs each, with two errors that stand: "that sentence
   stays"; "overrule all"; "yes" to "Shall I keep it as it is?"; "yes" to "Shall I fix it?"; "no, fix it";
   "yes" to a waiting edit; and "keep the first, fix the second". Only the first three and the last overrule something, and the
   first and the last only the sentence they are about.
