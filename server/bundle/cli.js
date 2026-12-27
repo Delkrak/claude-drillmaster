@@ -8654,7 +8654,7 @@ A step's instruction can require a redo of earlier steps, in plain words: "If Ow
 {"op":"change_rule","rule":"pr naming","text":"...","verified_by":"..."}   (any of name, text, verified_by, notes)
 {"op":"remove_rule","rule":"pr naming"}
 A step and a rule can have notes, at most ${MAX_NOTES_LENGTH} characters: how it is written, and why, for those who write the workflow. Agent does not get them with the step's work, and no gate judges by them. "" removes them.
-{"op":"release_sentence","at":"build \\"write tests\\"","sentence":"<a sentence in kept>"}   (kept of a step or rule has the sentences Owner keeps, by overruling an error. This takes one back: the next review judges it again)
+{"op":"release_sentence","at":"build \\"write tests\\"","sentence":"<a sentence in kept>"}   (kept of a step or rule has the sentences Owner keeps, by overruling an error. This takes one back: it is judged again when the step or rule is next changed)
 {"op":"add_label","label":{"name":"bug","description":"<when the label is true>"}}   (Agent reports every label, true or false, with the call that moves the work item, and Drillmaster checks it)
 {"op":"change_label","label":"bug","description":"..."}   (any of name, description; a new name is written into every if that names the label)
 {"op":"remove_label","label":"bug"}   (refused while an if names it)
@@ -8687,7 +8687,8 @@ function buildStageReviewPrompt(state, events, staged, after, tools, toJudge) {
     "Judge the instructions and rules that the changes add or change, each as a whole.",
     // Without this line the reviewer let "Write the script with a dry-run mode" through (round 39, V3).
     "An instruction names only the work. What the result must have or be is policy, also inside the same sentence.",
-    "Skip the sentences that Owner has decided to keep.",
+    // It names the list: "the sentences that Owner has decided to keep" made the reviewer skip a sentence that nobody kept.
+    "Skip the sentences in `kept`: Owner keeps them.",
     "",
     "The staged changes, in order:",
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"}
