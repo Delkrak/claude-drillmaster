@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.33.0";
+var VERSION = "0.34.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -21853,15 +21853,8 @@ function namedLabelsOf(state, item) {
 }
 var WorkflowQueryError = class extends Error {
 };
-function viewWorkflow(state, query) {
-  if (!state.workflow) {
-    throw new WorkflowQueryError("This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).");
-  }
-  const found = query.version === void 0 ? state.workflow : findVersion(state, query.version);
-  const workflow = found && readable2(found);
-  if (!workflow) {
-    throw new WorkflowQueryError(`There is no workflow version ${query.version}; the latest is ${state.workflow.version}.`);
-  }
+function viewWorkflow(stored, query) {
+  const workflow = readable2(stored);
   if (query.full) return { kind: "full", workflow };
   if (query.stage !== void 0) {
     if (!workflow.stages.length) throw new WorkflowQueryError(`Workflow version ${workflow.version} has no work stages yet.`);

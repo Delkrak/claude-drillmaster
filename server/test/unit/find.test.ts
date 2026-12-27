@@ -1,3 +1,4 @@
+import { workflowAt } from '../../src/core/stagedAnswers.js'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { findWorkflowParts, findWorkItems, type WorkItemQuery } from '../../src/core/find.js'
@@ -366,7 +367,7 @@ describe('work_item_find: order, limit, note', () => {
 
 describe('workflow_find', () => {
   const state = () => foldState(project())
-  const parts = (query: Parameters<typeof findWorkflowParts>[1]) => findWorkflowParts(state(), query).parts
+  const parts = (query: Parameters<typeof findWorkflowParts>[1]) => findWorkflowParts(workflowAt(state()).workflow, query)
   const refs = (query: Parameters<typeof findWorkflowParts>[1]) => parts(query).map((part) => part.ref)
 
   it('a rule by ref, with the steps that check it; one no step checks has checked_by []', () => {
@@ -436,15 +437,15 @@ describe('workflow_find', () => {
   })
 
   it('an earlier version: refs and numbers read in it', () => {
-    const result = findWorkflowParts(state(), { refs: ['step Build "write code"'], version: '1.0.0' })
-    expect(result.version).toBe('1.0.0')
-    expect(result.parts[0]).toMatchObject({ name: 'write code' })
-    expect(() => findWorkflowParts(state(), { refs: ['step Build "review the PR"'], version: '7.0.0' })).toThrow(/no workflow version 7\.0\.0; the latest is 2\.0\.0/)
+    const { workflow } = workflowAt(state(), '1.0.0')
+    expect(workflow.version).toBe('1.0.0')
+    expect(findWorkflowParts(workflow, { refs: ['step Build "write code"'] })[0]).toMatchObject({ name: 'write code' })
+    expect(() => workflowAt(state(), '7.0.0')).toThrow(/no workflow version 7\.0\.0; the latest is 2\.0\.0/)
   })
 
   it('step 0.1 in a version without stages is the built-in step; with stages it is unknown', () => {
-    expect(findWorkflowParts(state(), { refs: ['step 0.1'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'step', ref: 'step 0.1', name: 'do the work', gate: 'self', rules: [], stage: { ref: 'stage "the work"', name: 'the work' } })
-    expect(findWorkflowParts(state(), { refs: ['stage "the work"'], version: '0.0.0' }).parts[0]).toMatchObject({ kind: 'stage', ref: 'stage "the work"', steps: [{ ref: 'step 0.1', name: 'do the work', gate: 'self' }] })
+    expect(findWorkflowParts(workflowAt(state(), '0.0.0').workflow, { refs: ['step 0.1'] })[0]).toMatchObject({ kind: 'step', ref: 'step 0.1', name: 'do the work', gate: 'self', rules: [], stage: { ref: 'stage "the work"', name: 'the work' } })
+    expect(findWorkflowParts(workflowAt(state(), '0.0.0').workflow, { refs: ['stage "the work"'] })[0]).toMatchObject({ kind: 'stage', ref: 'stage "the work"', steps: [{ ref: 'step 0.1', name: 'do the work', gate: 'self' }] })
     expect(() => parts({ refs: ['step 0.1'] })).toThrow(InvalidReference)
   })
 

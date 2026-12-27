@@ -115,17 +115,18 @@ export function levelOfChange(before: WorkflowDocument, after: WorkflowDocument,
   return changesWhatAgentDoes(ops) && highest === 'patch' ? 'minor' : highest
 }
 
-/** The steps both versions have whose gate checks other rules in the second: which rules it checks now, and which no more. */
-export function gateChanges(before: WorkflowDocument, after: WorkflowDocument): { step_guid: string; line: string }[] {
+/** The steps both versions have whose gate checks other rules in the second: which rules it checks now, and which no more (`lost`). */
+export function gateChanges(before: WorkflowDocument, after: WorkflowDocument): { step_guid: string; ref: string; lost: StepRule[]; line: string }[] {
   const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ step, ref: stepRef(workflow, { stage: stage.n, step: step.n }), rules: rulesOfStep(workflow, step) })))
   const earlier = new Map(stepsOf(before).map((step) => [step.step.guid, step]))
   return stepsOf(after).flatMap(({ step, ref, rules }) => {
     const was = earlier.get(step.guid)
     if (!was) return []
-    const missingIn = (list: readonly StepRule[], other: readonly StepRule[]) => list.filter((rule) => !other.some((candidate) => candidate.guid === rule.guid)).map((rule) => `rule ${rule.ref}`)
+    const missingIn = (list: readonly StepRule[], other: readonly StepRule[]) => list.filter((rule) => !other.some((candidate) => candidate.guid === rule.guid))
     const [added, removed] = [missingIn(rules, was.rules), missingIn(was.rules, rules)]
     if (!added.length && !removed.length) return []
-    return [{ step_guid: step.guid, line: `${ref}: ${[added.length ? `now also checks ${added.join(', ')}` : '', removed.length ? `no longer checks ${removed.join(', ')}` : ''].filter(Boolean).join('; ')}` }]
+    const named = (list: readonly StepRule[]) => list.map((rule) => `rule ${rule.ref}`).join(', ')
+    return [{ step_guid: step.guid, ref, lost: removed, line: `${ref}: ${[added.length ? `now also checks ${named(added)}` : '', removed.length ? `no longer checks ${named(removed)}` : ''].filter(Boolean).join('; ')}` }]
   })
 }
 

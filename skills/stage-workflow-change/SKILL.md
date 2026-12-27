@@ -25,7 +25,8 @@ what matters. Names, references and values stay plain.
 ## Steps
 
 1. **See where it stands:** `workflow_stage({action: "show"})`. There is one staged change per
-   project, shared by every machine: carry on with it. Read the part Owner talks about with
+   project, shared by every machine: carry on with it. It lists each change with its level;
+   `show {n}` gives one with its operations. Read the part Owner talks about with
    `workflow_get` or `workflow_find` (`step build "run the tests"`, `rule pr described`), so a change names what it changes.
 2. **Stage each change to the Drillmaster workflow as Owner asks for it:**
    `workflow_stage({action: "add", change, purpose, ops})`.
@@ -74,10 +75,19 @@ what matters. Names, references and values stay plain.
 
    Owner sees the workflow after the staged changes on the viewer's process page, live: new,
    changed, moved and removed steps are marked, with each step's process and rules.
+
+   **What an edit answers** is short: what it staged (`edited`), and what needs attention.
+   - `warnings`: what this edit takes from the checks, such as a rule that a gate no longer checks,
+     or a gate that is another. When Owner did not ask for it, tell Owner; if it was a slip, patch
+     the change with Owner's yes.
+   - `before_hand_in`: what to mend before the hand-in.
+   - To show Owner a final text, read it: `workflow_find` or `workflow_get` with
+     `version: "staged"` gives the workflow as the staged changes leave it. Never write it from memory.
 3. **Keep shaping it:** `workflow_stage({action: "patch", n, patch})` changes staged change n of
    the Drillmaster workflow: `patch` gives only what changes (`change`, `purpose`, `ops`), and the
-   rest stays as it is. `remove {n}` takes one out, and `show` shows all of
-   them with each one's level. Each needs Owner's words, as `add` does.
+   rest stays as it is. `remove {n}` takes one out. Each needs Owner's words, as `add` does.
+   - Open a change with `show {n}` before you patch or rebase it, when you did not write it in this
+     session: `ops` in a patch replace all its operations.
    - An edit that makes a later change point at another stage, step or rule is refused, naming the
      change to fix.
    - `rebase` only moves references when the Drillmaster workflow changed under the staged change

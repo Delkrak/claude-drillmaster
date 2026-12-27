@@ -1,3 +1,4 @@
+import { workflowAt } from '../../src/core/stagedAnswers.js'
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { convertLog } from '../../src/core/deprecated/index.js'
@@ -54,7 +55,7 @@ describe('workflow_get views', () => {
   const state = foldState(EVENTS)
 
   it('gives an overview by default', () => {
-    expect(viewWorkflow(state, {})).toEqual({
+    expect(viewWorkflow(workflowAt(state).workflow, {})).toEqual({
       kind: 'overview',
       version: '2.0.0',
       objective: WORKFLOW_2.objective,
@@ -66,12 +67,12 @@ describe('workflow_get views', () => {
 
   it("gives the project's own key pattern in the overview, when it has one (issue #39)", () => {
     const withPattern = foldState([...EVENTS, { id: 'k', at: '2026-12-13T00:00:00Z', type: 'workflow_changed', workflow: { ...WORKFLOW_2, version: '2.0.1', key_pattern: 'KEE-\\d+' }, reason: 'keys' } as DrillmasterEvent])
-    expect(viewWorkflow(withPattern, {})).toMatchObject({ kind: 'overview', key_pattern: 'KEE-\\d+' })
-    expect(viewWorkflow(withPattern, { version: '2.0.0' })).not.toHaveProperty('key_pattern')
+    expect(viewWorkflow(workflowAt(withPattern).workflow, {})).toMatchObject({ kind: 'overview', key_pattern: 'KEE-\\d+' })
+    expect(viewWorkflow(workflowAt(withPattern, '2.0.0').workflow, {})).not.toHaveProperty('key_pattern')
   })
 
   it('gives a work stage with its rules in full', () => {
-    const view = viewWorkflow(state, { stage: 'build' })
+    const view = viewWorkflow(workflowAt(state).workflow, { stage: 'build' })
     expect(view).toMatchObject({ kind: 'stage', stage: { name: 'build' } })
     if (view.kind !== 'stage') throw new Error()
     expect(view.steps[1]).toEqual({
@@ -85,14 +86,14 @@ describe('workflow_get views', () => {
   })
 
   it('reads back an earlier version', () => {
-    expect(viewWorkflow(state, { version: '0.0.0', full: true })).toEqual({ kind: 'full', workflow: W0 })
+    expect(viewWorkflow(workflowAt(state, '0.0.0').workflow, { full: true })).toEqual({ kind: 'full', workflow: W0 })
   })
 
   it('explains what is missing', () => {
-    expect(() => viewWorkflow(foldState([]), {})).toThrow(/no workflow yet/)
-    expect(() => viewWorkflow(state, { stage: 'review' })).toThrow(/no stage "?review"?.*build/)
-    expect(() => viewWorkflow(state, { version: '0.0.0', stage: 'build' })).toThrow(/no work stages yet/)
-    expect(() => viewWorkflow(state, { version: '7.0.0' })).toThrow(/no workflow version 7.0.0/)
+    expect(() => viewWorkflow(workflowAt(foldState([])).workflow, {})).toThrow(/no workflow yet/)
+    expect(() => viewWorkflow(workflowAt(state).workflow, { stage: 'review' })).toThrow(/no stage "?review"?.*build/)
+    expect(() => viewWorkflow(workflowAt(state, '0.0.0').workflow, { stage: 'build' })).toThrow(/no work stages yet/)
+    expect(() => viewWorkflow(workflowAt(state, '7.0.0').workflow, {})).toThrow(/no workflow version 7.0.0/)
   })
 })
 
@@ -223,7 +224,7 @@ describe('labels made from inputs across versions (review of round 17, phases 2 
   })
 
   it('shows the labels in the overview without where they came from, as the workflow is read elsewhere', () => {
-    const overview = viewWorkflow(foldState(history()), {}) as { labels: object[] }
+    const overview = viewWorkflow(workflowAt(foldState(history())).workflow, {}) as { labels: object[] }
     expect(overview.labels.length).toBe(3)
     for (const label of overview.labels) expect(label).not.toHaveProperty('from_input')
   })

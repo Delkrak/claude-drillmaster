@@ -1301,7 +1301,6 @@ export interface WorkflowQuery {
   /** As a call names it: `build`, or `stage build`. */
   stage?: string
   full?: boolean
-  version?: string
 }
 
 export const findVersion = (state: ProjectState, version: string) => state.versions.find((candidate) => candidate.version === version)
@@ -1346,15 +1345,9 @@ export function namedLabelsOf(state: Pick<ProjectState, 'versions' | 'workflow'>
 
 export class WorkflowQueryError extends Error {}
 
-export function viewWorkflow(state: ProjectState, query: WorkflowQuery): WorkflowView {
-  if (!state.workflow) {
-    throw new WorkflowQueryError('This project has no workflow yet. Owner sets the objective first (/drillmaster:setup, which calls workflow_setup).')
-  }
-  const found = query.version === undefined ? state.workflow : findVersion(state, query.version)
-  const workflow = found && readable(found)
-  if (!workflow) {
-    throw new WorkflowQueryError(`There is no workflow version ${query.version}; the latest is ${state.workflow.version}.`)
-  }
+/** A workflow as workflow_get gives it; workflowAt finds the one a call names. */
+export function viewWorkflow(stored: WorkflowDocument, query: WorkflowQuery): WorkflowView {
+  const workflow = readable(stored)
   if (query.full) return { kind: 'full', workflow }
   if (query.stage !== undefined) {
     if (!workflow.stages.length) throw new WorkflowQueryError(`Workflow version ${workflow.version} has no work stages yet.`)

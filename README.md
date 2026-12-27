@@ -260,8 +260,11 @@ any time. It keeps no link to a retrospective.
 
 13. **Owner** runs `/drillmaster:stage-workflow-change`. **Agent** stages each change to the
     Drillmaster workflow that **Owner** asks for or says yes to with `workflow_stage(add)`: one line
-    in Owner's words, its purpose, and its workflow operations. `patch`, `remove` and `show`
-    shape it. `note` gives the version a note: what Owner expects from it, or what to watch.
+    in Owner's words, its purpose, and its workflow operations. `patch` and `remove`
+    shape it. Each answers in short: what it staged, and a warning when it takes something from the
+    checks, such as a rule that a gate no longer checks. `show` lists the changes, `show {n}` gives
+    one with its operations, and `workflow_find` and `workflow_get` with `version: "staged"` give the
+    workflow as they leave it. `note` gives the version a note: what Owner expects from it, or what to watch.
     `advice` gives it redo advice: which earlier steps open work items can need to do again.
     There is one staged change per project, shared by every machine, and
     **Owner** watches the workflow after it, marked, on the viewer's process page.
@@ -275,7 +278,7 @@ any time. It keeps no link to a retrospective.
 14. **Owner** runs `/drillmaster:commit-workflow-changes` when happy with it. **Agent** hands it in
     with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees wrong or
     missing), reading the note and the current version's scoreboard. **Agent**
-    lists every change with the note, the redo advice and the review and asks **Owner** in its own question: "Approve workflow
+    lists every change with each warning, the note, the redo advice and the review, and asks **Owner** in its own question: "Approve workflow
     0.4.0 (hand-in 4)" or "Send it back". **Owner** approves it by naming the workflow version it
     makes (or its number); a no or a change request sends it back to staging. Any edit after a
     hand-in withdraws it, and an approved hand-in is applied, never handed in again.
@@ -430,11 +433,11 @@ on different versions run side by side and know nothing of each other.
 
 | MCP tool | What it does |
 |---|---|
-| `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item labels, the project's key pattern and the current version's scoreboard. |
-| `workflow_find` | Returns the parts of the workflow that refs name (`rule pr described`, `step build "run the tests"`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version`. |
+| `workflow_get` | Describes the workflow: the objective, the work stages and work steps, the rules, the work item labels, the project's key pattern and the current version's scoreboard. `version` gives an earlier version, or `"staged"`: the workflow as the staged changes leave it. |
+| `workflow_find` | Returns the parts of the workflow that refs name (`rule pr described`, `step build "run the tests"`, `label ui`, ...) or words find, each with its full text and its links both ways: the steps that check a rule, what reads a label, a step's rules with their text. Takes `refs`, `text` and `version` (an earlier one, or `"staged"`). |
 | `workflow_setup` | Creates workflow `0.0.0`, once per project: the objective, its measures and the Drillmaster repository. |
 | `workflow_retrospective` | `{}` returns a summary of what happened since the last retrospective, built from the log, at any time; `{retro_id, analysis, proposals}` records Agent's analysis and proposals; `{retro_id}` reads one back. It changes nothing in the workflow. |
-| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change or one line that names several) and `show` its changes, `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
+| `workflow_stage` | The staged change to the Drillmaster workflow: `add`, `patch`, `remove` (each only on Owner's own words asking for that change, one yes per change or one line that names several) and `show` its changes, or one with its operations (`show {n}`), `hand_in` for Drillmaster's review and Owner's approval by the workflow version it makes, `rebase` onto a workflow that moved, `apply` the approved hand-in, `drop` it once Owner says so. |
 | `work_item_start` | Starts a work item by its ticket's key, with a title, a description, the labels Agent reports at start and the last stage this session works on (`target_stage`). Returns the token and the first step in full. |
 | `work_item_resume` | Takes up an open work item in a later session, by its key or its work item id, through the stage that session works on. Returns a new token and the step to do. |
 | `work_item_update` | Changes the work item's key, title or description, saying why. |

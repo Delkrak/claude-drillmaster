@@ -35,12 +35,13 @@ import {
   WORKFLOW_OP_REFERENCE,
   WorkflowOp,
 } from './core/retro.js'
-import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion, stagedAskEffect, whyStagedNotReady } from './core/stage.js'
+import { applyStagedChanges, checkEdit, checkRebase, handInName, handInVersion, namesVersion, whyStagedNotReady } from './core/stage.js'
 import type { Conversion } from './core/deprecated/index.js'
 import { upgradeEventsOf } from './core/placement.js'
 import { ownerWordsIn, wordsOfTrace, type OwnerWords } from './core/ownerWords.js'
 import { placeOfEdit } from './core/stagingWords.js'
-import { callOfEdit, decideOwnerQuestion, itemAbandonQuestion, itemGotoQuestion, redoGateQuestion, redoRemoveQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, shownKeyOf, wordsKeyOf, wordsWindowOf, type OwnerQuestion, type StagedEdit } from './core/questions.js'
+import { noSuchChange, stagedBefore, stagedChange, stagedList, stagedShortAnswer, workflowAt, type StagedBefore } from './core/stagedAnswers.js'
+import { decideOwnerQuestion, itemAbandonQuestion, itemGotoQuestion, redoGateQuestion, redoRemoveQuestion, MAX_EDIT_OPS_LENGTH, pendingOwnerQuestions, type ChatDecision, stagedDropQuestion, stagedEditKey, stagedEditOf, stagedEditQuestion, stagedEditWords, shownKeyOf, wordsKeyOf, wordsWindowOf, whyStillWaiting, type OwnerQuestion, type StagedEdit } from './core/questions.js'
 import { InvalidReference, positionOfRef, refOfGuid, resolveRef, ruleNamesOf, stageRef, stepGuidAt, stepName, stepNameOf, stepRef, withNames, type Versions } from './core/refs.js'
 import * as render from './core/render.js'
 import {
@@ -84,7 +85,7 @@ import {
 } from './core/state.js'
 import { componentHistory } from './core/history.js'
 import * as views from './core/views.js'
-import { changesView, workflowEdits } from './core/changesPage.js'
+import { changesView } from './core/changesPage.js'
 import { drillmasterPageView } from './core/drillmasterPage.js'
 import { retroSummary } from './core/retroSummary.js'
 import { scoreboardOf, stepLabel } from './core/scoreboards.js'
@@ -239,7 +240,7 @@ const StageArgs = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add'), change: z.string().min(1), purpose: z.string().min(1), ops: OpsArg }).strict(),
   z.object({ action: z.literal('patch'), n: ChangeNumber, patch: PatchArg }).strict(),
   z.object({ action: z.literal('remove'), n: ChangeNumber }).strict(),
-  z.object({ action: z.literal('show') }).strict(),
+  z.object({ action: z.literal('show'), n: ChangeNumber.optional() }).strict(),
   z.object({ action: z.literal('hand_in') }).strict(),
   z.object({ action: z.literal('rebase'), changes: z.array(z.object({ n: ChangeNumber, ops: OpsArg }).strict()).optional() }).strict(),
   z.object({ action: z.literal('apply') }).strict(),
@@ -442,13 +443,13 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: 'workflow_get',
     description:
-      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item labels, the current version's scoreboard (the work items delivered on it, each measure's average with the change from the version before and how many items it rests on, and rejections and judged occurrences per step), and the project's key pattern when it sets one (key_pattern: a new work item's key matches it whole). With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\".",
+      "Describes the workflow, which is the same for everyone in the project. With no arguments: Owner's objective and measures, the work stages with their purpose and when they apply (if), the work item labels, the current version's scoreboard (the work items delivered on it, each measure's average with the change from the version before and how many items it rests on, and rejections and judged occurrences per step), and the project's key pattern when it sets one (key_pattern: a new work item's key matches it whole). With `stage`: that work stage's work steps, each with its instruction, its work gate, the full text of the rules it checks, and what to report. With `full`: the whole workflow. With `version`: an earlier workflow version, e.g. \"1.0.0\", or \"staged\": the workflow as the staged changes leave it.",
     inputSchema: {
       type: 'object',
       properties: {
         stage: { type: 'string', description: 'The work stage, by its name, e.g. build.' },
         full: { type: 'boolean', description: 'Return the whole workflow.' },
-        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); 0.0.0 is the first.' },
+        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); 0.0.0 is the first. Or "staged": as the staged changes leave it.' },
       },
     },
   },
@@ -457,7 +458,7 @@ export const TOOLS: ToolDefinition[] = [
     description: [
       'Returns the parts of the workflow that refs name or words find, each with its full text and its links both ways: the steps that check a rule, the stages and steps whose if reads a label, a step\'s stage, its rules with their text, a stage\'s steps, a policy\'s rules. It changes nothing.',
       'Use it to read the part a ref names (in a retrospective finding, a refusal or Owner\'s feedback), to check a ref before you put it in feedback, and to see what checks a rule or reads a label before a staged change.',
-      '`refs`: parts by reference, e.g. rule pr naming, step build "write tests", stage build, policy pr, label ui, capture tests (a name with spaces in quotes). `text`: words that must each appear, without case, in one part\'s text. `version`: an earlier workflow version, e.g. "1.0.0"; the latest by default.',
+      '`refs`: parts by reference, e.g. rule pr naming, step build "write tests", stage build, policy pr, label ui, capture tests (a name with spaces in quotes). `text`: words that must each appear, without case, in one part\'s text. `version`: an earlier workflow version, e.g. "1.0.0", or "staged": the workflow as the staged changes leave it; the latest by default.',
       'Give refs, text or both: the parts the refs name, in their order, then those the words find. workflow_get describes the whole workflow, or one stage.',
     ].join(' '),
     inputSchema: {
@@ -465,7 +466,7 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         refs: { type: 'array', items: { type: 'string' }, description: 'References to parts, e.g. ["rule pr naming", "step build review", "label ui"].' },
         text: { type: 'string', description: 'Words to find, e.g. "npm test": each must appear in one part.' },
-        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch); the latest by default.' },
+        version: { type: 'string', description: 'An earlier workflow version (major.minor.patch), or "staged": as the staged changes leave it; the latest by default.' },
       },
     },
   },
@@ -527,9 +528,9 @@ export const TOOLS: ToolDefinition[] = [
       '- add {change, purpose, ops}: stage one change to the Drillmaster workflow, in Owner\'s words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), and its workflow operations. Once the version applies, each open work item moves to it at once, on its step.',
       "  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked (\"Do you want to change the Drillmaster workflow: <change>?\"). A yes stages one change; a line of Owner's that names several changes, in words or by number (\"changes 3, 4 and 5\", \"3 to 5\"), stages one edit of each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.",
       '- patch {n, patch: {change?, purpose?, ops?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner\'s words, as add does.',
-      '  Each change\'s operations see the workflow as the changes before it leave it. A reference that does not resolve yet can be staged; before_hand_in in the answer lists what to mend before the hand-in. An edit that makes a later change point at another stage, step or rule than before, or changes which rules its steps check, is refused, naming the changes to fix.',
-      '- show: the staged change to the Drillmaster workflow, each change with its level, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. It reads Owner\'s words on them first.',
-      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, the note and the review. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
+      '  Each change\'s operations see the workflow as the changes before it leave it. A reference that does not resolve yet can be staged; before_hand_in in the answer lists what to mend before the hand-in. warnings in the answer names what this call takes from the checks: a gate that no longer checks a rule, another gate, if or skippable, a step taken out. When Owner did not ask for it, tell Owner. An edit that makes a later change point at another stage, step or rule than before, or changes which rules its steps check, is refused, naming the changes to fix.',
+      '- show {n?}: the staged change to the Drillmaster workflow: each change with its line, purpose and level, the warnings, the hand-in, where Owner\'s approval stands, and your question that waits for Owner. With n: that one change with its operations; read it before you patch, rebase or explain a change you did not write in this session. It reads Owner\'s words on them first. workflow_find and workflow_get with version "staged" give the texts as the staged changes leave them.',
+      "- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, each warning, the note and the review. Owner approves it in Owner's own words by naming the version it makes (\"approve workflow 0.4.0\") or its number (\"yes to hand-in 3\"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.",
       '- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner\'s yes.',
       '- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note and redo advice. Each open work item moves to it at once; the answer gives the upgrade notice (upgrade_notice) for the work item of this session.',
       "- note {text}: the version's note: what Owner expects from it, or what to watch, in Owner's words. Set it only when Owner gives one; \"\" removes it. It withdraws a hand-in, as an edit does.",
@@ -544,7 +545,7 @@ export const TOOLS: ToolDefinition[] = [
       properties: {
         action: { type: 'string', enum: ['add', 'patch', 'remove', 'show', 'hand_in', 'rebase', 'apply', 'drop', 'note', 'advice'] },
         text: { type: 'string', description: `note: what Owner expects from the version, or what to watch; advice: the redo advice for open work items; "" removes it. ${MARKDOWN}` },
-        n: { type: 'integer', minimum: 1, description: 'patch, remove: the change, counted from 1.' },
+        n: { type: 'integer', minimum: 1, description: 'patch, remove, show: the change, counted from 1.' },
         change: { type: 'string', description: 'add: the change to the Drillmaster workflow in one line, in Owner\'s words where you can. Markdown, one line.' },
         purpose: { type: 'string', description: `add: the impediment it removes or the better way it delivers. ${MARKDOWN}` },
         ops: { type: 'array', items: { type: 'object' }, description: 'add: the workflow operations that make the change, in order.' },
@@ -880,12 +881,12 @@ function saidBeforeHandIn(events: readonly DrillmasterEvent[], question: OwnerQu
   return events.findIndex((event) => event.id === ownerWords) < handedIn
 }
 
+/** That a note, the redo advice or a rebase withdrew the hand-in there was. */
+const withdrawnBy = (state: ProjectState) => state.staged?.hand_in && `Hand-in ${state.staged.hand_in.n} is withdrawn.`
+
 /** What waits for Owner's decision, as information for Agent: what Owner decides, and on what. */
 const waitingForOwner = (state: ProjectState, questions: readonly OwnerQuestion[]) =>
-  questions.map((waiting) => {
-    const why = state.ownerWordsUndecided[wordsKeyOf(waiting)]
-    return { header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...(why ? { still_waiting_because: why } : {}) }
-  })
+  questions.map((waiting) => ({ header: waiting.header, question: waiting.question, decides_on: waiting.decides_on, ...whyStillWaiting(state, waiting) }))
 
 /** A prompt's hook answer with the pin notice its session's start missed: shown to Owner, and told to Agent. */
 function withLatePinNotice(output: { systemMessage?: string; hookSpecificOutput?: { additionalContext?: string } } | undefined, notice: string) {
@@ -1870,7 +1871,7 @@ export class Drillmaster {
           return await this.queryLogs(projectDir, parseToolArgs(QueryLogsArgs, toolArgs))
         case 'workflow_find': {
           const findArgs = parseToolArgs(WorkflowFindArgs, toolArgs)
-          return jsonResult(findWorkflowParts(foldState(await this.events(projectDir)), findArgs))
+          return jsonResult(await this.findParts(projectDir, findArgs))
         }
         case 'workflow_setup': {
           const setupArgs = parseToolArgs(SetupArgs, toolArgs)
@@ -1906,10 +1907,17 @@ export class Drillmaster {
     }
   }
 
+  private async findParts(projectDir: string, query: z.infer<typeof WorkflowFindArgs>) {
+    const { workflow, staged } = workflowAt(foldState(await this.events(projectDir)), query.version)
+    return { version: workflow.version, ...staged, parts: findWorkflowParts(workflow, query) }
+  }
+
   private async describeWorkflow(projectDir: string, query: z.infer<typeof WorkflowGetArgs>) {
     const events = await this.events(projectDir)
     const state = foldState(events)
-    const view = viewWorkflow(state, { ...query, version: query.version === undefined ? undefined : toSemver(query.version) })
+    const { workflow, staged } = workflowAt(state, query.version)
+    const found = viewWorkflow(workflow, query)
+    const view = staged ? { version: workflow.version, ...staged, ...found } : found
     if (view.kind !== 'overview') return view
     const deliveredItems = measureDeliveredItems(events)
     const measures = Object.fromEntries(
@@ -1918,9 +1926,10 @@ export class Drillmaster {
         { last_5: averageMeasure(lastItemsWithMeasure(deliveredItems, measure), measure), all: averageMeasure(deliveredItems, measure), delivered: deliveredItems.length },
       ]),
     )
+    // Nothing ran on a staged workflow, though another version can have its number.
     // The version's scoreboard, in place of the experiments' verdicts (issue #66).
     // The project's running total of tokens on its work items (issue #69).
-    return { ...view, measures, scoreboard: scoreboardOf(events, view.version) ?? null, tokens: projectTokens(events) }
+    return { ...view, measures, scoreboard: (staged ? undefined : scoreboardOf(events, view.version)) ?? null, tokens: projectTokens(events) }
   }
 
   private async startWorkItem(projectDir: string, args: z.infer<typeof WorkItemStartArgs>): Promise<ToolResult> {
@@ -2792,9 +2801,10 @@ export class Drillmaster {
   private async stage(projectDir: string, args: StageArgs) {
     if (args.action === 'add' || args.action === 'patch' || args.action === 'remove') return this.editStaged(projectDir, stagedEditOf(args))
     // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
+    const before = stagedBefore(foldState(await this.events(projectDir)))
     const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
     try {
-      const result: Record<string, unknown> = await this.stageAction(projectDir, args)
+      const result: Record<string, unknown> = await this.stageAction(projectDir, args, before)
       return asked.length ? { ...result, decided_in_chat: [...asked, ...((result.decided_in_chat as string[] | undefined) ?? [])] } : result
     } catch (error) {
       if (asked.length && error instanceof UserError) throw new UserError(`${asked.join(' ')} ${error.message}`, error.status)
@@ -2802,15 +2812,17 @@ export class Drillmaster {
     }
   }
 
-  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'patch' | 'remove' }>) {
+  private async stageAction(projectDir: string, args: Exclude<StageArgs, { action: 'add' | 'patch' | 'remove' }>, before: StagedBefore) {
     switch (args.action) {
       case 'show': {
         const decidedInChat = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_change')
-        const view = this.stagedView(await this.events(projectDir))
+        const state = foldState(await this.events(projectDir))
+        const view = args.n === undefined ? stagedList(state, 'whole') : stagedChange(state, args.n)
+        if (!view) throw new UserError([...decidedInChat, noSuchChange(state, args.n!)].join(' '))
         return decidedInChat.length ? { decided_in_chat: decidedInChat, ...view } : view
       }
       case 'rebase':
-        return this.rebaseStaged(projectDir, args.changes ?? [])
+        return this.rebaseStaged(projectDir, args.changes ?? [], before)
       case 'hand_in':
         return this.handInStaged(projectDir)
       case 'apply': {
@@ -2821,9 +2833,9 @@ export class Drillmaster {
       case 'drop':
         return this.dropStaged(projectDir)
       case 'note':
-        return this.noteStaged(projectDir, args.text)
+        return this.noteStaged(projectDir, args.text, before)
       case 'advice':
-        return this.adviseStaged(projectDir, args.text)
+        return this.adviseStaged(projectDir, args.text, before)
     }
   }
 
@@ -2831,91 +2843,29 @@ export class Drillmaster {
    * The staged version's redo advice (round 33, D7): free text that the upgrade notice gives Agent on
    * each open work item. Drillmaster queues nothing because of it. Like a note, it withdraws a hand-in.
    */
-  private adviseStaged(projectDir: string, text: string) {
+  private adviseStaged(projectDir: string, text: string, before: StagedBefore) {
     return this.withProjectLock(projectDir, async (_projectId, project) => {
       const state = foldState(await this.events(projectDir))
       if (!state.staged) throw new UserError('Nothing is staged: the redo advice goes with the staged change. Stage a change first (workflow_stage add).', 409)
       await this.appendEvent(project, { type: 'stage_advised', base: state.latestStagingEvent, advice: text.trim() })
-      return {
-        ...this.stagedView(await this.events(projectDir)),
-        note: text.trim()
-          ? 'The redo advice is staged. Once the version applies, the upgrade notice gives it to Agent on each open work item; Drillmaster queues no step because of it. It withdrew any hand-in: /drillmaster:commit-workflow-changes hands it in again.'
-          : 'The redo advice is removed.',
-      }
+      return this.stagedAnswer(projectDir, before, text.trim() ? { redo_advice: text.trim() } : {}, [!text.trim() && 'The redo advice is removed.', withdrawnBy(state)])
     })
   }
 
   /** The staged version's note: what Owner expects from it, or what to watch (issue #66). */
-  private noteStaged(projectDir: string, text: string) {
+  private noteStaged(projectDir: string, text: string, before: StagedBefore) {
     return this.withProjectLock(projectDir, async (_projectId, project) => {
       const state = foldState(await this.events(projectDir))
       if (!state.staged) throw new UserError('Nothing is staged: a note goes with the staged change. Stage a change first (workflow_stage add).', 409)
       await this.appendEvent(project, { type: 'stage_noted', base: state.latestStagingEvent, note: text.trim() })
-      return { ...this.stagedView(await this.events(projectDir)), note: text.trim() ? 'The note is staged. It withdrew any hand-in: /drillmaster:commit-workflow-changes hands it in again.' : 'The note is removed.' }
+      return this.stagedAnswer(projectDir, before, text.trim() ? { version_note: text.trim() } : {}, [!text.trim() && 'The note is removed.', withdrawnBy(state)])
     })
   }
 
-  /** The staged change as Agent shows it to Owner. */
-  private stagedView(events: readonly DrillmasterEvent[]) {
-    const state = foldState(events)
-    const staged = state.staged
-    const ignored = state.ignoredStaging.length ? { ignored_from_other_machines: state.ignoredStaging } : {}
-    const asking = this.waitingQuestion(state)
-    // An older Drillmaster staged it, in a form that is gone (round 34, D2).
-    const lost = state.stagedLost
-      ? { dropped_in_upgrade: `A change staged with an older Drillmaster could not be kept, so the staged change was dropped. Tell Owner. query_logs({ids: ["${state.stagedLost.event}"]}) and query_logs({kinds: ["deprecated"]}) show what it was; stage it again with Owner's yes.` }
-      : {}
-    if (!staged || !state.workflow) return { staged: null, ...asking, ...lost, ...ignored, note: 'Nothing is staged. Stage a change to the Drillmaster workflow that Owner asked for or said yes to with workflow_stage add.' }
-    const base = findVersion(state, staged.base_version) ?? state.workflow
-    const moved = staged.base_version !== state.workflow.version
-    let after: { version: string; level: string; effects: ReturnType<typeof applyStagedChanges>['effects']; notReady: string | undefined } | { error: string }
-    try {
-      const applied = applyStagedChanges(base, staged.changes)
-      after = { version: applied.workflow.version, level: applied.level, effects: applied.effects, notReady: whyStagedNotReady(state, applied.workflow) }
-    } catch (error) {
-      after = { error: (error as Error).message }
-    }
-    const waiting = pendingOwnerQuestions(state).filter((question) => question.kind === 'staged_change')
-    return {
-      ...lost,
-      changes: staged.changes.map((change, index) => {
-        const effect = 'error' in after ? undefined : after.effects[index]
-        return { n: index + 1, change: change.change, purpose: change.purpose, level: effect?.level ?? '?', ...(effect?.gates.length ? { gates: effect.gates } : {}), ops: change.ops }
-      }),
-      staged_on: staged.base_version,
-      ...('error' in after ? { does_not_apply: after.error } : { after_version: after.version, level: after.level, ...(after.notReady ? { before_hand_in: after.notReady } : {}) }),
-      ...(moved
-        ? {
-            workflow_moved: {
-              from: staged.base_version,
-              to: state.workflow.version,
-              edits: workflowEdits(base, state.workflow),
-              note: "The workflow changed under the staged change. Check every change's references against the workflow as it is now (workflow_get), and rebase, giving the operations of each change whose references moved.",
-            },
-          }
-        : {}),
-      ...(staged.note ? { version_note: staged.note } : {}),
-      ...(staged.advice ? { redo_advice: staged.advice } : {}),
-      hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(handInVersion(state) ? { version: handInVersion(state) } : {}), review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
-      ...(waiting.length ? { waiting_for_owner: waitingForOwner(state, waiting) } : {}),
-      ...asking,
-      ...ignored,
-    }
-  }
-
-  /** Agent's question that waits for Owner, and what the edit would do: shown until Owner answers. */
-  private waitingQuestion(state: ProjectState) {
-    const ask = state.stageAsk
-    if (!ask) return {}
-    return {
-      waiting_question: {
-        ask: ask.ask,
-        ...callOfEdit(ask.staging),
-        does: stagedAskEffect(state),
-        asked_at: ask.at,
-        note: "Agent asked Owner this, and it waits: Owner's yes stages it at the next workflow_stage call, and Owner's no ends it.",
-      },
-    }
+  /** The short answer of a call that changed the staged change. */
+  private async stagedAnswer(projectDir: string, before: StagedBefore, head: Record<string, unknown>, notes: readonly (string | false | null | undefined)[]) {
+    const events = await this.events(projectDir)
+    return stagedShortAnswer(before, events, foldState(events), head, notes)
   }
 
   /**
@@ -2939,7 +2889,7 @@ export class Drillmaster {
       const staged = state.staged
       const base = findVersion(state, staged?.base_version ?? state.workflow.version) ?? state.workflow
       const changes = staged?.changes ?? []
-      if (args.action !== 'add' && !changes[args.n - 1]) throw new UserError(changes.length ? `There is no change ${args.n}: the staged change has ${changes.length}.` : 'Nothing is staged yet.')
+      if (args.action !== 'add' && !changes[args.n - 1]) throw new UserError(noSuchChange(state, args.n))
       // An added change takes its GUIDs from its own event, which doesn't exist yet; it comes last, so nothing is checked after it.
       const after =
         args.action === 'add'
@@ -2952,7 +2902,7 @@ export class Drillmaster {
                   : change,
               )
       checkEdit(base, changes, after, args.action === 'add' ? after.length : args.action === 'remove' ? args.n - 1 : args.n)
-      return { eventCount: state.eventCount, handIn: staged?.hand_in?.n, ask: `Do you want to ${stagedEditWords(state, edit)}?` }
+      return { ...stagedBefore(state), ask: `Do you want to ${stagedEditWords(state, edit)}?` }
     })
     const editKey = stagedEditKey(edit)
     const stagedHere = (events: readonly DrillmasterEvent[]) => events.slice(before.eventCount).some((event) => event.type === 'change_staged' && event.key === editKey)
@@ -2989,26 +2939,24 @@ export class Drillmaster {
         403,
       )
     }
-    const withdrawn = before.handIn ? ` Hand-in ${before.handIn} is withdrawn.` : ''
-    return {
-      ...this.stagedView(events),
-      decided_in_chat: decided,
-      note: `Staged. Owner sees the Drillmaster workflow after the staged changes on the viewer's process page.${withdrawn} A yes stages one change: stage the next change that Owner's line named, or ask Owner about it. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner.`,
-    }
+    // A remove with changes behind it says that their numbers moved, instead.
+    const isLast = args.action !== 'remove' || args.n > (state.staged?.changes.length ?? 0)
+    const { note, ...answer } = stagedShortAnswer(before, events, state, {}, [state.staged && isLast && "A yes stages one change: stage the next change that Owner's line named, or ask Owner about it."])
+    return { ...answer, decided_in_chat: decided, ...(note ? { note } : {}) }
   }
 
-  private rebaseStaged(projectDir: string, rewritten: readonly { n: number; ops: unknown[] }[]) {
+  private rebaseStaged(projectDir: string, rewritten: readonly { n: number; ops: unknown[] }[], before: StagedBefore) {
     return this.withProjectLock(projectDir, async (_projectId, project) => {
       const state = foldState(await this.events(projectDir))
       const staged = state.staged
       if (!staged || !state.workflow) throw new UserError('Nothing is staged.')
-      if (staged.base_version === state.workflow.version && rewritten.length === 0) return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is already on workflow ${state.workflow.version}.` }
+      if (staged.base_version === state.workflow.version && rewritten.length === 0) return this.stagedAnswer(projectDir, before, { rebased: [] }, [`The staged change is already on workflow ${state.workflow.version}: nothing changed.`])
       for (const change of rewritten) if (!staged.changes[change.n - 1]) throw new UserError(`There is no change ${change.n}: the staged change has ${staged.changes.length}.`)
       const changes = staged.changes.map((change, index) => ({ ...change, ops: rewritten.find((candidate) => candidate.n === index + 1)?.ops ?? change.ops }))
       // Every rebase is checked, also on the version it is on: it may move references, never change what a change does.
       checkRebase(findVersion(state, staged.base_version) ?? state.workflow, staged.changes, state.workflow, changes)
       await this.appendEvent(project, { type: 'stage_rebased', base: state.latestStagingEvent, version: state.workflow.version, ...(rewritten.length ? { ops: rewritten.map((change) => ({ n: change.n, ops: change.ops })) } : {}) })
-      return { ...this.stagedView(await this.events(projectDir)), note: `The staged change is now on workflow ${state.workflow.version}. When Owner is happy with it, /drillmaster:commit-workflow-changes hands it in again and asks Owner.` }
+      return this.stagedAnswer(projectDir, before, { rebased: rewritten.map((change) => change.n) }, [`The staged change is now on workflow ${state.workflow.version}.`, withdrawnBy(state)])
     })
   }
 
@@ -3036,8 +2984,8 @@ export class Drillmaster {
       const version = after.workflow.version
       await this.appendEvent(project, { type: 'stage_handed_in', base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version, ...(now.staged?.advice ? { advice: now.staged.advice } : {}) })
       return {
-        ...this.stagedView(await this.events(projectDir)),
-        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Show Owner every change, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
+        ...stagedList(foldState(await this.events(projectDir)), 'line'),
+        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Read each change that you did not write in this session (workflow_stage show {n}) before you explain it. Show Owner every change, each warning, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`,
       }
     })
   }

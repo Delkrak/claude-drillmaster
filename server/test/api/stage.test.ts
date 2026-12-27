@@ -41,9 +41,10 @@ describe('the staged change, edit by edit', () => {
   it('stages with no retrospective, and names none (issue #64)', async () => {
     expect(await stage({ action: 'show' })).toMatchObject({ staged: null })
     const first = await stage({ action: 'add', ...TWICE })
-    expect(first).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor' }], staged_on: '3.0.0', after_version: '3.1.0', hand_in: null })
+    expect(first).toMatchObject({ edited: [{ edit: 'add', n: 1, change: 'run the tests twice', level: 'minor' }], changes: 1, after_version: '3.1.0' })
     expect(first).not.toHaveProperty('retrospectives')
-    expect(first.note).toContain('/drillmaster:commit-workflow-changes hands it in')
+    expect(first.note).toContain("stage the next change that Owner's line named, or ask Owner about it")
+    expect(await stage({ action: 'show' })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice', level: 'minor' }], staged_on: '3.0.0', after_version: '3.1.0', hand_in: null })
   })
 
   it('is left as it is by a retrospective that runs while it is staged (issue #64)', async () => {
@@ -55,18 +56,20 @@ describe('the staged change, edit by edit', () => {
 
   it('stages each change on the ones before it, and refuses an edit that makes a later one point elsewhere', async () => {
     await stage({ action: 'add', ...LINT })
-    expect(await stage({ action: 'add', ...DESCRIBE_AND_LINT })).toMatchObject({ after_version: '4.0.0', level: 'major' })
+    expect(await stage({ action: 'add', ...DESCRIBE_AND_LINT })).toMatchObject({ after_version: '4.0.0', edited: [{ n: 3, level: 'minor' }] })
     expect(await stage({ action: 'remove', n: 2 })).toMatch(/Change 2 \("describe the PR better"\) doesn't apply: There is no step build lint/)
     const otherLint = [{ op: 'change_step', step: 'build "run the tests"', name: 'lint' }]
     expect(await stage({ action: 'patch', n: 2, patch: { ops: otherLint } })).toMatch(/This edit makes change 3 \("describe the PR better"\) touch other stages, steps or rules than before/)
-    expect(await stage({ action: 'patch', n: 1, patch: { change: 'run the tests twice, always' } })).toMatchObject({ changes: [{ change: 'run the tests twice, always' }, { change: 'lint before the PR' }, { change: 'describe the PR better' }] })
+    expect(await stage({ action: 'patch', n: 1, patch: { change: 'run the tests twice, always' } })).toMatchObject({ edited: [{ edit: 'patch', n: 1, change: 'run the tests twice, always' }], changes: 3 })
+    expect((await stage({ action: 'show' })).changes).toMatchObject([{ change: 'run the tests twice, always' }, { change: 'lint before the PR' }, { change: 'describe the PR better' }])
     expect(await stage({ action: 'patch', n: 9, patch: { change: 'x' } })).toMatch(/There is no change 9: the staged change has 3/)
   })
 
   it('withdraws a hand-in on any edit, and numbers the next one on', async () => {
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 1, decided: null } })
-    expect(await stage({ action: 'patch', n: 3, patch: { purpose: 'Owner asked what the PR does' } })).toMatchObject({ hand_in: null, note: expect.stringContaining('Hand-in 1 is withdrawn') })
+    expect(await stage({ action: 'patch', n: 3, patch: { purpose: 'Owner asked what the PR does' } })).toMatchObject({ decided_in_chat: [expect.stringContaining('Hand-in 1 is withdrawn')] })
+    expect((await stage({ action: 'show' })).hand_in).toBeNull()
     expect((await app.state(PROJECT)).ownerWordsUndecided).toEqual({})
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 2 } })
@@ -126,7 +129,8 @@ describe('the staged change, edit by edit', () => {
     await stage({ action: 'add', ...DESCRIBE, ops: [{ op: 'change_step', step: 'build "say what the pull request changes"', instruction: 'Say what the PR changes and why. Follow {{rule pr described}} and {{rule test green}}.' }] })
     const lintFirst = { ...LINT, ops: [{ op: 'add_step', stage: 'build', after: '0', step: { name: 'lint', instruction: 'Run the linter.', gate: 'self', report: [] } }] }
     const rebased = await stage({ action: 'add', ...lintFirst })
-    expect(rebased).toMatchObject({ staged_on: '4.0.0', hand_in: null, changes: [{ change: 'describe the PR better' }, { change: 'lint before the PR' }] })
+    expect(rebased).toMatchObject({ edited: [{ change: 'lint before the PR' }], changes: 2 })
+    expect(await stage({ action: 'show' })).toMatchObject({ staged_on: '4.0.0', hand_in: null, changes: [{ change: 'describe the PR better' }, { change: 'lint before the PR' }] })
     expect(rebased).not.toHaveProperty('workflow_moved')
     ports.reviewer.enqueue('stage_review', reviewOf())
     expect(await stage({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 3 } })
@@ -174,7 +178,7 @@ describe("staging only on Owner's own words", () => {
 
   it("stages it on Owner's yes, and records Owner's words with it", async () => {
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ changes: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the Drillmaster workflow: run the tests twice in chat/)] })
+    expect(await stage({ action: 'add', ...TWICE })).toMatchObject({ edited: [{ n: 1, change: 'run the tests twice' }], decided_in_chat: [expect.stringMatching(/^Owner agreed to change the Drillmaster workflow: run the tests twice in chat/)] })
     expect((await events()).findLast((event) => event.type === 'change_staged')).toMatchObject({ edit: 'add', change: 'run the tests twice', quote: OWNER_ASKS_TO_STAGE, owner_words: expect.any(String) })
   })
 
@@ -212,12 +216,13 @@ describe('one yes, one change, unless Owner names each', () => {
 
   it('stages one change on a yes, and asks again for the next', async () => {
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await call(add(TWICE))).toMatchObject({ changes: [{ change: 'run the tests twice' }] })
+    expect(await call(add(TWICE))).toMatchObject({ edited: [{ n: 1, change: 'run the tests twice' }] })
     // The test's reader accepts the same words again: the code refuses them for a second change.
     expect(await call(add(LINT))).toMatch(/Not staged.*Owner's "change the workflow so" was already used to stage "run the tests twice"; a yes stages one change, so Owner must name this one/)
     expect(await staged()).toEqual(['run the tests twice'])
     await says(OWNER_ASKS_TO_STAGE)
-    expect(await call(add(LINT))).toMatchObject({ changes: [{ change: 'run the tests twice' }, { change: 'lint before the PR' }] })
+    expect(await call(add(LINT))).toMatchObject({ edited: [{ n: 2, change: 'lint before the PR' }] })
+    expect(await staged()).toEqual(['run the tests twice', 'lint before the PR'])
   })
 
   it('stages each change a line names, and no change on words an earlier one used', async () => {
@@ -227,9 +232,9 @@ describe('one yes, one change, unless Owner names each', () => {
     expect(await call({ action: 'drop' })).toMatchObject({ dropped: true })
     const line = await says('lint before the PR, and describe the PR better.')
     readerSays(add(LINT), line, 'lint before the PR')
-    expect(await call(add(LINT))).toMatchObject({ changes: [{ change: 'lint before the PR' }] })
+    expect(await call(add(LINT))).toMatchObject({ edited: [{ n: 1, change: 'lint before the PR' }] })
     readerSays(add(DESCRIBE), line, 'describe the PR better')
-    expect(await call(add(DESCRIBE))).toMatchObject({ changes: [{ change: 'lint before the PR' }, { change: 'describe the PR better' }] })
+    expect(await call(add(DESCRIBE))).toMatchObject({ edited: [{ n: 2, change: 'describe the PR better' }] })
     readerSays(add(TWICE), line, 'lint before the PR')
     expect(await call(add(TWICE))).toMatch(/Not staged.*already staged "lint before the PR"/)
     // The same edit on the same words is read once: another edit is read anew.
@@ -243,7 +248,7 @@ describe('one yes, one change, unless Owner names each', () => {
     await says('yes, sounds good')
     const yes = ((await onePorts.store.read(folderKey(DIR))) as any[]).findLast((event) => event.type === 'work_trace')!.id
     readerSays(add(TWICE), yes, 'yes, sounds good')
-    expect(await call(add(TWICE))).toMatchObject({ changes: [{}, {}, { change: 'run the tests twice' }] })
+    expect(await call(add(TWICE))).toMatchObject({ edited: [{ n: 3, change: 'run the tests twice' }] })
     const purpose = { action: 'patch', n: 3, patch: { purpose: 'Owner saw flaky tests' } }
     readerSays(purpose, yes, 'sounds good')
     expect(await call(purpose)).toMatch(/Not staged.*a yes stages one change/)
@@ -474,7 +479,7 @@ describe("Agent's question waits for Owner", () => {
     readerFindsNothing()
     expect(await call(add(twice))).toMatch(/^Not staged/)
     asksPorts.reviewer.enqueue('stage_review', reviewOf())
-    expect(await call({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 1 }, waiting_question: { change: 'run the tests twice' } })
+    expect(await call({ action: 'hand_in' })).toMatchObject({ hand_in: { n: 1 }, waiting_question: expect.stringMatching(/^You asked Owner to change the Drillmaster workflow: run the tests twice\./) })
     await says(OWNER_ASKS_TO_STAGE)
     expect(await call({ action: 'show' })).toMatchObject({ hand_in: null, decided_in_chat: [expect.stringMatching(/It is staged\. Hand-in 1 is withdrawn/)] })
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice'])
@@ -503,6 +508,10 @@ describe("Agent's question waits for Owner", () => {
     })
     asksPorts.reviewer.enqueue('owner_words', { decided: [{ question: keyOf(add(third)), decision: 'accepted', event: line, quote: 'number the PR' }] })
     const both = await call(add(third))
+    expect(both.edited).toEqual([
+      { edit: 'add', n: 4, change: 'name the PR after the issue', level: expect.any(String) },
+      { edit: 'add', n: 5, change: 'number the PR', level: expect.any(String) },
+    ])
     expect(both.decided_in_chat).toEqual([expect.stringMatching(/name the PR after the issue in chat/), expect.stringMatching(/number the PR in chat/)])
     expect(await staged()).toEqual(['lint before the PR', 'run the tests twice', 'describe the PR better', other.change, 'number the PR'])
   })

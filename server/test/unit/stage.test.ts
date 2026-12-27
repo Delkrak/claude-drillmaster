@@ -181,7 +181,7 @@ describe("the project's own key pattern in a staged change (issue #39)", () => {
   const kee = change('ev_k', [{ op: 'set_key_pattern', pattern: 'KEE-\\d+' }])
 
   it('counts as what the change touched', () => {
-    expect(applyStagedChanges(WORKFLOW_3, [kee]).effects[0]).toEqual({ touched: ['key_pattern'], steps: [], rules: [], gates: [], level: 'patch' })
+    expect(applyStagedChanges(WORKFLOW_3, [kee]).effects[0]).toEqual({ touched: ['key_pattern'], steps: [], rules: [], level: 'patch' })
   })
 
   it('is compared at a rebase: setting a pattern the new version already has does something else', () => {

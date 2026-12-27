@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { refusalOfOldCall } from '../../src/app.js'
 import type { StagedChange } from '../../src/core/events.js'
 import { readable, resolveRef, rulesOfStep, showText, storeText, withNames } from '../../src/core/refs.js'
-import { applyWorkflowOps, brokenReferences, InvalidChange, levelOfChange, type WorkflowOp, whyNotReady } from '../../src/core/retro.js'
+import { applyWorkflowOps, gateChanges, brokenReferences, InvalidChange, levelOfChange, type WorkflowOp, whyNotReady } from '../../src/core/retro.js'
 import { applyStagedChanges, checkEdit, checkRebase } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { testWorkflow, WORKFLOW_3 } from '../helpers.js'
@@ -97,7 +97,7 @@ describe('attaching rules (round 35, T3)', () => {
     const base = applyWorkflowOps(WORKFLOW_3, [{ op: 'change_step', step: PR, instruction: 'Follow {{policy pr}}.' }])
     const result = applyStagedChanges(base, [change('naming', [ruleOp('pr', 'naming')])])
     expect(result.level).toBe('major')
-    expect(result.effects[0]!.gates.join('\n')).toContain(`step ${PR}: now also checks rule pr naming`)
+    expect(gateChanges(base, result.workflow).map((gate) => gate.line).join('\n')).toContain(`step ${PR}: now also checks rule pr naming`)
     expect(rules(result.workflow, PR)).toEqual(['pr described', 'pr naming'])
   })
 
