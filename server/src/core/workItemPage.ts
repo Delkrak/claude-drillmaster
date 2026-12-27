@@ -141,6 +141,8 @@ export interface WorkItemPage {
   working_seconds: number
   /** Drillmaster judged its measures with a result; a judgement that failed is none (round 31, D22). */
   measures_judged: boolean
+  /** They were judged in the old way, from the last events only (round 41, D10). */
+  judged_from_last_events?: true
 }
 
 export function workItemPageView(events: readonly DrillmasterEvent[], workItemId: string, at?: string): WorkItemPage | undefined {
@@ -256,6 +258,7 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
 
   const delivery = item.status === 'abandoned' ? undefined : itemEvents.find((event): event is WorkItemDelivered => event.type === 'work_item_delivered')
   const postMortems = itemEvents.flatMap((event) => (event.type === 'post_mortem_written' && event.author === 'agent' ? [{ author: event.author, keep: event.keep.map((feedback) => feedback.text), change: event.change.map((feedback) => feedback.text) }] : []))
+  const judgement = measureJudgementEventsOf(eventsUntilAt).findLast((event) => event.work_item_id === workItemId)
   return {
     at: at ?? eventsUntilAt.at(-1)?.at ?? '',
     work_item_id: workItemId,
@@ -294,7 +297,8 @@ export function workItemPageView(events: readonly DrillmasterEvent[], workItemId
     }),
     tokens: itemTokensView(eventsUntilAt, workItemId, tokensOfItems),
     working_seconds: workingTime.seconds,
-    measures_judged: measureJudgementEventsOf(eventsUntilAt).some((event) => event.work_item_id === workItemId),
+    measures_judged: judgement !== undefined,
+    ...(judgement?.last_events ? { judged_from_last_events: true as const } : {}),
   }
 }
 

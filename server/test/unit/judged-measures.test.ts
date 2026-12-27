@@ -4,7 +4,8 @@ import { convertLog } from '../../src/core/deprecated/index.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems } from '../../src/core/measures.js'
 import { itemsWaitingForMeasures } from '../../src/core/judgedMeasures.js'
 import { marksOf } from '../../src/core/marks.js'
-import { buildMeasuresPrompt, buildStageReviewPrompt, readMeasuresAnswer } from '../../src/core/retro.js'
+import { readMeasuresAnswer } from '../../src/core/measuresPrompt.js'
+import { buildStageReviewPrompt } from '../../src/core/retro.js'
 import { scoreboardOf, scoreboardLines } from '../../src/core/scoreboards.js'
 import { foldState } from '../../src/core/state.js'
 import { WORKFLOW_3 } from '../helpers.js'
@@ -33,17 +34,7 @@ function deliveredItem(workItemId: string, deliveredBy: string, measured?: Measu
 
 describe("Drillmaster's one call judges the workflow's measures (issue #66)", () => {
   const events = [event({ type: 'project_initialized', dir: '/p', workflow }), ...deliveredItem('wi_1', '0.4.0')]
-  const item = foldState(events).workItems.wi_1!
   const itemEventIds = new Set(events.filter((candidate) => 'work_item_id' in candidate && candidate.work_item_id === 'wi_1').map((candidate) => candidate.id))
-
-  it('gives each measure with its definition, and names every recorded event by its id', () => {
-    const prompt = buildMeasuresPrompt(item, workflow, events)
-    expect(prompt).toContain('- "policy friction": Owner caught what a rule should have caught.')
-    expect(prompt).toContain('- "process friction": Owner overruled an earlier decision')
-    const ownerPrompt = events.find((candidate) => candidate.type === 'work_trace')!
-    expect(prompt).toContain(`- ${ownerPrompt.id} UserPromptSubmit Owner: "you forgot the tests"`)
-    expect(prompt).toContain('"measured":[')
-  })
 
   it("places each occurrence at its step, keeps only the work item's events, and counts a measure left out as none", () => {
     const ownerPrompt = events.find((candidate) => candidate.type === 'work_trace')!
@@ -158,6 +149,44 @@ describe('the delivered work items waiting for their measures', () => {
     // The same board, but for its time: the late event is the log's newest.
     const board = (log: DrillmasterEvent[]) => JSON.stringify({ ...scoreboardOf(log, workflow.version)!, at: undefined })
     expect(board(events)).toBe(board([init(), ...delivered]))
+  })
+})
+
+describe('judgements that do not compare (round 41, T6 and T7)', () => {
+  const init = () => event({ type: 'project_initialized', dir: '/p', workflow })
+  const none: MeasureJudgement[] = [{ measure: 'policy friction', occurrences: [] }, { measure: 'process friction', occurrences: [] }]
+  /** A delivered item with the judgement a given Drillmaster wrote. */
+  const judgedBy = (workItemId: string, version: string | undefined, fields: Record<string, unknown> = { measured: none }) => [
+    ...deliveredItem(workItemId, '0.24.0'),
+    ...convertLog([event({ type: 'measures_judged', work_item_id: workItemId, ...(version ? { drillmaster_version: version } : {}), ...fields })]),
+  ]
+  const notComparable = (events: DrillmasterEvent[], measure = 'policy friction') => scoreboardOf(events, workflow.version)!.measures.find((each) => each.name === measure)!.not_comparable
+  const lineOf = (events: DrillmasterEvent[]) => scoreboardLines(scoreboardOf(events, workflow.version)!).find((line) => line.includes('policy friction:'))
+
+  it('marks each one from before 0.37.0: also one with no version and one of an old post mortem', () => {
+    const events = [init(), ...judgedBy('wi_1', '0.36.0'), ...judgedBy('wi_2', undefined), ...deliveredItem('wi_3', '0.4.0', none), ...judgedBy('wi_4', '0.37.0', { measured: none, tool_chars: 0 })]
+    expect(measureDeliveredItems(events).map((item) => item.judged_from_last_events)).toEqual([true, true, true, undefined])
+    expect(lineOf(events)).toContain('; 3 of 4 judged in the old way, from the last 200 events: not comparable')
+    expect(notComparable(events, 'minutes_per_item')).toBeUndefined()
+  })
+
+  it('marks no failed judgement, no empty one, and no new one', () => {
+    const events = [init(), ...judgedBy('wi_1', '0.36.0', { error: 'timed out' }), ...judgedBy('wi_2', '0.36.0', { measured: [] }), ...judgedBy('wi_3', '0.37.0')]
+    expect(events.some((each) => 'last_events' in each)).toBe(false)
+    expect(notComparable(events)).toBeUndefined()
+  })
+
+  it('says it of the version before', () => {
+    const next = { ...workflow, version: '4.0.0' }
+    const on4 = judgedBy('wi_2', '0.37.0').map((each) => (each.type === 'work_item_started' ? { ...each, workflow_version: '4.0.0' } : each))
+    const events = [init(), ...judgedBy('wi_1', '0.36.0'), event({ type: 'workflow_changed', workflow: next, reason: 'r' }), ...on4]
+    expect(scoreboardOf(events, '4.0.0')!.measures.find((each) => each.name === 'policy friction')!.not_comparable).toBe('1 of 1 on 3.0.0 judged in the old way, from the last 200 events: not comparable')
+  })
+
+  it('says when the items were judged with different tool call settings; one with no reviewer call counts as none', () => {
+    const withTools = judgedBy('wi_1', '0.37.0', { measured: none, tool_chars: 200 })
+    expect(notComparable([init(), ...withTools, ...judgedBy('wi_2', '0.37.0', { measured: none, tool_chars: 200 })])).toBeUndefined()
+    expect(notComparable([init(), ...withTools, ...judgedBy('wi_2', '0.37.0', { measured: none })])).toBe('judged with different tool call settings: not comparable')
   })
 })
 

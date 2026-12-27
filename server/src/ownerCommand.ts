@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { ownersWordsIn } from './core/typedWords.js'
 import { isUpgradeCommand } from './pins.js'
 
 /**
@@ -28,20 +29,6 @@ const UPGRADE_CALL = /(^|__)drillmaster_upgrade$/
 const SESSION_ID = /^[\w-]{1,100}$/
 
 const folderOf = (projectsRoot: string, projectKey: string) => path.join(projectsRoot, projectKey, 'upgrade-commands')
-
-/**
- * How Claude Code and its apps begin a prompt that a program wrote, as recorded from real sessions.
- * A form not listed counts as Owner's words, which can only take a command back.
- */
-const PROGRAM_PROMPTS = ['<task-notification>', '<agent-message ', '[SYSTEM NOTIFICATION - NOT USER INPUT]', '[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]', 'Another Claude session sent a message']
-/** The desktop app may put reminders before what Owner typed, in the same prompt. */
-const LEADING_REMINDERS = /^(\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/
-
-/** What Owner typed in a prompt; undefined when a program wrote it. */
-export function ownersWordsIn(prompt: string): string | undefined {
-  const words = prompt.replace(LEADING_REMINDERS, '').trim()
-  return words === '' || PROGRAM_PROMPTS.some((start) => words.startsWith(start)) ? undefined : words
-}
 
 function writeNote(file: string, note: CommandNote) {
   mkdirSync(path.dirname(file), { recursive: true })

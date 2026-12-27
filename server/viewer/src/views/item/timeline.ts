@@ -811,6 +811,13 @@ function describeEvent(event: WorkItemTimelineEvent): {
               : [{ heading: m.measure, text: '0 occurrences' }],
           ),
         })
+        const toolChars = typeof event.tool_chars === 'number' ? event.tool_chars : undefined
+        const judgedFrom = [
+          ...(event.last_events ? [{ key: 'judged', value: 'in the old way, from the last 200 events: not comparable' }] : []),
+          ...(toolChars === undefined ? [] : [{ key: 'tool calls', value: toolChars === 0 ? 'not shown to the judge' : `the first ${toolChars} characters of each` }]),
+          ...(typeof event.texts_cut === 'number' ? [{ key: 'texts cut', value: `${event.texts_cut} too long for the judge, cut in the middle` }] : []),
+        ]
+        if (judgedFrom.length) blocks.push({ kind: 'kv', label: 'judged from', items: judgedFrom })
       }
       return {
         category: 'reviews',

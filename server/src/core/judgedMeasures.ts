@@ -2,15 +2,18 @@ import { z } from 'zod'
 import { deliveryCounts, firstClosingOf } from './closing.js'
 import type { DrillmasterEvent, MeasureJudgement } from './events.js'
 import { writtenBeforeMeasuresWereJudged } from './measures.js'
-import { withNames, type Versions } from './refs.js'
 import { stepNamed } from './review.js'
 import type { WorkflowDocument } from './workflow.js'
+
+/** What a defined measure can count, for whoever writes its definition (round 41, D9). */
+export const COUNTS_WHAT_OWNER_SAID =
+  "Drillmaster judges it from what Owner said or sent back on the work item, with what Agent said just before: something Agent did that Owner did not mention is not counted, unless the setting DRILLMASTER_MEASURE_USE_TOOL_CALLS is on."
 
 /** What Drillmaster is told about the measures it judges for a delivered work item. */
 export function measuresToJudge(workflow: WorkflowDocument): string[] {
   if (workflow.measures.length === 0) return []
   return [
-    'The measures the workflow defines. Each counts something that should not happen. For each measure, list every occurrence on this work item that its definition counts, judged from everything recorded above, Owner\'s inputs included.',
+    'The measures the workflow defines. Each counts something that should not happen. For each measure, list every occurrence on this work item that its definition counts, judged from the entries above only. A measure counts what Owner had to say or send back; something Agent did that Owner did not mention counts only when it is among the entries above.',
     'For each occurrence, name the work step that should have caught it, as the steps are named above (build "write tests"), or null when no step of the workflow covers it; the ids of the recorded events it is about; and why it counts, in one sentence.',
     'List each measure, with no occurrences when nothing counts.',
     ...workflow.measures.map((measure) => `- "${measure.name}": ${measure.definition}`),
@@ -43,12 +46,6 @@ export function readMeasuredAnswer(workflow: WorkflowDocument, itemEventIds: Rea
       .map((occurrence) => ({ step_guid: stepGuidOfAnswer(workflow, occurrence.step), events: occurrence.events.filter((id) => itemEventIds.has(id)), why: occurrence.why })),
   }))
 }
-
-/** One recorded event as Drillmaster reads it, by its id: a trace in a line, anything else as JSON. */
-export const eventLine = (event: DrillmasterEvent, versions: Versions) =>
-  event.type === 'work_trace'
-    ? `- ${event.id} ${event.hook}${event.tool ? ` ${event.tool}` : ''}${event.input ? ` ${event.input}` : ''}${event.prompt ? ` Owner: "${event.prompt}"` : ''}`
-    : `- ${JSON.stringify(withNames(versions, event))}`
 
 /** How often Drillmaster tries to judge a delivered work item's measures before it leaves them unjudged (issue #66). */
 export const MEASURES_ATTEMPTS = 2

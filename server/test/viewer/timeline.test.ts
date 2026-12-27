@@ -57,6 +57,18 @@ describe('work item timeline & approximate token usage', () => {
     expect(rich.tokens).toBeGreaterThanOrEqual(100)
   })
 
+  it('says from what the measures were judged (round 41)', () => {
+    const measured = [{ measure: 'policy friction', occurrences: [] }]
+    const judgedFrom = (fields: object) => {
+      const { entries } = buildTimeline([{ id: 'ev_1', at: '2026-12-01T10:00:00.000Z', type: 'measures_judged', measured, ...fields } as unknown as WorkItemTimelineEvent])
+      const block = entries[0]!.blocks.find((candidate) => candidate.label === 'judged from')
+      return block?.kind === 'kv' ? block.items.map((item) => `${item.key}: ${item.value}`) : undefined
+    }
+    expect(judgedFrom({ last_events: 200 })).toEqual(['judged: in the old way, from the last 200 events: not comparable'])
+    expect(judgedFrom({ tool_chars: 0 })).toEqual(['tool calls: not shown to the judge'])
+    expect(judgedFrom({ tool_chars: 200, texts_cut: 1 })).toEqual(['tool calls: the first 200 characters of each', 'texts cut: 1 too long for the judge, cut in the middle'])
+  })
+
   it('builds a chronological timeline from recorded events with consistent token totals and categories', () => {
     const view = workItemView(fixture, idOf('#1'))!
     const summary = buildTimeline(view.timeline as unknown as WorkItemTimelineEvent[])

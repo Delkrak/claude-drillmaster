@@ -92,6 +92,10 @@ export interface ItemMeasures {
   redo_parts?: Record<string, RedoPartCounts[]>
   /** The token measures it has no value for, each with why (TOKENS_LEFT_OUT, issue #69). */
   left_out?: Record<string, string>
+  /** Its judged measures are from before 0.37.0, from the last events only: not comparable with the others (round 41, D10). */
+  judged_from_last_events?: true
+  /** Its measures were judged with this many characters of each tool call; 0 for none (round 41, D13). Absent when not judged, or judged in the old way. */
+  tool_chars?: number
 }
 
 /** A part of the redo work of an own step (round 33, D16): one redone step's hand-ins and rejections. */
@@ -133,6 +137,43 @@ export const eventsOfWorkItem = (events: readonly DrillmasterEvent[], workItemId
 /** The events that judged a work item's measures, with a judgement (issue #66). marksOf and judgedMeasuresOf both read these. */
 export const measureJudgementEventsOf = (events: readonly DrillmasterEvent[]) =>
   events.filter((event): event is Extract<DrillmasterEvent, { type: 'measures_judged' }> & { measured: MeasureJudgement[] } => event.type === 'measures_judged' && event.measured !== undefined)
+
+/** How each work item's measures were judged, by work item id; none for one whose workflow had no measures. */
+function howJudged(events: readonly DrillmasterEvent[]) {
+  const byItemId = new Map<string, Pick<ItemMeasures, 'judged_from_last_events' | 'tool_chars'>>()
+  for (const event of measureJudgementEventsOf(events)) {
+    if (event.measured.length) byItemId.set(event.work_item_id, event.last_events ? { judged_from_last_events: true } : { tool_chars: event.tool_chars ?? 0 })
+  }
+  return byItemId
+}
+
+/** How a work item's measures were judged, as the tools show it. */
+export const howJudgedOf = (item: ItemMeasures) => ({
+  ...(item.judged_from_last_events ? { judged_from_last_events: true as const } : {}),
+  ...(item.tool_chars === undefined ? {} : { tool_chars: item.tool_chars }),
+})
+
+const LAST_EVENTS_IN_WORDS = 'judged in the old way, from the last 200 events'
+
+/** Why the averages of a judged measure can't be compared (round 41, D10 and D13); undefined when they can. Counted measures always can. */
+export function whyNotComparable(measure: string, groups: readonly { items: readonly ItemMeasures[]; of?: string }[]): string | undefined {
+  if (isCountedMeasure(measure)) return undefined
+  const old = groups.flatMap(({ items, of }) => {
+    const count = items.filter((item) => item.judged_from_last_events).length
+    return count ? [`${count} of ${of ?? items.length}`] : []
+  })
+  const settings = new Set(groups.flatMap(({ items }) => items.flatMap((item) => item.tool_chars ?? [])))
+  const reasons = [...(old.length ? [`${old.join(' and ')} ${LAST_EVENTS_IN_WORDS}`] : []), ...(settings.size > 1 ? ['judged with different tool call settings'] : [])]
+  return reasons.length ? `${reasons.join('; ')}: not comparable` : undefined
+}
+
+/** What the last five and all items of a judged measure say of how they were judged; nothing when they compare. */
+export function comparabilityOfTrend(items: readonly ItemMeasures[], measure: string): { not_comparable?: string } {
+  const last = lastItemsWithMeasure(items, measure)
+  const all = itemsWithMeasure(items, measure)
+  const why = whyNotComparable(measure, all.length > last.length ? [{ items: last, of: `the last ${last.length}` }, { items: all, of: `all ${all.length}` }] : [{ items: all }])
+  return why ? { not_comparable: why } : {}
+}
 
 export function judgedMeasuresOf(events: readonly DrillmasterEvent[]) {
   const judgementsByItemId = new Map<string, MeasureJudgement[]>()
@@ -220,6 +261,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
     }
   }
   const judgedByItemId = judgedMeasuresOf(events)
+  const howJudgedByItemId = howJudged(events)
   // Apart from the counts above (issue #69): a token is booked by the reply's or the call's own time,
   // and Drillmaster's measures call comes after the delivery.
   const tokens = tokensByItem(events)
@@ -243,6 +285,7 @@ export function measureDeliveredItems(events: readonly DrillmasterEvent[]): Item
       rejections_by_step: item.rejectionsByStep,
       ...(Object.keys(item.redoParts).length ? { redo_parts: item.redoParts } : {}),
       ...(Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {}),
+      ...howJudgedByItemId.get(workItemId),
     }
     })
     .sort((a, b) => a.delivered_at.localeCompare(b.delivered_at))

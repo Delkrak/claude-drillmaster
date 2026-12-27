@@ -42,7 +42,7 @@ import {
   wayForward,
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-XTPGLBPR.js";
+} from "./chunk-P5TD775G.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -600,8 +600,18 @@ function migrationStage(old, listed, stageNames) {
   };
 }
 
+// src/core/deprecated/before037.ts
+var LAST_EVENTS_JUDGED = 200;
+var before037 = {
+  release: "0.37.0",
+  event(event) {
+    if (event.type !== "measures_judged" || !event.measured?.length) return event;
+    return { ...event, last_events: LAST_EVENTS_JUDGED };
+  }
+};
+
 // src/core/deprecated/index.ts
-var CONVERSIONS = [before029, before031];
+var CONVERSIONS = [before029, before031, before037];
 var TYPES = {
   project_initialized: true,
   workflow_changed: true,
@@ -2326,6 +2336,13 @@ function repositoryOptionsFromEnv(env = process.env) {
   }
   return { writer, projectsRoot: path6.join(home, "projects") };
 }
+var DEFAULT_TOOL_CALL_CHARACTERS = 200;
+var MOST_TOOL_CALL_CHARACTERS = 2e3;
+function measureToolCharactersFromEnv(env = process.env) {
+  if (env.DRILLMASTER_MEASURE_USE_TOOL_CALLS?.trim().toLowerCase() !== "true") return 0;
+  const characters = env.DRILLMASTER_MEASURE_TOOL_CALL_CHARACTERS?.trim() ?? "";
+  return /^\d+$/.test(characters) && Number(characters) > 0 ? Math.min(Number(characters), MOST_TOOL_CALL_CHARACTERS) : DEFAULT_TOOL_CALL_CHARACTERS;
+}
 var secondsToMs = (seconds) => seconds ? Number(seconds) * 1e3 : void 0;
 function portsFromEnv(env = process.env) {
   const clockSetting = env.DRILLMASTER_CLOCK ?? "system";
@@ -2608,6 +2625,7 @@ export {
   UnavailableReviewer,
   claudeProgram,
   repositoryOptionsFromEnv,
+  measureToolCharactersFromEnv,
   portsFromEnv,
   claimInfoFile,
   removeInfoFileOf,

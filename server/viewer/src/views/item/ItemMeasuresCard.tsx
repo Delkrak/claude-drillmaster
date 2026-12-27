@@ -349,7 +349,7 @@ export function ItemMeasuresCard({ page }: { page: WorkItemPage }) {
                 <span {...stylex.props(styles.tileValue, !judged && styles.tileValueMuted, judged && count > 0 && VALUE_TONE[tone])}>
                   {judged ? count : '—'}
                 </span>
-                <span {...stylex.props(styles.tileSub)}>{judged ? (count === 1 ? '1 occurrence' : `${count} occurrences`) : 'not judged yet'}</span>
+                <span {...stylex.props(styles.tileSub)}>{judged ? `${count === 1 ? '1 occurrence' : `${count} occurrences`}${page.judged_from_last_events ? ', judged in the old way, from the last 200 events: not comparable' : ''}` : 'not judged yet'}</span>
               </div>
             )
           })}

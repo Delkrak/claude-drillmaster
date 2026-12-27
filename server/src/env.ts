@@ -29,6 +29,17 @@ export function repositoryOptionsFromEnv(env: NodeJS.ProcessEnv = process.env) {
   return { writer, projectsRoot: path.join(home, 'projects') }
 }
 
+const DEFAULT_TOOL_CALL_CHARACTERS = 200
+/** A trace keeps no more of a tool call's input than this (hooks.ts). */
+const MOST_TOOL_CALL_CHARACTERS = 2000
+
+/** How many characters of each tool call the judge of the measures gets (round 41, D13); 0 for no tool calls. A wrong value gives the default. */
+export function measureToolCharactersFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+  if (env.DRILLMASTER_MEASURE_USE_TOOL_CALLS?.trim().toLowerCase() !== 'true') return 0
+  const characters = env.DRILLMASTER_MEASURE_TOOL_CALL_CHARACTERS?.trim() ?? ''
+  return /^\d+$/.test(characters) && Number(characters) > 0 ? Math.min(Number(characters), MOST_TOOL_CALL_CHARACTERS) : DEFAULT_TOOL_CALL_CHARACTERS
+}
+
 const secondsToMs = (seconds: string | undefined) => (seconds ? Number(seconds) * 1000 : undefined)
 
 export function portsFromEnv(env: NodeJS.ProcessEnv = process.env): Ports {

@@ -320,6 +320,8 @@ export interface WorkItemPage {
   /** Total active working time spent on this work item in seconds (populated by backend when tracked). */
   working_seconds?: number
   measures_judged?: boolean
+  /** They were judged in the old way, from the last events only (round 41). */
+  judged_from_last_events?: boolean
 }
 
 /** One model's tokens, by kind, and what they cost when its price is known (issue #69). */
@@ -412,7 +414,7 @@ export interface Scoreboard {
   note: string | null
   delivered: { work_item_id: string; issue: string }[]
   abandoned: number
-  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean; left_out?: Record<string, number> }[]
+  measures: { name: string; kind: 'counted' | 'judged'; average: number | null; items: number; before: { version: string; average: number; items: number } | null; definition_changed?: boolean; not_comparable?: string; left_out?: Record<string, number> }[]
   steps: { step: string; rejections: number; occurrences: Record<string, number> }[]
 }
 
@@ -435,6 +437,8 @@ export interface ProjectMeasureTrend {
   name: string
   last_5: number | null
   all: number | null
+  /** Why the two can't be compared (round 41). */
+  not_comparable?: string
   per_item: { work_item_id: string; issue: string; value: number | null }[]
   by_label: { label: string; options: { option: string; items: number; mean: number | null }[] }[]
 }

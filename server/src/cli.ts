@@ -37,6 +37,10 @@ Environment:
   DRILLMASTER_CLAUDE    the claude executable, for the reviewer and the plugin's update (default: claude)
   DRILLMASTER_REVIEW_MODEL, DRILLMASTER_REVIEW_TIMEOUT (seconds per attempt, default 90),
   DRILLMASTER_REVIEW_ATTEMPTS (default 2)
+  DRILLMASTER_MEASURE_USE_TOOL_CALLS        true or false (default): whether the measures of a delivered work
+                                            item are judged from Agent's tool calls too, which costs more.
+  DRILLMASTER_MEASURE_TOOL_CALL_CHARACTERS  how many characters of each tool call are read then (default 200,
+                                            at most 2000).
   DRILLMASTER_CLOCK     system | fixed:<iso time>
   DRILLMASTER_BROWSER   none gives the viewer's address without opening a browser.
   DRILLMASTER_RECORD    1 keeps raw hook payloads in the work traces, for test fixtures.

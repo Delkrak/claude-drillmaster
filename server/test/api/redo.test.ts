@@ -4,7 +4,8 @@ import { lastMoveOf } from '../../src/core/closing.js'
 import { resolveRef } from '../../src/core/refs.js'
 import { GATE_REVIEW_KIND, SKIP_REVIEW_KIND } from '../../src/core/review.js'
 import { measureDeliveredItems } from '../../src/core/measures.js'
-import { buildMeasuresPrompt, WORKFLOW_OP_REFERENCE } from '../../src/core/retro.js'
+import { WORKFLOW_OP_REFERENCE } from '../../src/core/retro.js'
+import { buildMeasuresPrompt } from '../../src/core/measuresPrompt.js'
 import { partsOfReplies, tokensByItem } from '../../src/core/tokenBooking.js'
 import { zeroTokens, type UsageBucket } from '../../src/core/tokens.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
@@ -565,10 +566,9 @@ describe('measures, log and pages of a redo (round 33, D16, D17, T13)', () => {
     const dir = '/projects/redo-measures-prompt'
     const { app, id, events } = await project(dir)
     const state = await app.state(dir)
-    const prompt = buildMeasuresPrompt(state.workItems[id]!, state.workflow!, await events())
-    expect(prompt).toMatch(/a redo .* is planned work/)
-    expect(prompt).toMatch(/A goto \(work_item_goto\) is a move Owner allowed/)
-    expect(prompt).toMatch(/Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction/)
+    const call = { stage: { n: 1, name: 'build' }, lines: [], event_ids: new Set<string>(), has_key: false }
+    const prompt = buildMeasuresPrompt(state.workItems[id]!, state.workflow!, call, [], { toolCharacters: 0 })
+    expect(prompt).toContain('A redo and a goto are planned or allowed work: neither is an occurrence by itself.')
     expect(WORKFLOW_OP_REFERENCE).toMatch(/can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo \{\{step build \\"write tests\\"\}\}\."/)
   })
 })

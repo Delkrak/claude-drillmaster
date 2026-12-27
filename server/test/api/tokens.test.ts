@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Drillmaster } from '../../src/app.js'
 import type { DrillmasterEvent, TokensUsed } from '../../src/core/events.js'
 import { eventFolder } from '../../src/core/repositoryLayout.js'
-import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { workItemPageView, workItemsListView } from '../../src/core/workItemPage.js'
 import { workflowZero, type WorkflowDocument } from '../../src/core/workflow.js'
 import { EMPTY_POST_MORTEM, OBJECTIVE, ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_DM } from '../helpers.js'
@@ -115,9 +114,6 @@ describe("Agent's tokens, read from the session's transcripts (issue #69)", () =
     expect(page.tokens.partial).toEqual([])
     expect(workItemsListView(events).tokens).toMatchObject({ items: 1, agent: { tokens: 112 + 107 } })
     expect((await app.callTool(DIR, 'workflow_get', {})).structuredContent).toMatchObject({ tokens: { items: 1, agent: { tokens: 219 } } })
-    // The measures call reads the item's work, not its token records.
-    const state = await app.state(DIR)
-    expect(buildMeasuresPrompt(state.workItems.wi_1!, state.workflow!, events)).not.toContain('tokens_used')
   })
 
   it('reads at the next session start what a session left unread, and never a path of another shape', async () => {

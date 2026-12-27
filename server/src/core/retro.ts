@@ -1,11 +1,10 @@
 import { z } from 'zod'
 import type { DrillmasterEvent, MeasureJudgement, RetrospectiveRan } from './events.js'
-import { eventLine, MEASURED_ANSWER_EXAMPLE, measuresToJudge, readMeasuredAnswer } from './judgedMeasures.js'
 import { BASELINE_WINDOW, currentMeasureName, isTokenRecord, measureDeliveredItems } from './measures.js'
-import { ownerKeyCandidatesOf, type OwnerKeyCandidate } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf } from './review.js'
 import { workflowOfWorkItem } from './work.js'
 import { InvalidReference, isGuid, newGuid, parseRef, policiesInOrder, readable, refOfGuid, refsInText, resolveRef, resolveTextRef, ruleName, rulesOfStep, showText, stageRef, stepName, stepRef, storeText, versionsIn, writeNames, type RefKind, type StepRule } from './refs.js'
+import { COUNTS_WHAT_OWNER_SAID } from './judgedMeasures.js'
 import { scoreboardLines, scoreboardOf } from './scoreboards.js'
 import { namedLabelsOf, type ProjectState, type RetroState, type StagedState, type WorkItemState } from './state.js'
 import { comparable, stillKept } from './sentences.js'
@@ -13,10 +12,6 @@ import { bumpVersion, GateKind, JudgedMeasure, MAX_NOTES_LENGTH, MIGRATION_STEP_
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
 
 export const STAGE_REVIEW_KIND = 'stage_review'
-/** Drillmaster's one call on a delivered work item, which judges the measures only (issue #66). */
-export const MEASURES_REVIEW_KIND = 'measures'
-const MAX_EVENTS_IN_MEASURES_PROMPT = 200
-const MAX_ANSWER_IN_ERROR = 300
 
 /** Notes to set, or "" to remove them (round 39, D11). */
 const Notes = z.string().superRefine((notes, refinement) => {
@@ -569,8 +564,8 @@ A step and a rule can have notes, at most ${MAX_NOTES_LENGTH} characters: how it
 {"op":"change_tool_capture","capture":"tests","keep":"..."}   (any of command, keep)
 {"op":"remove_tool_capture","capture":"tests"}
 {"op":"set_objective","text":"...","measures":["gate_rejections_per_item","policy friction"]}   (measures: ones Drillmaster counts, and ones the workflow defines)
-{"op":"add_measure","measure":{"name":"policy friction","short":"PF","color":"orange|rose|violet|sky","definition":"<what counts as one occurrence: something that should not happen>","show":true}}   (Drillmaster judges a defined measure on each work item delivered from then on, placing each occurrence at the step that should have caught it; show puts it on the viewer's pages. It is never judged on work items delivered before, so each version's scoreboard shows it only from then on)
-{"op":"change_measure","measure":"policy friction","definition":"..."}   (any of definition, show, short, color; work items judged before keep their judgement)
+{"op":"add_measure","measure":{"name":"policy friction","short":"PF","color":"orange|rose|violet|sky","definition":"<what counts as one occurrence: something that should not happen>","show":true}}   (Drillmaster judges a defined measure on each work item delivered from then on, placing each occurrence at the step that should have caught it. ${COUNTS_WHAT_OWNER_SAID} show puts it on the viewer's pages. It is never judged on work items delivered before, so each version's scoreboard shows it only from then on)
+{"op":"change_measure","measure":"policy friction","definition":"..."}   (any of definition, show, short, color; work items judged before keep their judgement; a definition counts what Owner had to say or send back, as in add_measure)
 {"op":"remove_measure","measure":"policy friction"}   (not while the objective uses it)
 {"op":"set_key_pattern","pattern":"KEE-\\\\d+"}   (the project's own key format: a new work item's key must match the pattern whole, case kept, instead of the built-in formats (a tracker key such as KEE-2132, a GitHub issue #12, or owner/repo#12); "" removes it. Keys of work items already started stay. A patch)`
 
@@ -637,78 +632,6 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     'Answer with JSON only:',
     '{"errors":[{"at":"<the step or rule>","quote":"<the sentence, word for word>","why":"...","fix":"<a text that puts it right>"}],"warnings":[{"at":"<the step or rule>","why":"..."}],"review":"<a short summary>"}',
   ].join('\n')
-}
-
-/**
- * Drillmaster's one small call on a delivered work item (issue #66): it judges the workflow's
- * measures, and writes no post mortem. It reads the item's events, and only the measures and the
- * steps of the item's workflow, not the whole workflow.
- */
-export function buildMeasuresPrompt(item: WorkItemState, workflow: WorkflowDocument, events: readonly DrillmasterEvent[]) {
-  // A start's label checks and refusals name its key, not the item: they join it here.
-  const startRecords = new Set<DrillmasterEvent>(labelRecordsOf(events, item.work_item_id).filter((record) => !record.work_item_id))
-  const itemEvents = events.filter((event) => startRecords.has(event) || ('work_item_id' in event && event.work_item_id === item.work_item_id && !isTokenRecord(event)))
-  const stepLines = readable(workflow).stages.flatMap((stage) => stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => `- ${stepName(workflow, stage.n, step.n)}: ${step.instruction.replace(/\n/g, ' ')}`))
-  return [
-    `You are Drillmaster. Work item ${item.work_item_id} (${item.issue}) is delivered. Judge the workflow's measures on it: what Agent did (the work traces), what it reported, the verdicts, and what Owner had to say or correct.`,
-    '',
-    'Everything recorded for the work item, oldest first:',
-    ...itemEvents.slice(-MAX_EVENTS_IN_MEASURES_PROMPT).map((event) => eventLine(event, [workflow, ...versionsIn(events)])),
-    ...ownerKeyLines(ownerKeyCandidatesOf(events, item.work_item_id)),
-    '',
-    ...REDO_AND_GOTO_LINES,
-    '',
-    `The steps of the workflow it ran on (version ${workflow.version}):`,
-    ...(stepLines.length ? stepLines : ['- none']),
-    '',
-    ...measuresToJudge(workflow),
-    '',
-    'Answer with JSON only:',
-    `{${MEASURED_ANSWER_EXAMPLE}}`,
-  ].join('\n')
-}
-
-/**
- * How the measures count a redo and a goto (round 33, D16): a redo is planned work and a goto is
- * Owner's permission, neither an occurrence by itself. A gate's rejection stays a rejection.
- */
-export const REDO_AND_GOTO_LINES = [
-  "Redo and goto: a redo (redo_queued, or a hand-in, verdict or skip with \"redo\": true) is planned work: the work item does earlier steps again before it leaves its own step, and that work counts on the step that called the redo. A goto (work_item_goto) is a move Owner allowed in Owner's own words. Neither is an occurrence of a measure by itself, and a redo Agent queued is no rejection and no friction. A gate that rejects with a redo (a verdict with redo_steps) is a rejection, as each rejection is. What Owner said that made the redo or the goto needed is judged as Owner's words always are.",
-]
-
-/** Drillmaster's judgement of every measure the workflow defines, from its answer; it throws when the answer holds none. */
-export function readMeasuresAnswer(answer: unknown, workflow: WorkflowDocument, itemEventIds: ReadonlySet<string>): MeasureJudgement[] {
-  const parsed = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { measured?: unknown } | undefined
-  const measured = readMeasuredAnswer(workflow, itemEventIds, parsed?.measured)
-  if (!measured) throw new InvalidAnswer(`Drillmaster's judgement of the measures is unreadable: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
-  return measured
-}
-
-const MAX_QUOTED_KEY_WORDS = 1000
-const quoted = (text: string) => JSON.stringify(text.length > MAX_QUOTED_KEY_WORDS ? `${text.slice(0, MAX_QUOTED_KEY_WORDS)}...` : text)
-
-/**
- * Where Owner may have supplied the work item's key (issue #39), with what Agent asked: a key Owner
- * supplies when Agent had to ask for it is Owner's friction, at start and at resume alike.
- */
-function ownerKeyLines(candidates: readonly OwnerKeyCandidate[]) {
-  if (!candidates.length) return []
-  return [
-    '',
-    "Where Owner may have supplied the work item's key: a work item starts and resumes only by its ticket's key, and when Agent has none it creates the ticket or asks Owner for the key. A key Owner supplies in chat counts toward a measure that counts Owner's friction when Agent had asked Owner for the key, at start and at resume alike; whether Agent asked, you decide from Agent's own words below. Owner naming the key unasked, as part of the request, is no friction.",
-    ...candidates.map((candidate) => {
-      const said = candidate.kind === 'chat' ? `Owner said in chat: ${quoted(candidate.event.prompt ?? '')}` : `Owner answered in AskUserQuestion: ${quoted((candidate.event.answers ?? []).map((answer) => `${answer.question} ${answer.answer}${answer.notes ? ` (${answer.notes})` : ''}`).join('; '))}`
-      // The questions are on the AskUserQuestion's PostToolUse trace (`asked`, recorded once they were shown); its PreToolUse trace holds them only in its input.
-      const questions = (candidate.asked_in?.asked ?? candidate.event.asked ?? []).map((question) => question.question).join('; ')
-      const asked =
-        candidate.kind === 'answer'
-          ? `Agent's question: ${quoted(questions || candidate.asked_in?.input || '')}`
-          : candidate.asked_in
-            ? `Agent's message before it: ${quoted(candidate.asked_in.agent_message ?? '')}`
-            : 'No message of Agent before it was traced.'
-      return `- ${candidate.event.id}, right before the work item's ${candidate.take_up}: ${said}. ${asked}`
-    }),
-  ]
 }
 
 /** A retrospective as the tools show it: its summary, and Agent's analysis and proposals (issue #66). */

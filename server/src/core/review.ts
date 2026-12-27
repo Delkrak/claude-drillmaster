@@ -51,7 +51,7 @@ function holdsInput(result: string | undefined, start: string | undefined) {
 }
 
 /** Leaves out the PreToolUse trace of each call whose result, among the traces, holds its input. */
-function withoutFinishedCalls(traces: readonly WorkTrace[]) {
+export function withoutFinishedCalls(traces: readonly WorkTrace[]) {
   const results = new Map(traces.filter((trace) => trace.hook === 'PostToolUse' || trace.hook === 'PostToolUseFailure').map((trace) => [callOf(trace), trace]))
   return traces.filter((trace) => {
     const result = trace.hook === 'PreToolUse' && callOf(trace) !== undefined ? results.get(callOf(trace)) : undefined

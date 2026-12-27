@@ -4,9 +4,9 @@
 // npx tsx test/viewer/fixtures/judge-measures.ts test/viewer/fixtures/reviewed-run.json "#5" "#6" "#7" "#8"
 import { readFileSync, writeFileSync } from 'node:fs'
 import { ClaudeReviewer } from '../../../src/adapters/claudeReviewer.js'
-import type { DrillmasterEvent } from '../../../src/core/events.js'
+import type { DrillmasterEvent, MeasureJudgement } from '../../../src/core/events.js'
 import { OWNER_FRICTION } from '../../../src/core/measures.js'
-import { buildMeasuresPrompt, MEASURES_REVIEW_KIND, readMeasuresAnswer } from '../../../src/core/retro.js'
+import { buildMeasuresPrompt, countedIn, joinJudgements, measuresCallsOf, MEASURES_REVIEW_KIND, readMeasuresAnswer } from '../../../src/core/measuresPrompt.js'
 import { convertLog } from '../../../src/core/deprecated/index.js'
 import { foldState } from '../../../src/core/state.js'
 import { workflowOfWorkItem } from '../../../src/core/work.js'
@@ -29,9 +29,14 @@ for (const issue of issues) {
   const item = Object.values(state.workItems).find((candidate) => candidate.issue === issue)!
   const workflow = workflowOfWorkItem(state, item)
   const itemEvents = events.filter((event) => 'work_item_id' in event && event.work_item_id === item.work_item_id)
-  // Since 0.24 Drillmaster judges the measures in one call of their own (issue #66); this recorded run keeps them on its old post mortems.
-  const { answer } = await reviewer.review({ kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, read), minTimeoutMs: 180_000 })
-  const measured = readMeasuresAnswer(answer, workflow, new Set(itemEvents.map((event) => event.id)))
+  // Since 0.24 Drillmaster judges the measures in calls of their own (issue #66); this recorded run keeps them on its old post mortems.
+  const judgements: MeasureJudgement[][] = []
+  for (const call of measuresCallsOf(read, item.work_item_id, workflow, { toolCharacters: 0 }).calls) {
+    const prompt = buildMeasuresPrompt(item, workflow, call, countedIn(judgements.flat(), read, workflow), { toolCharacters: 0 })
+    const { answer } = await reviewer.review({ kind: MEASURES_REVIEW_KIND, prompt, minTimeoutMs: 180_000 })
+    judgements.push(readMeasuresAnswer(answer, workflow, call.event_ids))
+  }
+  const measured = joinJudgements(workflow, judgements)
   const postMortem = itemEvents.find((event) => event.type === 'post_mortem_written' && (event.author as string) === 'drillmaster') as { measured?: unknown } | undefined
   if (!postMortem) throw new Error(`${issue} has no post mortem by Drillmaster`)
   postMortem.measured = measured

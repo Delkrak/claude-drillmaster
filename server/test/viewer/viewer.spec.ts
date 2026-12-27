@@ -141,6 +141,7 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await expect(page.getByTestId('key')).not.toContainText('sent back')
   // Measures card shows canonical working time and opens the cost/tokens breakdown modal on click.
   await expect(page.getByTestId('item-measures')).toBeVisible()
+  await expect(page.getByTestId('item-measure-tile').first()).toContainText('judged in the old way, from the last 200 events: not comparable')
   await expect(page.getByTestId('item-measure-minutes')).toContainText(/\d+[smh]/)
   // A recorded run from before Drillmaster counted tokens (issue #69): the modal says why it has none.
   await page.getByTestId('item-measure-cost').click()
@@ -614,6 +615,8 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   await expect(page.getByTestId('project-objective')).toContainText('fix bugs')
   await expect(page.getByTestId('measure-cards')).toBeVisible()
   await expect(page.getByTestId('measure-trends')).toBeVisible()
+  // This run was judged before 0.37.0, from the last events only: its numbers say so (round 41).
+  await expect(page.getByTestId('measure-not-comparable').first()).toContainText('judged in the old way, from the last 200 events: not comparable')
   await page.getByTestId('stage-row').first().click()
   await page.getByTestId('walk-step').filter({ hasText: 'write down what is wrong or wanted' }).click()
   await expect(page.getByTestId('step-popup')).toBeVisible()
@@ -658,6 +661,7 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   await page.getByTestId('change').nth(1).getByRole('button').click()
   await expect(page.getByTestId('change-detail')).not.toContainText('hypothesis')
   await expect(page.getByTestId('change-detail').getByTestId('scoreboard-measure').first()).toBeVisible()
+  await expect(page.getByTestId('change-detail').getByTestId('scoreboard-measure').filter({ hasText: 'not comparable' }).first()).toContainText('judged in the old way')
   await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
   await expect(page.getByText('No retrospectives have been run yet.')).toBeVisible()
   await expect(page.getByTestId('retro-card')).toHaveCount(0)
