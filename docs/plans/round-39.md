@@ -161,13 +161,14 @@ Not Owner's words. Owner approved them with the plan:
   >
   > Judge the instructions and rules that the changes add or change, each as a whole.
   > An instruction names only the work. What the result must have or be is policy, also inside the same sentence.
-  > Skip the sentences that Owner has decided to keep.
+  > Skip the sentences in `kept`: Owner keeps them.
 
   - After it comes what the prompt has today: the staged changes, the tools, the workflow before and after, the open work items and the
     scoreboard. Then the form of the answer (D6).
   - It names the steps and rules that the changes add or change (Q7), and gives the kept sentences of each as a list, `kept` (D12).
   - Today's request for gates that refer to no rule goes out (Q1), and so does "You only inform".
   - "An instruction names only the work ..." came with the build, as V3 failed without it (see "What V2 to V4 found").
+  - The last line said "Skip the sentences that Owner has decided to keep". It named no list, and the reviewer skipped a sentence that nobody kept.
   - No special case is added. If V3 fails on a kind of sentence, the text is changed as little as it takes, and Owner is told.
 - 🟩 **D8. The code checks each error before it counts.**
   - 🟩 `at` names a step or a rule of the workflow after the changes, read with `parseRef`, so with or without its kind and braces.
@@ -397,6 +398,14 @@ Three faults, each shown in a test first and put right:
 - A name with a full stop in a reference could move an error to the sentence after it, or break the hand-in (D8).
 - A rebase could add or drop a `release_sentence` without Owner's yes (D12).
 - When Drillmaster could not read Owner's overrule, `show` could stage a waiting edit, which ended the refusal and lost the overrule (D13).
+
+## What the rehearsal of the test guide found
+
+- With nothing kept, the reviewer took the only sentence of a new step for one that Owner keeps: the error was missed in five of five runs on that
+  prompt. With the line that names `kept` it was found in five of five.
+- The planned set again with the final prompt, five runs: each planted error in all five, no false error, three of the four warnings in all five.
+  A fact written as a rule got its warning in two of five. The seed: no error in three runs.
+- A release alone is not judged (D8). The sentence is judged when the step or rule is next changed.
 
 ## Not in this round
 

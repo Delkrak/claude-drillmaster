@@ -234,6 +234,8 @@ describe('what the reviewer and Agent read (T10, T11)', () => {
     const staged = { changes: [], base_version: '3.0.0', retro_ids: [], began_at: '', began: 's1', last_edit: { event: 'e', at: '' }, hand_in: null }
     const events = [{ id: 'i', at: '2026-11-20T09:00:00Z', type: 'project_initialized', dir: '/p', workflow: WORKFLOW_3 }] as DrillmasterEvent[]
     const prompt = buildStageReviewPrompt(foldState(events), events, staged, workflow, [], partsToJudge(WORKFLOW_3, workflow))
+    // It names the list: a vaguer line made the real reviewer skip a sentence that nobody kept.
+    expect(prompt).toContain('Skip the sentences in `kept`: Owner keeps them.')
     const skill = readFileSync(new URL('../../../skills/stage-workflow-change/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
     for (const text of [description, prompt, skill]) expect(text).toContain(PROCESS_AND_POLICY)
     expect(prompt).toContain(`\n- ${JSON.stringify({ at: `step ${TESTS}`, text: 'Run npm test and fix what is red. Follow {{rule test green}}.', kept: ['Run npm test and fix what is red.'] })}\n`)
