@@ -128,6 +128,22 @@ describe('prices (issue #69)', () => {
     expect(costOfBucket(sonnet)).toBeCloseTo(0.053985, 9)
   })
 
+  // From Anthropic's price list on 27 December 2026, in US dollars per million tokens (issue #116).
+  it.each([
+    ['claude-opus-5-6', { input: 4, output: 20, cache_read: 0.2, cache_write_5m: 5, cache_write_1h: 8 }],
+    ['claude-sonnet-5-6', { input: 2, output: 10, cache_read: 0.1, cache_write_5m: 2.5, cache_write_1h: 4 }],
+    ['claude-fable-5-1', { input: 10, output: 50, cache_read: 0.25, cache_write_5m: 12.5, cache_write_1h: 20 }],
+    ['claude-mythos-5-1', { input: 10, output: 50, cache_read: 0.25, cache_write_5m: 12.5, cache_write_1h: 20 }],
+  ])('give the list price of every kind of token of %s', (model, prices) => {
+    const costs = Object.keys(prices).map((kind) => [kind, costOfBucket(bucket(model, { [kind]: 1_000_000 }))])
+    expect(Object.fromEntries(costs)).toEqual(prices)
+  })
+
+  it('double every kind of token for fast mode on Opus 5.6', () => {
+    const fast = (kind: string) => costOfBucket(bucket('claude-opus-5-6', { [kind]: 1_000_000, speed: 'fast' }))
+    expect(['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'].map(fast)).toEqual([8, 40, 0.4, 10, 16])
+  })
+
   it('double for fast mode, scale the long tier, add web searches, and leave an unknown model out', () => {
     const base = bucket('claude-opus-5-5', { input: 1_000_000 })
     expect(costOfBucket(base)).toBeCloseTo(4, 9)

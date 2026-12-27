@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.35.0";
+var VERSION = "0.36.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -20431,14 +20431,16 @@ var standard = (input2, output2, cacheRead = input2 / 10) => ({ input: input2, o
 var MODEL_PRICES = {
   "claude-fable-5-2": standard(8, 40, 0.2),
   "claude-mythos-5-2": standard(8, 40, 0.2),
-  "claude-fable-5-1": standard(10, 50),
-  "claude-mythos-5-1": standard(10, 50),
+  "claude-fable-5-1": standard(10, 50, 0.25),
+  "claude-mythos-5-1": standard(10, 50, 0.25),
   "claude-fable-5": standard(10, 50),
+  "claude-opus-5-6": standard(4, 20, 0.2),
   "claude-opus-5-5": standard(4, 20, 0.2),
   "claude-opus-5": standard(5, 25),
   "claude-opus-4-8": standard(5, 25),
   "claude-opus-4-7": standard(5, 25),
   "claude-opus-4-6": standard(5, 25),
+  "claude-sonnet-5-6": standard(2, 10, 0.1),
   "claude-sonnet-5-5": standard(2, 10, 0.1),
   "claude-sonnet-5": standard(2, 10),
   "claude-sonnet-4-6": standard(3, 15),
