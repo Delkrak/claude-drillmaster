@@ -42,7 +42,7 @@ import {
   wayForward,
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-LXPPY47G.js";
+} from "./chunk-IZO2CXAK.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
@@ -170,6 +170,9 @@ function isPublishMoment(event) {
     case "stage_handed_in":
     case "stage_decided":
     case "stage_dropped":
+    // Another machine goes on from them (round 39, D9, D12).
+    case "stage_hand_in_refused":
+    case "stage_overruled":
       return true;
     default:
       return false;
@@ -644,6 +647,8 @@ var TYPES = {
   stage_advised: true,
   stage_asked: true,
   stage_ask_answered: true,
+  stage_hand_in_refused: true,
+  stage_overruled: true,
   deprecated: true
 };
 function deprecate(written) {

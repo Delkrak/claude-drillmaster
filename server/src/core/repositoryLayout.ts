@@ -203,6 +203,9 @@ export function isPublishMoment(event: DrillmasterEvent) {
     case 'stage_handed_in':
     case 'stage_decided':
     case 'stage_dropped':
+    // Another machine goes on from them (round 39, D9, D12).
+    case 'stage_hand_in_refused':
+    case 'stage_overruled':
       return true
     default:
       return false

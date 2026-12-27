@@ -34,7 +34,10 @@ export interface StepProcess {
   skippable: 'self' | 'drillmaster' | 'owner' | null
   when: string | null
   labels: { name: string; description: string }[]
-  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string }[]
+  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string; notes?: string; kept?: string[] }[]
+  /** For those who write the workflow (round 39): notes, and the sentences Owner keeps. */
+  notes?: string
+  kept?: string[]
 }
 
 /** A stage the staged change takes out, as it is now, with its steps. */
@@ -162,6 +165,8 @@ export interface WorkflowPagePolicyRule {
   ref: string
   rule: string
   verified_by: string
+  notes?: string
+  kept?: string[]
   steps: { ref: string; step_guid: string; stage_n: number; step_n: number; stage_name: string; step_name: string }[]
 }
 

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { WRITING_RULES } from '../../src/core/retro.js'
 import { describe, expect, it } from 'vitest'
 import type { OwnerWords } from '../../src/core/ownerWords.js'
 import { numberMentions } from '../../src/core/changeNumbers.js'
@@ -208,7 +209,8 @@ describe('the texts that tell Agent to stage', () => {
   it("names the Drillmaster workflow in each item of workflow_stage's description", async () => {
     const { TOOLS } = await import('../../src/app.js')
     const tool = TOOLS.find((t) => t.name === 'workflow_stage')!
-    const own = tool.description.split('\n\n')[0]!
+    // The definition of process and policy is one text for all who read it (round 39).
+    const own = tool.description.replace(`${WRITING_RULES}\n`, '').split('\n\n')[0]!
     // An item is a line, with the indented lines that go on from it.
     const items = own.split('\n').reduce<string[]>((all, line) => (line.startsWith('  ') && all.length ? [...all.slice(0, -1), `${all.at(-1)}\n${line}`] : [...all, line]), [])
     expect(items.length).toBeGreaterThan(5)

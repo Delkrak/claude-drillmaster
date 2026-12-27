@@ -377,10 +377,11 @@ export function readable(workflow: WorkflowDocument): WorkflowDocument {
   const known = shown.get(workflow)
   if (known) return known
   const show = (text: string) => showText(workflow, text)
+  const forWriters = (part: { notes?: string; kept?: string[] }) => ({ ...(part.notes ? { notes: show(part.notes) } : {}), ...(part.kept ? { kept: part.kept.map(show) } : {}) })
   const read: WorkflowDocument = {
     ...workflow,
-    stages: workflow.stages.map((stage) => ({ ...stage, purpose: show(stage.purpose), steps: stage.steps.map((step) => ({ ...step, instruction: show(step.instruction) })) })),
-    policies: policiesInOrder(workflow).policies.map((policy) => ({ ...policy, rules: policy.rules.map((rule) => ({ ...rule, rule: show(rule.rule), verified_by: show(rule.verified_by) })) })),
+    stages: workflow.stages.map((stage) => ({ ...stage, purpose: show(stage.purpose), steps: stage.steps.map((step) => ({ ...step, instruction: show(step.instruction), ...forWriters(step) })) })),
+    policies: policiesInOrder(workflow).policies.map((policy) => ({ ...policy, rules: policy.rules.map((rule) => ({ ...rule, rule: show(rule.rule), verified_by: show(rule.verified_by), ...forWriters(rule) })) })),
   }
   shown.set(workflow, read)
   shown.set(read, read)

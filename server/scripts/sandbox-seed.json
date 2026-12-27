@@ -10,27 +10,27 @@
         "rules": [
           {
             "name": "run green",
-            "rule": "npm test runs green. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.",
+            "rule": "npm test runs green, twice in a row. The whole suite counts, not only the tests near the change, and a skipped test is reported as skipped. A run from an earlier session does not count, however recent it is.",
             "verified_by": "the captured npm test output"
           },
           {
             "name": "fail before the fix",
-            "rule": "A bug fix comes with a test that failed before it. The test must fail for the reason the bug was reported, not for a missing import or a typo. If the bug cannot be reproduced in a test, say why in the PR and show the manual steps instead.",
+            "rule": "A bug fix has a test that failed before it. The test failed for the reason the bug was reported, not for a missing import or a typo. When no test can reproduce the bug, the report says why and has the manual steps.",
             "verified_by": "the test and its first failing run"
           },
           {
             "name": "say what they check",
-            "rule": "A test says what it checks in its name. Someone who reads only the list of failing tests must be able to tell what broke, without opening the file. Names like `works` or `test 3` are sent back.",
+            "rule": "A test says what it checks in its name. The names of the failing tests alone tell what broke. Names like `works` or `test 3` do not.",
             "verified_by": "reading the test names in the diff"
           },
           {
             "name": "none is skipped",
-            "rule": "No test is deleted or skipped to get a green run. If a test is wrong, fix it in a commit of its own and say in the PR what it was checking and why that was wrong. A flaky test is named as flaky in the report, with the run that showed it.",
+            "rule": "No test is deleted or skipped to get a green run. A wrong test is fixed in a commit of its own, and the report says what it checked and why that was wrong. A flaky test is named as flaky in the report, with the run that showed it.",
             "verified_by": "the diff of the test files"
           },
           {
             "name": "stay on the machine",
-            "rule": "The tests do not reach outside the machine. No network calls, no shared databases and no real credentials: use the project's fakes. A test that needs the clock takes it as an argument.",
+            "rule": "The tests do not reach outside the machine. They make no network calls, and use the project's fakes instead of shared databases and real credentials. A test that needs the clock takes it as an argument.",
             "verified_by": "reading the new tests"
           }
         ]
@@ -46,7 +46,7 @@
           },
           {
             "name": "links its reason",
-            "rule": "The PR links what it answers. It names the issue or the complaint behind it, and says what would have happened without the change. \"Cleanup\" alone is not a reason.",
+            "rule": "The PR links what it answers. It names the issue or the complaint behind it, with `Closes #n` for an issue, and says what would have happened without the change. \"Cleanup\" alone is not a reason.",
             "verified_by": "the PR description"
           },
           {
@@ -56,8 +56,61 @@
           },
           {
             "name": "changes one thing",
-            "rule": "The PR changes one thing. A second, unrelated change goes into a PR of its own, even when it is small. If two changes cannot be separated, the description says why.",
+            "rule": "The PR changes one thing. A second, unrelated change has a PR of its own, even when it is small. When two changes cannot be separated, the description says why.",
             "verified_by": "the list of changed files"
+          },
+          {
+            "name": "is short",
+            "rule": "The PR description is shorter than a screen.",
+            "verified_by": "the PR description"
+          }
+        ]
+      },
+      {
+        "op": "add_policy",
+        "name": "plan",
+        "rules": [
+          {
+            "name": "restates the issue",
+            "rule": "A restated issue says who has the problem, what they cannot do today, and what they can do after, as something that can be checked. It lists what is not done, and names each open choice with Agent's pick.",
+            "verified_by": "reading the restated issue"
+          },
+          {
+            "name": "is short",
+            "rule": "A plan is a numbered list of five steps at most, and says what can go wrong.",
+            "verified_by": "reading the plan"
+          },
+          {
+            "name": "has a yes",
+            "rule": "A plan has Owner's yes, in Owner's own words. A plan that Owner has not answered is not agreed.",
+            "verified_by": "Owner's answer"
+          }
+        ]
+      },
+      {
+        "op": "add_policy",
+        "name": "code",
+        "rules": [
+          {
+            "name": "small commits",
+            "rule": "A commit does one thing and leaves the project working, so that it can be undone on its own. Its message says what changed for the user of the code.",
+            "verified_by": "the list of commits"
+          },
+          {
+            "name": "fits its file",
+            "rule": "New code follows the conventions of the file it is in.",
+            "verified_by": "the diff"
+          }
+        ]
+      },
+      {
+        "op": "add_policy",
+        "name": "merge",
+        "rules": [
+          {
+            "name": "has a yes",
+            "rule": "A PR is merged only with Owner's yes, in Owner's own words. Silence is no yes.",
+            "verified_by": "Owner's answer"
           }
         ]
       },
@@ -89,7 +142,7 @@
         "steps": [
           {
             "name": "reproduce the bug",
-            "instruction": "Make the bug happen, and say how. A bug that can't be made to happen can't be shown fixed.\n\n- Give the steps, from where a user starts.\n- Say what happened and what should have.",
+            "instruction": "Make the bug happen, and write down how.\n\n1. Start from where a user starts.\n2. Write down each step you take.\n3. Write down what happened, and what the user expected.",
             "gate": "self",
             "report": [
               "how to make it happen"
@@ -98,7 +151,7 @@
           },
           {
             "name": "restate the issue",
-            "instruction": "Restate the issue in your own words, with what done looks like. Owner should be able to read your restatement and say \"yes, that is what I meant\" or \"no\" without reading the issue again.\n\n- Say who has the problem and what they cannot do today.\n- Say what they can do once it is fixed, as something that can be checked.\n- List what you will **not** do, if the issue could be read wider.\n\nIf the issue leaves a choice open, name the choice and your pick; do not hide it in the plan.",
+            "instruction": "Restate the issue in your own words, following {{rule plan \"restates the issue\"}}.\n\n1. Read the issue and what it links to.\n2. Find who has the problem, and what they cannot do today.\n3. Write what they can do once it is fixed, and what you will **not** do.\n4. When the issue leaves a choice open, pick one and name it.",
             "gate": "self",
             "report": [
               "restated issue"
@@ -106,7 +159,7 @@
           },
           {
             "name": "agree the plan",
-            "instruction": "Show Owner the plan and get a yes. The plan is short: the steps you will take, in order, and what Owner will see at the end.\n\n1. Give the plan as a numbered list, five steps at most.\n2. Say what could go wrong and what you would do then.\n3. Wait for Owner's answer in Owner's own words.\n\nA plan Owner has not answered is not agreed. If the work turns out to need a different plan, come back here before you carry on.",
+            "instruction": "Show Owner the plan and ask for a yes, following {{rule plan \"is short\"}} and {{rule plan \"has a yes\"}}.\n\n1. Write the plan.\n2. Write what could go wrong, and what you do then.\n3. Ask Owner, and wait for the answer.\n\nWhen the work turns out to need a different plan, do this step again.",
             "gate": "owner",
             "report": [
               "plan"
@@ -121,7 +174,7 @@
         "steps": [
           {
             "name": "write the code",
-            "instruction": "Make the change in small commits. Each commit does one thing and leaves the project working, so that any of them can be undone on its own.\n\n- Follow the conventions of the file you are in before your own.\n- Do not fix unrelated things you notice: write them down for the PR instead.\n- Say in each commit message what changed for the user of the code.\n\nStop and go back to {{step plan \"agree the plan\"}} if the change grows beyond what Owner agreed.",
+            "instruction": "Make the change, one commit at a time, following {{policy code}}.\n\n1. Read the file you will change.\n2. For a bug, write a test and run it before you fix the bug.\n3. Make one part of the change, and commit it.\n4. Repeat until the change is done.\n5. When you notice something unrelated, write it down for the PR.\n\nWhen the change grows beyond what Owner agreed, redo {{step plan \"agree the plan\"}}.",
             "gate": "self",
             "report": [
               "commits"
@@ -129,7 +182,7 @@
           },
           {
             "name": "run the tests",
-            "instruction": "Run npm test and fix what fails. A change that has not been run is not a change we can talk about, so nothing goes to Owner before this step has passed.\n\n1. Run `npm test` from the project's root.\n2. If a test fails, fix the cause, **not** the test.\n3. Run it again until it is green twice in a row: a test that passes once and fails once is a finding of its own.\n\nReport the last run's summary line. Never report a run you did not make in this session.\n\nFollow {{policy tests}}.",
+            "instruction": "Run the tests and fix the cause of each failure, following {{policy tests}}.\n\n1. Run `npm test` from the project's root.\n2. When a test fails, find the cause and fix it.\n3. Repeat until two runs in a row are green, at most five times. If they are still not green, ask Owner.\n4. Report the summary line of the last run.",
             "gate": "drillmaster",
             "report": [
               "test result"
@@ -138,10 +191,10 @@
           },
           {
             "name": "try it by hand",
-            "instruction": "Run the app and try the change the way a user would. Tests show the code does what you wrote; this step shows that what you wrote is what was asked for.\n\n- Start from where a user starts, not from the function you changed.\n- Try the case in the issue first, then one case next to it.\n- Note anything that surprised you, even if it is not part of the change.\n\nSay what you saw, in a sentence or two, with a screenshot when there is something to look at.",
+            "instruction": "Run the app and try the change the way a user does. Tests show that the code does what you wrote; this step shows that it is what was asked for.\n\n1. Start from where a user starts.\n2. Try the case in the issue, then one case next to it.\n3. Take a screenshot.\n4. Write down what you saw, and what surprised you.",
             "gate": "self",
             "report": [
-              "what you saw"
+              "what you saw, and the screenshot"
             ],
             "skippable": "owner",
             "if": "ui"
@@ -155,7 +208,7 @@
         "steps": [
           {
             "name": "open the PR",
-            "instruction": "Open a PR with a description of what changed and why. Owner reads the description before the diff, and often instead of it, so it has to stand on its own.\n\n- Start with one sentence that says what a user of the product can now do.\n- Then say why: the issue, the complaint or the measurement behind the change.\n- Name what you left out on purpose, and what you could not verify.\n\nKeep it under a screen, and link the issue with `Closes #n`.\n\nFollow {{policy review}}.",
+            "instruction": "Open a PR, following {{policy review}}.\n\n1. Write what a user of the product can now do.\n2. Write why: the issue, the complaint or the measurement behind the change.\n3. List what you left out, and what you did not verify.\n4. Open the PR and report its link.",
             "gate": "drillmaster",
             "report": [
               "PR link"
@@ -163,7 +216,7 @@
           },
           {
             "name": "Owner reviews the PR",
-            "instruction": "Ask Owner to review the PR. Owner's yes is the only thing that ends this stage, and it has to be Owner's own words in this conversation.\n\n1. Give the link and say in two sentences what to look at first.\n2. Say what you did not test, plainly.\n3. Wait. Do not merge, and do not read silence as a yes.\n\nIf Owner asks for a change, make it and show the PR again.",
+            "instruction": "Ask Owner to review the PR, following {{rule merge \"has a yes\"}}.\n\n1. Give the link.\n2. Tell Owner what to look at first, and what you did not test.\n3. Wait for Owner's answer.\n\nWhen Owner says yes, merge the PR. When Owner asks for a change, redo {{stage build}}, and show the PR again.",
             "gate": "owner",
             "report": [
               "review outcome"
@@ -176,7 +229,7 @@
         "capture": {
           "name": "test_failures",
           "command": "npm test",
-          "keep": "|= \"FAIL\""
+          "keep": "|~ `^# (tests|pass|fail|skipped) |FAIL`"
         }
       }
     ]

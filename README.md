@@ -276,8 +276,10 @@ any time. It keeps no link to a retrospective.
     waits as Agent's question, on `show` and the process page, until Owner answers. A `rebase` only
     moves references: a change that would do something else is taken out and added again.
 14. **Owner** runs `/drillmaster:commit-workflow-changes` when happy with it. **Agent** hands it in
-    with `workflow_stage(hand_in)`. **Drillmaster** reviews it (what it sees wrong or
-    missing), reading the note and the current version's scoreboard. **Agent**
+    with `workflow_stage(hand_in)`. **Drillmaster** reviews it,
+    reading the note and the current version's scoreboard. Process in a rule, or policy in a step, is an
+    error: it refuses the hand-in, until it is fixed or **Owner** overrules it in Owner's own words. The
+    sentence is then kept, and shown on its step or rule. A warning only informs **Owner**. **Agent**
     lists every change with each warning, the note, the redo advice and the review, and asks **Owner** in its own question: "Approve workflow
     0.4.0 (hand-in 4)" or "Send it back". **Owner** approves it by naming the workflow version it
     makes (or its number); a no or a change request sends it back to staging. Any edit after a
@@ -704,7 +706,7 @@ Under `<folder>/` in the Drillmaster repository:
 | `sessions/<writer>.jsonl` | Every session that started, and where its Claude Code transcript is on the machine that ran it. |
 | `traces/<yyyy-mm-dd>/<writer>.jsonl` | Work traces with no work item, by the day (UTC) they happened. |
 | `staged/<writer>.jsonl` | The staged change's events, apart from the workflow, so staging never clashes with what applies. |
-| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some), the tokens of its reviewer calls, and reads of transcripts that found nothing to count. |
+| `drillmaster/<writer>.jsonl` | Drillmaster's own judgements with no work item (none since 0.24; older logs may hold some), the tokens of its reviewer calls, and reads of transcripts that found nothing to count. Also what belongs to the staged change without being a step of it: Agent's question about an edit, a refused hand-in (`stage_hand_in_refused`) and what Owner overruled (`stage_overruled`). |
 | `items/<work_item_id>/events/<writer>.jsonl` | A work item's events. |
 | `items/<work_item_id>/traces/<writer>.jsonl` | A work item's work traces. |
 | `items/<work_item_id>/artifacts/` | The files Agent handed in with its reports and gates, such as screenshots, each named `<event id>-<name>`. |

@@ -85,6 +85,8 @@ export default async function setup() {
   const reviewer = withOwnerWordsJudge(new ScriptedReviewer({
     // A gate that rejects with a redo (round 33): back_to is gone, the item redoes the tests and hands the PR in again.
     gate: [{ accepted: false, rule: 'pr described', why: 'The PR description does not say what changed.', redo: ['build "run the tests"'] }],
+    // A hand-in with an error, which Owner overrules (round 39).
+    stage_review: [{ errors: [{ at: 'build "run the tests"', quote: 'Every test must pass.', why: 'a requirement', fix: 'a rule' }], warnings: [], review: 'One error.' }],
     // Drillmaster's one call on a delivered item judges its measures (issue #66).
     measures: [{ measured: [{ measure: 'missed docs', occurrences: [{ step: 'build "describe the PR"', events: [], why: 'The PR said nothing of CHANGES.md.' }] }] }],
   }))

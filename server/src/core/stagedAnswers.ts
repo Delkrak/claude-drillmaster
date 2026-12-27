@@ -1,8 +1,8 @@
 import { workflowEdits } from './changesPage.js'
 import type { DrillmasterEvent, StagedChange } from './events.js'
-import { callOfEdit, pendingOwnerQuestions, stagedEditSummary, whyStillWaiting, type StagedEdit } from './questions.js'
-import { applyStagedChanges, broughtWarnings, handInVersion, lossesOf, stagedAskEffect, warningsOf, whyStagedNotReady, type Loss, type StagedResult } from './stage.js'
-import { findVersion, WorkflowQueryError, type ProjectState } from './state.js'
+import { callOfEdit, errorName, overruleQuestions, pendingOwnerQuestions, stagedEditSummary, whyStillWaiting, type StagedEdit } from './questions.js'
+import { applyStagedChanges, broughtWarnings, handInVersion, keptInStaged, lossesOf, ownerKeeps, stagedAskEffect, warningsOf, whyStagedNotReady, type Loss, type StagedResult } from './stage.js'
+import { findVersion, openErrors, standingRefusal, WorkflowQueryError, type ProjectState } from './state.js'
 import { toSemver, type WorkflowDocument } from './workflow.js'
 
 /**
@@ -16,7 +16,7 @@ function appliedOf(state: ProjectState): (StagedResult & { losses: Loss[] }) | {
   if (!state.staged || !state.workflow) return undefined
   const base = findVersion(state, state.staged.base_version) ?? state.workflow
   try {
-    const applied = applyStagedChanges(base, state.staged.changes)
+    const applied = applyStagedChanges(base, state.staged.changes, keptInStaged(state))
     return { ...applied, losses: lossesOf(base, applied.workflow) }
   } catch (error) {
     return { error: (error as Error).message }
@@ -126,6 +126,47 @@ export function stagedShortAnswer(before: StagedBefore, events: readonly Drillma
   }
 }
 
+const HOW_TO_OVERRULE = 'Show Owner each error with its sentence, why and the fix, and ask whether to fix it or keep the sentence. A fix is an edit (patch), with Owner\'s yes. Owner overrules in Owner\'s own words ("keep that sentence", "overrule error 2"); your next workflow_stage call reads them. The warnings only inform Owner: ask nothing about them.'
+
+/** The refused hand-in that stands, with the errors Owner has not overruled (round 39, D9). */
+function refusedOf(state: ProjectState) {
+  const refusal = standingRefusal(state)
+  const open = openErrors(state)
+  if (!refusal || !open.length) return {}
+  const questions = overruleQuestions(state)
+  return {
+    refused: {
+      errors: open.map(({ n, kind, at, text, why, fix }) => {
+        const question = questions.find((candidate) => candidate.kind === 'staged_overrule' && candidate.error === n)
+        return { n, error: errorName({ kind }), at, sentence: text, why, ...(fix ? { fix } : {}), ...(question ? whyStillWaiting(state, question) : {}) }
+      }),
+      review: refusal.review,
+      note: `Drillmaster refused the hand-in. ${HOW_TO_OVERRULE}`,
+    },
+  }
+}
+
+/** The refusal in one text, for the call that is refused; undefined when no error stands (round 39, D9). */
+export function refusalText(state: ProjectState): string | undefined {
+  const { refused } = refusedOf(state)
+  if (!refused) return undefined
+  const { errors, review } = refused
+  return [
+    `Not handed in: Drillmaster found ${errors.length === 1 ? 'an error' : `${errors.length} errors`}.`,
+    ...errors.flatMap((error) => [
+      `${error.n}. ${error.error[0]!.toUpperCase()}${error.error.slice(1)}, in ${error.at}: "${error.sentence}"`,
+      `   Why: ${error.why || 'no reason given'}`,
+      ...(error.fix ? [`   Fix: ${error.fix}`] : []),
+      ...('still_waiting_because' in error ? [`   Not overruled yet: ${error.still_waiting_because}`] : []),
+    ]),
+    '',
+    "Drillmaster's review:",
+    review,
+    '',
+    HOW_TO_OVERRULE,
+  ].join('\n')
+}
+
 const HOW_TO_READ_MORE = 'show {n} gives one change with its operations. workflow_find and workflow_get with version "staged" give the workflow as the staged changes leave it.'
 
 /** Agent's question that waits for Owner: whole, as nothing else holds that edit, or in one line. */
@@ -166,11 +207,15 @@ export function stagedList(state: ProjectState, question: 'line' | 'whole') {
   }
   const applied = appliedOf(state)
   const version = handInVersion(state)
+  const refused = refusedOf(state)
+  const keeps = applied && 'workflow' in applied ? ownerKeeps(state, applied.workflow) : []
   const waiting = pendingOwnerQuestions(state).filter((pending) => pending.kind === 'staged_change')
   return {
     ...droppedInUpgrade(state),
-    hand_in: staged.hand_in ? { n: staged.hand_in.n, ...(version ? { version } : {}), review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
+    hand_in: staged.hand_in && !refused.refused ? { n: staged.hand_in.n, ...(version ? { version } : {}), review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
+    ...refused,
     ...listIfAny('warnings', warningsOf(lossesIn(applied))),
+    ...listIfAny('owner_keeps', keeps),
     changes: staged.changes.map((change, index) => rowOf(change, index, applied)),
     staged_on: staged.base_version,
     ...(applied && 'workflow' in applied ? { after_version: applied.workflow.version, level: applied.level } : {}),

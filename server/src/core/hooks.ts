@@ -2,7 +2,7 @@ import { stepRef } from './refs.js'
 import type { NewEvent } from './events.js'
 import { WORK_ITEM_ID_PATTERN } from './issueKey.js'
 import { pendingOwnerQuestions } from './questions.js'
-import { heldItemOf, type ProjectState, type WorkItemState } from './state.js'
+import { heldItemOf, openErrors, type ProjectState, type WorkItemState } from './state.js'
 import { handInName } from './stage.js'
 import { captureToolOutput } from './toolCapture.js'
 import { TAKE_UP_TOOLS, tracedToolPattern } from './toolNames.js'
@@ -300,7 +300,10 @@ function stagingLine(state: ProjectState) {
   const count = `${staged.changes.length} change${staged.changes.length === 1 ? '' : 's'}`
   const handIn = staged.hand_in
   const named = handIn ? handInName(state) : ''
-  const stands = !handIn
+  const errors = openErrors(state).length
+  const stands = errors
+    ? `Drillmaster refused its hand-in for ${errors} error${errors === 1 ? '' : 's'}: workflow_stage show gives them, and Owner has each fixed or overrules it`
+    : !handIn
     ? 'not handed in yet: when Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner'
     : handIn.decided === 'approved'
       ? `Owner approved ${named}: apply it (/drillmaster:commit-workflow-changes does)`

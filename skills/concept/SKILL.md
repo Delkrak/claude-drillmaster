@@ -244,7 +244,8 @@ idea. It is apart from the retrospective, and keeps no link to one. It has two s
    items can need to do again after the change.
 2. **Committing** (`/drillmaster:commit-workflow-changes`): when Owner is happy with it, Agent hands
    it in, with a note on what Owner expects from the version if Owner gave one. Drillmaster reviews
-   the hand-in, and Owner approves it in Owner's own words by naming the workflow version it makes
+   the hand-in: process in a rule, or policy in a step, is an error and refuses it, until it is
+   fixed or Owner overrules it. A warning only informs Owner. Owner approves it in Owner's own words by naming the workflow version it makes
    ("approve workflow 0.4.0"). Its outcome is one workflow version.
 
 Each open work item always uses the newest workflow version. When a version is applied, every open

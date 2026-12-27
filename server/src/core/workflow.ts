@@ -20,6 +20,20 @@ const Guid = z.string().min(1)
 /** What a stage, step, policy or rule goes by (round 35): any text on one line, without spaces at its ends. */
 export const Name = z.string().regex(/^\S(?:.*\S)?$/, 'a name is text on one line, and does not start or end with a space')
 
+/**
+ * What a step and a rule hold for those who write and review the workflow (round 39, D11, D12): never
+ * part of the step's work, and no gate judges by it.
+ */
+const ForWriters = {
+  /** How it is written, and why. */
+  notes: z.string().min(1).optional(),
+  /** The sentences of its text that Owner overruled an error on, as the text stores them. */
+  kept: z.array(z.string().min(1)).min(1).optional(),
+}
+
+/** The most characters notes hold (round 39, Q8). */
+export const MAX_NOTES_LENGTH = 500
+
 export const WorkStep = z.object({
   guid: Guid,
   n: z.number().int().positive(),
@@ -31,6 +45,7 @@ export const WorkStep = z.object({
   report: z.array(z.string()),
   skippable: SkipDecider.optional(),
   if: z.string().min(1).optional(),
+  ...ForWriters,
 })
 
 export const WorkStage = z.object({
@@ -48,6 +63,7 @@ export const PolicyRule = z.object({
   name: Name,
   rule: z.string().min(1),
   verified_by: z.string().min(1),
+  ...ForWriters,
 })
 
 export const WorkPolicy = z.object({

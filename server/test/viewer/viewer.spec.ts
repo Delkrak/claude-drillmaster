@@ -495,6 +495,42 @@ test('the process page shows a staged change as one line, marks closed steps, sh
   await expect(page.getByTestId('staged-band')).toHaveCount(0)
 })
 
+test('the process and policies pages show notes and what Owner keeps, only where there are some', async ({ page, request }) => {
+  await openProcess(page)
+  const testStep = page.getByTestId('step-line').filter({ hasText: 'run the tests' })
+  await expect(page.getByTestId('writer-notes')).toHaveCount(0)
+  await expect(page.getByTestId('owner-keeps')).toHaveCount(0)
+  const call = async (name: string, args: Record<string, unknown>) => (await (await request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name, arguments: args } })).json()) as { structuredContent?: any }
+  const says = (prompt: string) => request.post(`http://127.0.0.1:${VIEWER_PORT}/hooks/UserPromptSubmit`, { data: { project: DEMO_DIR, payload: { session_id: 'demo', prompt } } })
+  await says('change the workflow so')
+  await call('workflow_stage', {
+    action: 'add',
+    change: 'say why',
+    purpose: 'p',
+    ops: [
+      { op: 'change_step', step: 'build "run the tests"', instruction: 'Run npm test, following {{policy test}}. Every test must pass.', notes: 'Owner keeps: "nothing at all."' },
+      { op: 'change_rule', rule: 'test green', notes: 'Short on purpose.' },
+    ],
+  })
+  try {
+    await call('workflow_stage', { action: 'hand_in' })
+    const refusals = (await call('query_logs', { kinds: ['stage_hand_in_refused'] })).structuredContent
+    await says(`decide staged_overrule ${refusals.records[0].id} 1: accepted`)
+    await call('workflow_stage', { action: 'show' })
+    await openProcess(page)
+    await expect(testStep.getByTestId('writer-notes').first()).toContainText('nothing at all.')
+    // What Owner keeps is told by its own mark, and notes that say so do not have it.
+    await expect(testStep.getByTestId('owner-keeps')).toHaveText('Owner keeps (new): "Every test must pass."')
+    await page.goto(page.url().replace('/process', '/policies'))
+    const rule = page.getByTestId('policy-rule').filter({ has: page.getByTestId('policy-rule-name').getByText('green', { exact: true }) })
+    await expect(rule.getByTestId('writer-notes')).toContainText('Short on purpose.')
+    await expect(page.getByTestId('writer-notes')).toHaveCount(1)
+  } finally {
+    await says('change the workflow so')
+    await call('workflow_stage', { action: 'remove', n: 1 })
+  }
+})
+
 test("the process page shows Agent's question to stage a change, in sand, while nothing is staged", async ({ page, request }) => {
   await openProcess(page)
   const stage = (args: Record<string, unknown>) => request.post(`http://127.0.0.1:${VIEWER_PORT}/tools/call`, { data: { project: DEMO_DIR, name: 'workflow_stage', arguments: args } })
