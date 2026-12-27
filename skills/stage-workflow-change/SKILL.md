@@ -34,8 +34,13 @@ what matters. Names, references and values stay plain.
      in Owner's own words. When Owner has not said it, ask: "Do you want to change the Drillmaster
      workflow: <change>?" Never stage a change you thought of yourself before Owner said yes to it.
      When Owner only says what Owner dislikes, propose a concrete change and ask.
-   - **A yes stages one change.** A line of Owner's that names several changes stages each; a bare
-     "yes" after you proposed three stages one. Ask about each change on its own.
+   - **A yes stages one change.** A line of Owner's that names several changes, in words or
+     by number ("changes 3, 4 and 5", "3 to 5"), stages one edit of each: make those edits one after
+     the other, and don't ask again. Put all that changes in one change in one patch: a second edit of
+     it needs a new yes. A bare "yes" after you proposed three stages one. Ask about each change on
+     its own, or give your ideas as a numbered list, so Owner can name them ("yes, 1 and 3").
+   - **The numbers move** when a change is taken out: the ones after it get one lower. Call with the
+     number that `show` gives now; Drillmaster reads Owner's line with the numbers of that time.
    - **A refused edit waits as your question.** `workflow_stage show` and the viewer's process page
      show it; ask Owner, and Owner's yes stages it at your next `workflow_stage` call (any action).
      Owner's no ends it.
