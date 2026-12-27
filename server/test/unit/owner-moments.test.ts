@@ -49,6 +49,11 @@ describe('the times Owner spoke on a work item (T1)', () => {
     expect(moments.every((moment) => moment.may_give_key)).toBe(true)
   })
 
+  it("has Owner's words that started it when a program's prompt came in between", () => {
+    const moments = momentsOf(logOf(says('do #1, and do not forget the tests', outside), says('<task-notification>x</task-notification>', outside), ...takenUp(START), DELIVERED))
+    expect(moments).toMatchObject([{ owner: 'do #1, and do not forget the tests', took_up: 'start', may_give_key: true, stage: 1 }])
+  })
+
   it('has every prompt Owner typed on it, whatever Agent did next', () => {
     const events = logOf(
       says('you forgot the tests again, make it a rule'),
@@ -181,6 +186,24 @@ describe("Agent's tool calls, when Owner wants them (T7)", () => {
       ['e8', 'tool', 2],
     ])
     expect(records.filter((record): record is ToolCallRecord => record.kind === 'tool' && record.failed).map((record) => record.tool)).toEqual(['Bash'])
+  })
+
+  it('are at the step they began at when a long gate call was cut, and once when the result lost the input', () => {
+    const long = `{"text":"${'x'.repeat(2000)}...`
+    const records = recordsOf(
+      logOf(
+        trace('PreToolUse', DESCRIBE, { tool: GATE, input: long, tool_use_id: 't1' }),
+        calls(GATE, long, APPROVES, { tool_use_id: 't1' }),
+        trace('PreToolUse', APPROVES, { tool: 'ExitPlanMode', input: '{"plan":"x"}', tool_use_id: 't2' }),
+        calls('ExitPlanMode', '{}', APPROVES, { tool_use_id: 't2' }),
+        DELIVERED,
+      ),
+      true,
+    ) as ToolCallRecord[]
+    expect(records.map((record) => [record.event_ids[0], record.stage, record.input.slice(0, 12)])).toEqual([
+      ['e2', 1, '{"text":"xxx'],
+      ['e4', 2, '{"plan":"x"}'],
+    ])
   })
 
   it('give a call for a stage where Owner said nothing, with their input cut', () => {

@@ -24117,7 +24117,6 @@ export {
   gotoSnapshotOf,
   planGoto,
   GATE_REVIEW_KIND,
-  withoutFinishedCalls,
   buildGatePrompt,
   SKIP_REVIEW_KIND,
   buildSkipPrompt,

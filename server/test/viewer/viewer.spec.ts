@@ -245,7 +245,7 @@ test('lists the changes to the workflow, numbers first, and opens one to why it 
   // Each version's scoreboard headline, before and after, and how many items it rests on: no experiment verdict (issue #66).
   await expect(changes.getByTestId('measure')).toHaveText(['0→0', '1→0', '1→–'])
   await expect(changes.getByTestId('verdict')).toHaveText(['2 items so far', '2 items so far', 'no items yet'])
-  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'owner_friction_per_item: 0 over 2 items · 1 on 1.0.0, over 2 items')
+  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'owner_friction_per_item: 0 over 2 items · 1 on 1.0.0, over 2 items · 2 of 2 and 2 of 2 on 1.0.0 judged in the old way, from the last 200 events: not comparable')
   await changes.nth(1).getByRole('button').click()
   const detail = page.getByTestId('change-detail')
   await expect(detail).toContainText('quote the failing test output')

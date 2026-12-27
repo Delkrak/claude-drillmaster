@@ -34,7 +34,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-Z6EOK3NP.js";
+} from "./chunk-J4MKDGKW.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -291,7 +291,6 @@ import {
   withLabels,
   withNames,
   withTrace,
-  withoutFinishedCalls,
   withoutWorkItemId,
   wordsOfTrace,
   workReportsOf,
@@ -302,7 +301,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-P5TD775G.js";
+} from "./chunk-V4HGQXUD.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -12501,8 +12500,9 @@ function stageOf(place, workflow, versions) {
   return workflow.stages.find((stage) => stage.steps.some((step) => step.guid === guid))?.n;
 }
 function unplacedMoments(until, workItemId, versions) {
-  const takenUpWith = new Map(ownerInputsOf(until).flatMap((input) => input.work_item_id === workItemId && (input.role === "start" || input.role === "resume") ? [[input.event_id, input.role]] : []));
-  const keyEvents = new Set(ownerKeyCandidatesOf(until, workItemId).map((candidate) => candidate.event.id));
+  const spoken = until.filter((event) => event.type !== "work_trace" || event.hook !== "UserPromptSubmit" || ownersWordsIn(event.prompt ?? "") !== void 0);
+  const takenUpWith = new Map(ownerInputsOf(spoken).flatMap((input) => input.work_item_id === workItemId && (input.role === "start" || input.role === "resume") ? [[input.event_id, input.role]] : []));
+  const keyEvents = new Set(ownerKeyCandidatesOf(spoken, workItemId).map((candidate) => candidate.event.id));
   const agentSaid = agentWordsBefore(until);
   const moments = /* @__PURE__ */ new Map();
   const momentOf = (event, index) => {
@@ -12524,15 +12524,15 @@ function unplacedMoments(until, workItemId, versions) {
   until.forEach((event, index) => {
     if (!isOwnerRejection(event) || event.work_item_id !== workItemId) return;
     const rejection = { step: stepNameOf([versionOf(event, versions), ...versions], event), what: event.type === "gate_verdict" ? "hand-in" : "skip", why: event.why };
-    const said = event.owner_words === void 0 ? void 0 : moments.get(event.owner_words);
-    if (said) {
-      said.rejections.push(rejection);
-      said.event_ids.push(event.id);
+    const existing = event.owner_words === void 0 ? void 0 : moments.get(event.owner_words);
+    if (existing) {
+      existing.rejections.push(rejection);
+      existing.event_ids.push(event.id);
       return;
     }
     const words2 = event.owner_words === void 0 ? void 0 : until.find((candidate) => candidate.type === "work_trace" && candidate.id === event.owner_words);
-    const spoken = words2 && momentOf(words2, index);
-    const moment = { ...spoken ?? { kind: "owner", event_ids: [], rejections: [] }, at: event.at, index, place: event, rejections: [rejection], event_ids: [...spoken?.event_ids ?? [], event.id] };
+    const said = words2 && momentOf(words2, index);
+    const moment = { ...said ?? { kind: "owner", event_ids: [], rejections: [] }, at: event.at, index, place: event, rejections: [rejection], event_ids: [...said?.event_ids ?? [], event.id] };
     moments.set(words2?.id ?? event.id, moment);
   });
   return [...moments.values()];
@@ -12561,14 +12561,19 @@ function unplacedToolCalls(until, workItemId, versions) {
   const indexById = new Map(until.map((event, index) => [event.id, index]));
   const traces = until.filter((event) => event.type === "work_trace" && event.work_item_id === workItemId);
   const answered = new Set(traces.flatMap((trace) => trace.answers?.length && trace.tool_use_id ? [trace.tool_use_id] : []));
-  return withoutFinishedCalls(traces).filter((trace) => trace.tool && !trace.answers?.length && !(trace.tool_use_id && answered.has(trace.tool_use_id)) && ["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(trace.hook)).map((trace) => ({
+  const begun = new Map(traces.flatMap((trace) => trace.hook === "PreToolUse" && trace.tool_use_id ? [[trace.tool_use_id, trace]] : []));
+  const finished = new Set(traces.flatMap((trace) => trace.hook !== "PreToolUse" && trace.tool_use_id ? [trace.tool_use_id] : []));
+  const startOf = (trace) => trace.tool_use_id ? begun.get(trace.tool_use_id) : void 0;
+  return traces.filter((trace) => trace.tool && !(trace.hook === "PreToolUse" && trace.tool_use_id && finished.has(trace.tool_use_id)) && !trace.answers?.length && !(trace.tool_use_id && answered.has(trace.tool_use_id)) && ["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(trace.hook)).map((trace) => ({
     kind: "tool",
     event_ids: [trace.id],
     at: trace.at,
     index: indexById.get(trace.id),
-    place: gateCallPlace(trace, versions) ?? trace,
+    // A long gate call's input is cut, so it names no step any more: the call began at the right one.
+    place: gateCallPlace(trace, versions) ?? startOf(trace) ?? trace,
     tool: shownToolName(trace.tool),
-    input: trace.input ?? "",
+    // Claude Code empties the input of a finished ExitPlanMode.
+    input: [trace.input ?? "", startOf(trace)?.input ?? ""].reduce((longest, input) => input.length > longest.length ? input : longest),
     failed: trace.error === true || trace.hook === "PostToolUseFailure"
   }));
 }
