@@ -289,7 +289,7 @@ Not Owner's words. Owner approved them with the plan:
 - 🟩 **B5.** The description, the skills, the README and `docs/plans/README.md` (D1 to D5), with what notes are for, in
   one or two sentences each. The operations in the description get `notes` and `release_sentence`, and the staging skill says
   how an overrule is taken back. The `hand_in` line says that an error refuses.
-- 🟥 **B6.** Typecheck, all tests, viewer tests, bundle. Draft PR on #109's branch with `Closes #111`, in the stack.
+- 🟩 **B6.** Typecheck, all tests, viewer tests, bundle. Draft PR on #109's branch with `Closes #111`, in the stack.
 
 ## Tests
 
