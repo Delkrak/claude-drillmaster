@@ -141,7 +141,10 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await expect(page.getByTestId('key')).not.toContainText('sent back')
   // Measures card shows canonical working time and opens the cost/tokens breakdown modal on click.
   await expect(page.getByTestId('item-measures')).toBeVisible()
-  await expect(page.getByTestId('item-measure-tile').first()).toContainText('judged in the old way, from the last 200 events: not comparable')
+  const oldWay = page.getByTestId('item-measure-not-comparable').first()
+  await expect(oldWay).toHaveText('not comparable: judged in the old way, from the last 200 events')
+  // It can be read in full: the tile is narrow, and cut it off before "not comparable".
+  expect(await oldWay.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true)
   await expect(page.getByTestId('item-measure-minutes')).toContainText(/\d+[smh]/)
   // A recorded run from before Drillmaster counted tokens (issue #69): the modal says why it has none.
   await page.getByTestId('item-measure-cost').click()
