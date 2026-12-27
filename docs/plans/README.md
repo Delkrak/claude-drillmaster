@@ -43,3 +43,4 @@ phase's commit when the phase is done, and the status below follows.
 | 37 | [round-37.md](round-37.md): one line that names several changes by number stages each (issue #110) | built (0.33.0), PR against main | |
 | 38 | [round-38.md](round-38.md): answers about the staged change are short, and Agent opens what it needs (issue #109) | built (0.34.0), PR on #110's branch | |
 | 39 | [round-39.md](round-39.md): process is process, and rules are rules: the definition of both, errors that refuse a hand-in, warnings, and notes on steps and rules (issue #111) | built (0.35.0), PR on #109's branch | |
+| 40 | [round-40.md](round-40.md): the prices of Opus 5.6 and Sonnet 5.6, and the cache reads of Fable 5.1 and Mythos 5.1 (issue #116) | being built (0.36.0), PR on #111's branch | |
