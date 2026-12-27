@@ -1,165 +1,132 @@
-# Round 41: the measures judge sees the whole work item (issue #118)
+# Round 41: the measures are judged by stage, from what Owner said (issue #118)
 
 Legend: 🟥 not built, already in a version of the plan Owner has seen; 🟧 not built, new or
 changed since the version Owner last saw; 🟩 built.
 
 ## Goal
 
-When a work item is delivered, Drillmaster judges the workflow's measures on it, such as Owner's friction.
-The judge gets only the last 200 events, and is told that they are everything. So the friction of a long work
-item is too low, and what is counted falls on the last steps.
+When a work item is delivered, Drillmaster judges the measures that the workflow defines in words, such as Owner's
+friction. The judge gets the last 200 events, mostly tool calls, and is told that they are everything. So on a long work
+item most of what Owner said is missing, and the number is too low.
 
-After this round:
-
-- the judge sees all of Owner's words, Agent's reports, hand-ins and verdicts, from the start on. Only when these alone are
-  more than a prompt can hold are long texts cut: first those over 20,000 characters, also Owner's, and after that Owner's words last (D5);
-- when something is left out, the prompt says so, the judgement records it, and the scoreboard shows it.
+After this round the judge gets everything Owner said, one stage at a time, with what Agent said just before it. No
+number of events limits it.
 
 Release 0.37.0, on main (0.36.0).
 
-## Facts, from the code
+## What Owner decided
 
-- `buildMeasuresPrompt` (`server/src/core/retro.ts`) takes `itemEvents.slice(-200)`, under the line "Everything
-  recorded for the work item, oldest first".
-- A finished tool call is two events, `PreToolUse` and `PostToolUse`, both with the input of the call, up to
-  2,000 characters each. So 200 events are about 100 calls or fewer.
-- Owner's words are in traces too: `prompt` (chat) and `answers` (AskUserQuestion). So a limit on all traces would
-  cut Owner's words. `eventLine` (`core/judgedMeasures.ts`) shows no `answers`: the judge sees them only when they
-  fall inside the first 2,000 characters of the call's input. `prompt` is stored with no limit.
-- `withoutFinishedCalls` (`core/review.ts`) already leaves out the `PreToolUse` of a call whose result repeats its
-  input. It is private to that file.
-- Owner's prompt that starts or resumes a work item is recorded before the session is bound to the item, so its trace does
-  not carry the item's id (`core/hooks.ts`). `ownerInputsOf` (`core/ownerInputs.ts`) gives it to the item, but the judge sees it
-  only as a place where Owner may have given the key, cut at 1,000 characters.
-- A hand-in that is refused is stored as no `gate_submitted`. Its text is only in the trace of the tool call.
-- `measures_judged` holds `measured`, `judged_through` and `error`. The judgements in a Drillmaster post mortem
-  from before 0.24 become `measures_judged` when they are read (`core/deprecated/before029.ts`). That prompt had
-  the same limit of 200.
-- `left_out` is taken: on `ItemMeasures` and on the scoreboard it counts the items with no value, by reason.
-- The reviewer is `claude -p` with Owner's own model, unless `DRILLMASTER_REVIEW_MODEL` names one.
-  A prompt that is too long for the model fails, and after two failures the item stays unjudged.
+- The first version of this plan only made the limit larger. That is not the fix.
+- For the measures the judge needs four things: what Owner said or sent back; what Agent said or asked just before it; the
+  step Agent was on, with the list of steps; and the definitions of the measures. It needs no tool calls.
+- It is judged by stage, one call for each.
+- This is for the measures only. The gate and skip prompts stay as they are.
 
-### Measured sizes
+The issue asks that the judge also sees Agent's reports, hand-ins and verdicts. With these decisions it does not: if they
+led to friction, Owner said so. The PR says this.
 
-Made-up work items, in thousands of characters. Six in ten inputs have 80 to 260 characters, the others up to 2,000.
-"New" is each call once, its input cut at 200, and no bookkeeping fields (D1 to D3).
+## Facts
 
-| Tool calls | Owner's prompts / reports / hand-ins | Today: last 200 events | All events, as today's lines | New | New, with no tool calls |
-|---|---|---|---|---|---|
-| 100 | 8 / 6 / 8 | 145 | 171 | 65 | 42 |
-| 600 | 40 / 30 / 25 | 135 | 894 | 267 | 130 |
-| 1,500 | 80 / 60 / 40 | 134 | 2,132 | 569 | 227 |
-| 3,000 | 150 / 100 / 80 | 134 | 4,242 | 1,117 | 435 |
+- `buildMeasuresPrompt` (`server/src/core/retro.ts`) takes `itemEvents.slice(-200)`. Its lines (`eventLine`,
+  `core/judgedMeasures.ts`) show neither the step of a trace, nor Agent's messages, nor Owner's answers as such.
+- What the judge needs is stored: `prompt`, `answers` and `asked` (the questions with their options), `agent_message` on the Stop trace
+  (at most 4,000 characters), and `stage`, `step` and `step_guid` on each trace.
+- Owner's prompt that starts or resumes a work item is recorded before the session is bound to it, so its trace does not have the
+  item's id. `ownerInputsOf` (`core/ownerInputs.ts`) gives it to the item. The key that Owner answered in a question is found by `ownerKeyCandidatesOf`.
+- A prompt can be written by a program (a task notification, a message of another session). `ownersWordsIn`
+  (`server/src/ownerCommand.ts`) tells them apart.
+- Owner's rejection is a `gate_verdict` or `step_skip_decided` with `by: 'owner'`. When it rests on Owner's words in chat, `owner_words` names their event.
 
-So a work item with 600 calls, as in the issue, fits whole in 300,000 characters.
+### Measured on 17 real work items
 
-One real call: 256,490 characters were 102,000 tokens on Opus 5.6, thus 2.5 characters for each token. It was
-read in 3 seconds. A limit of 300,000 characters is about 120,000 tokens, which fits a model with 200,000. It costs at
-most about USD 0.48 on Opus 5.6. Today a long item costs about USD 0.21, and a short one gets cheaper.
+The last 17 delivered in one project, where Agent's messages are recorded. The prices are those of Sonnet 5.6. The tokens are estimated at 2.9 characters each, measured with
+one call on this repository's README. The answer is taken as 688 tokens, the median of 18 real measures calls.
+
+| | |
+|---|---|
+| Times Owner said something or sent work back | 702: 33 for a typical item, at most 128 |
+| Of these, in the last 200 events | 114 |
+| Stages where Owner spoke | about 4 for each item |
+| Tokens of the call for a stage | 12,000 typical, 41,000 at most (today's one call: 61,000 typical) |
+| Cost of an item | USD 0.15 on average, 0.27 at most (today's one call: about 0.13) |
 
 ## Decisions
 
 ### What the judge gets
 
-- 🟧 **D1. Two groups of records,** in one list, oldest first.
-  - *Kept*: each event that is no trace; each trace with Owner's words (`prompt` or `answers`); Owner's prompts that started or
-    resumed the item (`ownerInputsOf`), and the answers that gave its key; and each failed call of a Drillmaster tool (`error`, or
-    `PostToolUseFailure`), with its input as recorded and "(failed)", as a refused hand-in is only there. Their ids are valid in the judge's answer. A refusal that the hook could not see is a tool call like
-    the others: that is accepted.
-  - A prompt that a program wrote (a task notification, a message of another session) is kept, but it is not Owner's words, and its line says "A program wrote:" in the place of "Owner:". `ownersWordsIn` tells
-    them apart, and Owner's line shows only what Owner typed, without the reminders the app put before it. It moves from `ownerCommand.ts` to `core/`, and stays as it is.
-  - *Tool calls*: each other trace of a tool. A finished call is shown once: `withoutFinishedCalls`, which `review.ts` exports, runs over all traces of the item before they are split.
-  - A trace with no tool and no words of Owner (Stop, SessionStart and so on) is a line with only an id
-    today. It is not shown, and does not count as left out.
-- 🟧 **D2. Owner's answers are in their line:** for each answer the question, the options Agent gave (each at most 100 characters), the answer and Owner's note, in the
-  place of the input. A call where Agent filled in the answers itself says so, as the gate's prompt does. It is a tool call, not Owner's words.
-- 🟧 **D3. Shorter lines.** In this prompt only, the input of a tool call is cut at 200 characters, with `...`, and the prompt says it. This is the same for each work item, so
-  it does not count as left out. The other events lose their bookkeeping fields: `workflow_version`, `drillmaster_version`, `writer`, `session_id`, `owner_session_id` and `token_hash`.
-- 🟧 **D4. The limit is 300,000 characters of records,** not a number of events.
-  - When all fits, nothing is left out.
-  - When it does not, tool calls are left out: the most that fit are shown, taken at **even places in the order of the calls**. So no stage loses more than another.
-- 🟧 **D5. When the kept records alone are more than 250,000 characters,** long texts inside them are cut in the middle: the first and the last part stay, with
-  `...[N characters left out]...` between. The other 50,000 are for tool calls.
-  - One length is used for all texts, the largest at which they fit. So only the longest texts are cut, and no kept record is left out.
-  - It goes in three steps, and stops at the first that is enough: all texts, to no less than 20,000 characters each, so that one huge paste costs the other records nothing;
-    then the texts that are not Owner's words, to no less than 500; then Owner's words, to no less than 100. The limit of a step stays in force in the next one.
-  - If they do not fit even then, the prompt is sent as it is, and a failure is recorded as today.
-- 🟧 **D6. The prompt says what it has.** The line "Everything recorded for the work item, oldest first" becomes:
-  "What is recorded for the work item, from its start, oldest first. A finished tool call is one line, and its input is cut at 200 characters." Then, only when it holds:
-  - "N of M tool calls are left out, evenly over the work item. No other record is left out."
-  - "N long records are cut in the middle, where it says so."
+- 🟧 **D1. A moment** is one time where Owner spoke on the work item, up to its delivery:
+  - each prompt that Owner typed whose trace has the item's id, whatever Agent did next, and the prompt that started or resumed the item (`ownerInputsOf`). Not one that a program wrote. It shows only what Owner typed (`ownersWordsIn`, which moves to `core/`).
+    The other roles of `ownerInputsOf` are not used: they follow Agent's next call, so "You forgot the tests again, make it a rule" would be lost. The prompt says that talk about changing the workflow is no occurrence, but a correction in it is.
+    Before a start or resume only Owner's last prompt belongs to the item, as today. The moment says "this took up the work item", as the same prompt can also be about the item the session leaves, where it is a moment too;
+  - Owner's answers to a question of Agent, with Owner's notes. Not answers that Agent filled in itself. An answer that gave the key counts too (`ownerKeyCandidatesOf`);
+  - Owner's rejection of a gate or a skip. When `owner_words` names a prompt or an answer that is a moment, it is a line in that moment, and no second one. When it names an event that is no moment, as in a session on another item, the moment shows the words of that event.
+- 🟧 **D2. A moment shows** the id of its event, its time, the step Agent was on, what Agent said just before, and Owner's words. What Agent said is:
+  - for an answer: the question, with the options;
+  - for a prompt: Agent's last message in that session since Owner's prompt before it, or "No message of Agent was recorded since Owner's last words", as when Owner interrupts: Agent's message is recorded only when its turn ends;
+  - for a rejection without a moment: the step, and Owner's why.
+- 🟧 **D3. The stage of a moment** is the stage of its step, found by the step's GUID in the item's workflow.
+  - A trace with no `step_guid` gives its stage by number, in the workflow version of the event.
+  - A prompt from before the item was taken up has the step of the trace that took it up. After the last step it is the last stage.
+  - A moment whose step is not in the workflow any more goes with the moment before it, or with the first stage. It keeps the name of its step.
+- 🟧 **D4. One call for each stage where Owner spoke,** in the order of the workflow. A stage where Owner did not speak has no call. If there is no moment at all, each measure is 0 and nothing is asked.
+- 🟧 **D5. The prompt of a stage has:** the stage's name; its moments, oldest first; all steps of the workflow, as an earlier step can be the one that should have caught it; the definitions; and what is already counted.
+  The text on a key that Owner supplied stays, in the call that has such a moment. The text on redo and goto becomes one line: neither is an occurrence by itself.
+- 🟧 **D6. Nothing counts twice.** Each call gets the occurrences counted in all calls before it, also of the same stage (D7): the measure, the step, the time and why. It is told to add only what is new, and not to count again what Owner only repeats.
+  After a redo or a goto, a stage can hold words that are later than those of the next stage. So the prompt says that the calls are not in order of time.
+- 🟧 **D7. Very long text.** The moments of a stage are normally one call. If they are more than 300,000 characters, they are split between two moments, over more calls.
+  One text of more than 100,000 characters, such as a pasted log, is cut in the middle. The prompt says so there, and `measures_judged` records it as `texts_cut: <how many>`. The timeline shows it. None of the 17 items came near this.
 
-### What is recorded and shown
+### How it is recorded
 
-- 🟧 **D7. `measures_judged` gets a new field, `records_left_out: {tool_calls, shortened}`,** only when something was left out: how many tool calls, and how many kept records were cut.
-  `buildMeasuresPrompt` returns it with the prompt.
-- 🟧 **D8. One flag for all readers:** `measureDeliveredItems` gives an item `judged_on_part: true` when its judgement did not have all its records. Shown as "judged on a part of the records, so possibly too low".
-  The mark goes only with judged measures, never with counted ones (minutes, tool calls, tokens), and only with items that have a value for them. It is shown by:
-  - the scoreboard: each judged measure, and the version before it, get `judged_on_part`, the number of such items. It is in `scoreboardLines` (the retrospective's summary, the review of a staged change), in `workflow_get`, and on the changes page, in the closed row's tip too;
-  - `query_logs`: the rows of the view `measures`, and `records_left_out` or `last_events` on the record `measures_judged`. The description of the tool and the retrospective skill say what they mean;
-  - `work_item_status`, in `history.measures`;
-  - the averages "last 5" and "all" (`workflow_get`, and the viewer's overview and measure trends): how many items of each. "Improved" is not coloured when one of them has such an item;
-  - the work item's page: the tile of each measure, and the timeline. It says what was left out, and for an old judgement only when the item is marked.
-
-  On its own `last_events: 200` does not mean that records were missed, and the description says so. Not marked: the splits by label, and the small counts of occurrences on the process page and in the list of work items.
+- 🟧 **D8. One judgement, as today.** When all calls are answered, their occurrences are put together in one `measures_judged`. If a call fails, the judgement fails as a whole, with `error`, and is tried once more from the start, as today. So no half number is shown.
+  Each call is a `reviewer_used` of its own, as each review is, so tokens and cost add up. An occurrence can name only events of the moments that its call had. `judged_through` is the last event up to the delivery.
+- 🟧 **D9. A measure counts what Owner had to say or send back.** The texts where a measure is defined say so: the setup skill, the concept skill, and the descriptions of `define_measures`, `add_measure` and `change_measure`. `README.md` and `measuresToJudge` ("judged from everything recorded above") change too.
+  They say that something Agent did, which Owner did not mention, is not counted. A measure about that needs another way, such as a gate.
+  A workflow can have such a measure already: it falls to about 0 after the upgrade, and that is no improvement. The mark (D10) and the PR say that old and new numbers are not comparable.
 
 ### Work items that are already judged (question 1)
 
-- 🟧 **D9. They are marked, not judged again.**
-  - A conversion for 0.37.0 (`core/deprecated/before037.ts`) gives each older judgement `last_events: 200`: the judge read only the last 200 events.
-    It leaves out a failed judgement, and one with `measured: []`, as no reviewer was asked. No code outside that folder knows about versions.
-  - Such a judgement is on a part of the records when the work item has more events than that, up to `judged_through` (or up to the judgement, when that event is not found).
-    `measureDeliveredItems` counts them for all items in one pass, without the token records, as the old prompt did.
-  - The old prompt also counted the label checks from before the start, and very old logs have events that are now `deprecated`. These are not counted, so an item that is one or two events over the limit can go unmarked. That is accepted.
-  - The stored log does not change, and no review is run.
+- 🟧 **D10. They are marked, not judged again.** The two numbers do not count the same thing, so each older judgement is marked, also of a short item.
+  - A conversion for 0.37.0 (`core/deprecated/before037.ts`) gives an older judgement `last_events: 200`. It skips a failed one, and one with `measured: []`. `measureDeliveredItems` gives the item `judged_from_last_events: true`.
+  - The scoreboard says it for each judged measure, and for the version before: "2 of 5 judged in the old way, from the last 200 events: not comparable". It is in `scoreboardLines`, `workflow_get` and the viewer's changes page.
+  - So do `work_item_status`, the view `measures` and the record `measures_judged` of `query_logs`, and the tile on the work item's page.
+  - "Last 5" and "all" (`workflow_get`, the overview, the measure trends) say how many of their items are marked, and "improved" is not coloured while one is.
+  - Counted measures, such as minutes, are never marked.
 
 ### Not in this round
 
-- 🟧 **D10. The gate and skip prompts stay as they are** (question 2). They show the last 120 traces.
-- 🟧 **D11. Agent's chat messages are not added** (question 4). The judge does not see them today either.
+- 🟥 **D11. The gate and skip prompts stay as they are.** They need the tool calls.
+- 🟧 **D12. The model of the reviewer stays Owner's choice,** as for each review (`DRILLMASTER_REVIEW_MODEL`, else the default of Claude Code). On Opus 5.6 the cost is twice that of Sonnet 5.6, about USD 0.30 for an item.
 
 ## Build steps
 
 - 🟧 **B1. Tests first** (see below).
-- 🟧 **B2. The prompt** (D1 to D6), in a file of its own, `core/measuresPrompt.ts`, as `retro.ts` is long. The workflow versions of the log are read once, not once for each line as today.
-  The other callers follow: five test files and `test/viewer/fixtures/judge-measures.ts`.
-- 🟧 **B3. The field** (D7), the conversion (D9) and version 0.37.0 in every file that carries it, together: with the old version, each new judgement would be converted as an old one. `deprecated/README.md` names the new file.
-- 🟧 **B4. The readers** (D8), with the viewer, the description of `query_logs` and the retrospective skill.
-- 🟧 **B5. The bundle.**
+- 🟧 **B2. The moments** (D1 to D3), in `core/ownerMoments.ts`, with what `core/ownerWords.ts` has already: `wordsOfTrace` for answers (it keeps each with its question) and `agentWordsOfTrace`; `ownersWordsIn` for prompts.
+- 🟧 **B3. The prompt and the calls** (D4 to D8), in `core/measuresPrompt.ts` and `judgeMeasures` in `app.ts`. `eventLine` and the limit of 200 go. The tests and `test/viewer/fixtures/judge-measures.ts` that use the old prompt follow.
+- 🟧 **B4. The conversion and version 0.37.0** in every file that carries it, together: with the old version, each new judgement would be converted as an old one. `deprecated/README.md` names the new file.
+- 🟧 **B5. The mark** (D10) in each reader and the viewer, and the texts (D9).
+- 🟧 **B6. The bundle.**
 
 ## Tests
 
-- 🟧 **T1. The prompt** (unit), on a made-up work item with 600 calls:
-  - Owner's prompt that started it, recorded before the binding, and one that resumed it, are in it, whole. So are an early answer, report, hand-in and verdict, and the text of a refused hand-in;
-  - an answer is there, with its options, also when the questions are longer than 2,000 characters, and its `PreToolUse` is not;
-  - a finished call is one line, and its input is cut at 200;
-  - a program's prompt is not shown as Owner's words, and a failed hand-in says that it failed;
-  - a short work item has no line about something left out.
-- 🟧 **T2. The limits** (unit): with 3,000 calls the records are at most 300,000 characters. Each quarter of the calls loses the same share, within one call.
-  The numbers in the prompt and in `records_left_out` agree with what is missing. A pasted text of 1,000,000 characters is cut in the middle, and each other record is whole. With many long hand-ins, they and the programs' prompts are cut before Owner's words.
-- 🟧 **T3. The judgement** (api): a delivery of a long item records `records_left_out`, a short one has no such field, and an occurrence can name the prompt that started the item.
-- 🟧 **T4. The conversion** (unit): an old judgement of an item with 201 events is on a part, one with 200 is not. Also an event with no version, one with `error`, one with `measured: []`, an old Drillmaster post mortem, and a new judgement.
-- 🟧 **T5. The readers** (unit and api): each one in D8, the version before on the scoreboard, and a counted measure of a marked item, which has no mark.
-- 🟧 **T6. Speed** (unit): a log with many judged items is read once for the marks, not once for each item.
-- 🟧 **T7. The viewer**: the changes page, the overview, the trends, the tile and the timeline.
+- 🟧 **T1. The moments** (unit): the prompt that starts an item and one that resumes it, both recorded before the binding; an answer with its options and note; a rejection with and without `owner_words`; a correction followed by `workflow_stage`, one followed by a stop, and a yes to a staged change, which are all moments; a program's prompt, an answer Agent filled in and words after the delivery, which are none; an interrupted turn; two prompts in a row; two sessions; Agent's message before each.
+- 🟧 **T2. The stages** (unit): a redo, a trace with no `step_guid`, a step that is gone, before the first step and after the last one.
+- 🟧 **T3. The calls** (api): an item with 600 tool calls and words of Owner in three stages gives three calls, in order. Each has only its own moments, no tool call, and what was counted before. The first correction is in the first one. The judgement has the occurrences of all.
+- 🟧 **T4. Failure** (api): the second call fails. Then `error` is recorded with no number, and the next try asks from the first stage again. No words of Owner: no call, and zeros.
+- 🟧 **T5. Long text** (unit): a stage over 300,000 characters is two calls with each moment in one of them, and the second has what the first counted. A paste of 1,000,000 characters is cut, said and recorded, and the other moments are whole.
+- 🟧 **T6. The mark** (unit, api and viewer): an old judgement, one with no version, one from an old post mortem, a failed one, an empty one and a new one, in each reader of D10. A counted measure has no mark.
 
 ## Verification
 
 - 🟧 **V1.** The new tests fail before the build and pass after it.
 - 🟧 **V2.** `npm run typecheck`, `npm test`, the viewer tests and `npm run bundle`.
-- 🟧 **V3. With the real reviewer:** a made-up work item with 600 calls, where Owner corrects Agent three times early and once late. The old prompt and the new one, three times each.
-  The new one must count the early corrections each time, on early steps. Then one with 3,000 calls, at the limit, three times: the early corrections are counted, and each call ends within the 180 seconds it has.
-  The tokens and the time of each call go in this plan.
-- 🟧 **V4.** A sandbox for Owner with two delivered work items of 600 calls: one that waits for its judgement, and one judged by 0.36.0, which is marked. A script of this round's own writes them into the sandbox's events, as `sandboxHistory.ts` does.
+- 🟧 **V3. With the real reviewer:** a made-up work item with 600 tool calls, where Owner corrects Agent once in each of three stages, answers a question, and repeats one correction later. The old prompt and the new one, three times each.
+  At least 200 events follow the second correction, so the old prompt misses the first two. One correction interrupts Agent, with no message of Agent before it.
+  The new one counts the three corrections, at sensible steps, and counts neither the answer nor the repetition. The tokens, cost and time go in this plan.
+- 🟧 **V4.** A sandbox for Owner with two such delivered work items: one that waits for its judgement, and one judged by 0.36.0, which is marked. A script of this round's own writes them, as `sandboxHistory.ts` does.
 
-## Questions for Owner
+## Question for Owner
 
-1. Work items that are already judged: mark them (D9), judge them again, or leave them?
-   Recommendation: mark them. It costs nothing, and the numbers of old versions are then read with care. To judge them again costs one review each.
-2. The gate and skip prompts: in this round, or left out (D10)?
-   Recommendation: leave them out. The gate prompt says what it leaves out, and no wrong rejection has been seen.
-3. A very long work item, with more than about 1,500 tool calls: is it right that its longest texts are cut in the middle (D5)?
-   A text over 20,000 characters is cut first, also one of Owner's, such as a pasted log. After that, Owner's words are cut last.
-   Recommendation: yes. The other way is to judge it in parts, which costs more reviews and can count one thing twice.
-4. Agent's chat messages, so that the judge can see what a short "no, not like that" is about: in this round, or left out (D11)?
-   Recommendation: leave them out, as an issue of its own. They change what the judge counts, and this round is about records that were lost.
+1. Work items that are already judged: mark them as not comparable (D10), or judge them again?
+   Recommendation: mark them. To judge them again costs about USD 0.11 each with Sonnet 5.6 (the average of all 54 delivered items of that project; the older ones have less text), for every project that upgrades.
+   For the older ones, what Agent said is mostly not recorded, so the new numbers would not be reliable either.
