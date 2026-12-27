@@ -125,25 +125,35 @@ export function ownerKeepsNow(state: ProjectState): { at: string; sentence: stri
   }
 }
 
+type Release = { op: Extract<WorkflowOp, { op: 'release_sentence' }>; guid: string | null; sentence: string }
+
+/** The sentences that a change releases, each with its step or rule: by GUID, so that a rename changes none (round 39, D12). */
+function releasesOf(before: WorkflowDocument, after: WorkflowDocument, ops: readonly WorkflowOp[]): Release[] {
+  return ops.flatMap((op): Release[] => {
+    if (op.op !== 'release_sentence') return []
+    for (const workflow of [before, after]) {
+      try {
+        return [{ op, guid: requireJudgedPart(workflow, op.at).part.guid, sentence: comparable(storeText(workflow, op.sentence)) }]
+      } catch (error) {
+        if (!(error instanceof InvalidChange)) throw error
+      }
+    }
+    return [{ op, guid: null, sentence: comparable(op.sentence) }]
+  })
+}
+
 /**
  * Refuses a release of a sentence that the applied workflow does not keep (round 39, D12): an overrule
  * of the staged change itself is no part of it yet, and Owner has that sentence fixed instead.
  */
 export function checkReleases(base: WorkflowDocument, changes: readonly Pick<StagedChange, 'change' | 'ops' | 'added_by'>[], n: number) {
-  const releases = parseOps(changes[n - 1]!.ops).flatMap((op) => (op.op === 'release_sentence' ? [op] : []))
-  if (!releases.length) return
-  const versions = [applyStagedChanges(base, changes.slice(0, n - 1)).workflow, applyStagedChanges(base, changes.slice(0, n)).workflow]
-  for (const { at, sentence } of releases) {
-    const named = versions.map((workflow) => {
-      try {
-        return { workflow, guid: requireJudgedPart(workflow, at).part.guid }
-      } catch {
-        return undefined
-      }
-    }).find((found) => found !== undefined)
-    const kept = judgedParts(base).find(({ part }) => part.guid === named?.guid)?.part.kept ?? []
-    if (!named || !kept.some((one) => comparable(one) === comparable(storeText(named.workflow, sentence)))) {
-      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${at}, so there is none to release: "${sentence}".`)
+  const ops = parseOps(changes[n - 1]!.ops)
+  if (!ops.some((op) => op.op === 'release_sentence')) return
+  const [before, after] = [changes.slice(0, n - 1), changes.slice(0, n)].map((applied) => applyStagedChanges(base, applied).workflow)
+  for (const { op, guid, sentence } of releasesOf(before!, after!, ops)) {
+    const kept = judgedParts(base).find(({ part }) => part.guid === guid)?.part.kept ?? []
+    if (!kept.some((one) => comparable(one) === sentence)) {
+      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${op.at}, so there is none to release: "${op.sentence}".`)
     }
   }
 }
@@ -345,7 +355,8 @@ export function checkRebase(oldBase: WorkflowDocument, oldChanges: readonly Stag
     return changes.map((change) => {
       const ops = parseOps(change.ops)
       const next = { ...applyWorkflowOps(workflow, ops, guidsOf(change)), version: base.version }
-      const did = { did: canonicalJson(whatChangeDid(workflow, next)), level: levelOfChange(workflow, next, ops) }
+      const releases = releasesOf(workflow, next, ops).map(({ guid, sentence }) => [guid, sentence])
+      const did = { did: canonicalJson([whatChangeDid(workflow, next), releases]), level: levelOfChange(workflow, next, ops) }
       workflow = next
       return did
     })

@@ -23,9 +23,9 @@ export const hasSentence = (text: string, sentence: string) => sentencesOf(text)
 export const stillKept = (text: string, kept: readonly string[]) =>
   kept.filter((sentence, index) => hasSentence(text, sentence) && kept.findIndex((candidate) => comparable(candidate) === comparable(sentence)) === index)
 
-/** The sentences of `text`, by their places, that a quote touches; none when the text does not have the quote. */
-export function sentencesTouched(text: string, quote: string): number[] {
-  const sentences = sentencesOf(text).map(comparable)
+/** The sentences, by their places, that a quote of their text touches; none when the text does not have the quote. */
+export function sentencesTouched(asRead: readonly string[], quote: string): number[] {
+  const sentences = asRead.map(comparable)
   const wanted = comparable(quote.replace(/\\"/g, '"'))
   if (!wanted) return []
   const whole = sentences.indexOf(wanted)

@@ -2808,7 +2808,7 @@ export class Drillmaster {
   private async stage(projectDir: string, args: StageArgs) {
     const overruled = await this.readOverrules(projectDir, args.action === 'show')
     try {
-      const result: Record<string, unknown> = await this.stageOnWords(projectDir, args)
+      const result: Record<string, unknown> = await this.stageOnWords(projectDir, args, !overruled.error)
       return {
         ...(overruled.error ? { owner_words_unread: overruled.error } : {}),
         ...result,
@@ -2827,11 +2827,12 @@ export class Drillmaster {
     return { lines: read.lines, ...(read.error ? { error: `Drillmaster could not read Owner's latest words: ${read.error}` } : {}) }
   }
 
-  private async stageOnWords(projectDir: string, args: StageArgs): Promise<Record<string, unknown>> {
+  /** `readEdits` is false when an overrule is unread: an edit staged now would end the refusal, and lose Owner's words on it. */
+  private async stageOnWords(projectDir: string, args: StageArgs, readEdits: boolean): Promise<Record<string, unknown>> {
     if (args.action === 'add' || args.action === 'patch' || args.action === 'remove') return this.editStaged(projectDir, stagedEditOf(args))
     // Agent's waiting question first, whatever Agent calls: Owner's yes to it stages it.
     const before = stagedBefore(foldState(await this.events(projectDir)))
-    const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit')
+    const asked = readEdits ? await this.decideFromOwnerWords(projectDir, (question) => question.kind === 'staged_edit') : []
     try {
       const result: Record<string, unknown> = await this.stageAction(projectDir, args, before)
       return asked.length ? { ...result, decided_in_chat: [...asked, ...((result.decided_in_chat as string[] | undefined) ?? [])] } : result

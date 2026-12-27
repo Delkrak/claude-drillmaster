@@ -20938,8 +20938,8 @@ var withoutMarker = (line) => line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
 var comparable = (text) => sentencesOf(text).join(" ").replace(/\s+/g, " ").toLowerCase();
 var hasSentence = (text, sentence2) => sentencesOf(text).some((candidate) => comparable(candidate) === comparable(sentence2));
 var stillKept = (text, kept) => kept.filter((sentence2, index) => hasSentence(text, sentence2) && kept.findIndex((candidate) => comparable(candidate) === comparable(sentence2)) === index);
-function sentencesTouched(text, quote) {
-  const sentences = sentencesOf(text).map(comparable);
+function sentencesTouched(asRead, quote) {
+  const sentences = asRead.map(comparable);
   const wanted = comparable(quote.replace(/\\"/g, '"'));
   if (!wanted) return [];
   const whole = sentences.indexOf(wanted);

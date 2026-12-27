@@ -221,6 +221,52 @@ describe('after the apply (T6b, T6c)', () => {
   })
 })
 
+describe('what the review of the build found', () => {
+  it('a name with a full stop in a reference moves no error to another sentence', async () => {
+    const at = await project()
+    await at.edit({ action: 'add', change: 'number the stage', purpose: 'p', ops: [{ op: 'change_stage', stage: 'review', name: '2. review' }] })
+    await at.edit({ ...MIXED, ops: [{ op: 'change_step', step: TESTS, instruction: `Run the tests, following {{rule test green}}, before {{stage "2. review"}}. ${A} Say so.` }] })
+    expect(await at.handIn(reviewWith([ERROR_A]))).toContain(`"${A}"`)
+    expect((await at.refusal()).errors).toMatchObject([{ text: A, sentences: [A] }])
+    await at.says(await at.overruleLine(1))
+    expect(await at.handIn()).toMatchObject({ owner_keeps: [{ at: AT, sentence: A }] })
+  })
+
+  it('a rebase adds and drops no release', async () => {
+    const at = await project()
+    await at.edit(MIXED)
+    await at.handIn(reviewWith([ERROR_A]))
+    await at.says(await at.overruleLine(1))
+    await at.handIn()
+    await at.approveAndApply()
+    const gate = { op: 'change_step', step: TESTS, gate: 'owner' }
+    const release = { op: 'release_sentence', at: TESTS, sentence: A }
+    await at.edit({ action: 'add', change: 'another gate', purpose: 'p', ops: [gate] })
+    expect(await at.stage({ action: 'rebase', changes: [{ n: 1, ops: [gate, release] }] })).toMatch(/would do something else/)
+    await at.edit({ action: 'patch', n: 1, patch: { ops: [gate, release] } })
+    expect(await at.stage({ action: 'rebase', changes: [{ n: 1, ops: [gate] }] })).toMatch(/would do something else/)
+    expect(await at.stage({ action: 'rebase', changes: [{ n: 1, ops: [gate, { ...release, at: AT }] }] })).toBeTypeOf('object')
+  })
+
+  it('show stages no waiting edit while the overrule is unread, so no words are lost', async () => {
+    const at = await project()
+    await at.edit(MIXED)
+    await at.handIn(reviewWith([ERROR_A]))
+    expect(await at.stage(ORDER)).toMatch(/^Not staged/)
+    await at.says(await at.overruleLine(1), 'change the workflow so')
+    const review = at.ports.reviewer.review
+    let calls = 0
+    at.ports.reviewer.review = async (request) => {
+      if (request.kind === 'owner_words' && ++calls === 1) throw new Error('the reader is down')
+      return review(request)
+    }
+    expect(await at.stage({ action: 'show' })).toMatchObject({ owner_words_unread: expect.any(String), refused: { errors: [{ sentence: A }] } })
+    const shown = await at.stage({ action: 'show' })
+    expect(await at.count('stage_overruled')).toBe(1)
+    expect(shown.changes).toHaveLength(2)
+  })
+})
+
 describe('what ends a refusal (T8, T12)', () => {
   it('the note, advice and an edit end it and keep the overrule; a drop throws both away', async () => {
     for (const end of [{ action: 'note', text: 'watch it' }, { action: 'advice', text: 'redo the tests' }, MIXED]) {

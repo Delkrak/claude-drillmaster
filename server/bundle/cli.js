@@ -33,7 +33,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-JCFADZZ7.js";
+} from "./chunk-OK4RYH5K.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -294,7 +294,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-4LZRRQOO.js";
+} from "./chunk-IZO2CXAK.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -8837,21 +8837,27 @@ function ownerKeepsNow(state) {
     return [];
   }
 }
-function checkReleases(base, changes, n) {
-  const releases = parseOps(changes[n - 1].ops).flatMap((op) => op.op === "release_sentence" ? [op] : []);
-  if (!releases.length) return;
-  const versions = [applyStagedChanges(base, changes.slice(0, n - 1)).workflow, applyStagedChanges(base, changes.slice(0, n)).workflow];
-  for (const { at, sentence } of releases) {
-    const named = versions.map((workflow) => {
+function releasesOf(before, after, ops) {
+  return ops.flatMap((op) => {
+    if (op.op !== "release_sentence") return [];
+    for (const workflow of [before, after]) {
       try {
-        return { workflow, guid: requireJudgedPart(workflow, at).part.guid };
-      } catch {
-        return void 0;
+        return [{ op, guid: requireJudgedPart(workflow, op.at).part.guid, sentence: comparable(storeText(workflow, op.sentence)) }];
+      } catch (error) {
+        if (!(error instanceof InvalidChange)) throw error;
       }
-    }).find((found) => found !== void 0);
-    const kept = judgedParts(base).find(({ part }) => part.guid === named?.guid)?.part.kept ?? [];
-    if (!named || !kept.some((one) => comparable(one) === comparable(storeText(named.workflow, sentence)))) {
-      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${at}, so there is none to release: "${sentence}".`);
+    }
+    return [{ op, guid: null, sentence: comparable(op.sentence) }];
+  });
+}
+function checkReleases(base, changes, n) {
+  const ops = parseOps(changes[n - 1].ops);
+  if (!ops.some((op) => op.op === "release_sentence")) return;
+  const [before, after] = [changes.slice(0, n - 1), changes.slice(0, n)].map((applied) => applyStagedChanges(base, applied).workflow);
+  for (const { op, guid, sentence } of releasesOf(before, after, ops)) {
+    const kept = judgedParts(base).find(({ part }) => part.guid === guid)?.part.kept ?? [];
+    if (!kept.some((one) => comparable(one) === sentence)) {
+      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${op.at}, so there is none to release: "${op.sentence}".`);
     }
   }
 }
@@ -8993,7 +8999,8 @@ function checkRebase(oldBase, oldChanges, newBase, newChanges) {
     return changes.map((change) => {
       const ops = parseOps(change.ops);
       const next = { ...applyWorkflowOps(workflow, ops, guidsOf(change)), version: base.version };
-      const did = { did: canonicalJson(whatChangeDid(workflow, next)), level: levelOfChange(workflow, next, ops) };
+      const releases = releasesOf(workflow, next, ops).map(({ guid, sentence }) => [guid, sentence]);
+      const did = { did: canonicalJson([whatChangeDid(workflow, next), releases]), level: levelOfChange(workflow, next, ops) };
       workflow = next;
       return did;
     });
@@ -12682,25 +12689,26 @@ function partsToJudge(before, after) {
   return judgedParts(after).filter(({ part }) => was.get(part.guid) !== is.get(part.guid));
 }
 function checkReview(before, after, review) {
-  const shown = new Map(judgedParts(readable(after)).map(({ part, text }) => [part.guid, text]));
-  const parts = judgedParts(after);
+  const parts = judgedParts(after).map((candidate) => {
+    const stored = sentencesOf(candidate.text);
+    return { ...candidate, stored, shown: stored.map((sentence) => showText(after, sentence)) };
+  });
   const judged = new Set(partsToJudge(before, after).map(({ part }) => part.guid));
   const errors = [];
   const warnings = review.warnings.map(({ at, why }) => at ? `${at}: ${why}` : why);
   for (const { at, quote: quote2, why, fix } of review.errors) {
     const named = partGuidsNamed(after, at);
-    const found = parts.filter(({ part }) => named.includes(part.guid)).map((candidate) => ({ ...candidate, touched: sentencesTouched(shown.get(candidate.part.guid), quote2) })).find(({ touched }) => touched.length);
+    const found = parts.filter(({ part }) => named.includes(part.guid)).map((candidate) => ({ ...candidate, touched: sentencesTouched(candidate.shown, quote2) })).find(({ touched }) => touched.length);
     if (!found) {
       warnings.push(`Could not place an error${at ? ` at ${at}` : ""}${quote2 ? `, on "${quote2}"` : ""}: ${why || "no reason given"}`);
       continue;
     }
     if (!judged.has(found.part.guid)) continue;
-    const stored = sentencesOf(found.text);
-    const sentences = found.touched.map((index) => stored[index]);
+    const sentences = found.touched.map((index) => found.stored[index]);
     const kept = new Set((found.part.kept ?? []).map(comparable));
     if (sentences.every((sentence) => kept.has(comparable(sentence)))) continue;
     if (errors.some((error) => error.part_guid === found.part.guid && error.sentences.join("\n") === sentences.join("\n"))) continue;
-    errors.push({ n: errors.length + 1, part_guid: found.part.guid, kind: found.kind, at: found.ref, sentences, text: found.touched.map((index) => sentencesOf(shown.get(found.part.guid))[index]).join(" "), why, fix });
+    errors.push({ n: errors.length + 1, part_guid: found.part.guid, kind: found.kind, at: found.ref, sentences, text: found.touched.map((index) => found.shown[index]).join(" "), why, fix });
   }
   return { errors, warnings };
 }
@@ -16032,7 +16040,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
   async stage(projectDir, args) {
     const overruled = await this.readOverrules(projectDir, args.action === "show");
     try {
-      const result = await this.stageOnWords(projectDir, args);
+      const result = await this.stageOnWords(projectDir, args, !overruled.error);
       return {
         ...overruled.error ? { owner_words_unread: overruled.error } : {},
         ...result,
@@ -16049,10 +16057,11 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     if (read.error && !isShow) throw new UserError(`Drillmaster could not read whether Owner overruled an error of the refused hand-in, so nothing is done: ${read.error} Call again.`, 503);
     return { lines: read.lines, ...read.error ? { error: `Drillmaster could not read Owner's latest words: ${read.error}` } : {} };
   }
-  async stageOnWords(projectDir, args) {
+  /** `readEdits` is false when an overrule is unread: an edit staged now would end the refusal, and lose Owner's words on it. */
+  async stageOnWords(projectDir, args, readEdits) {
     if (args.action === "add" || args.action === "patch" || args.action === "remove") return this.editStaged(projectDir, stagedEditOf(args));
     const before = stagedBefore(foldState(await this.events(projectDir)));
-    const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === "staged_edit");
+    const asked = readEdits ? await this.decideFromOwnerWords(projectDir, (question) => question.kind === "staged_edit") : [];
     try {
       const result = await this.stageAction(projectDir, args, before);
       return asked.length ? { ...result, decided_in_chat: [...asked, ...result.decided_in_chat ?? []] } : result;

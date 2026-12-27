@@ -39,7 +39,7 @@ describe('sentences', () => {
   })
 
   it('are found from a quote with other spaces, breaks and capitals, half a sentence, or over two', () => {
-    const text = '1. Run the "full" tests.\n2. Fix what is red. Stop.'
+    const text = sentencesOf('1. Run the "full" tests.\n2. Fix what is red. Stop.')
     expect(sentencesTouched(text, 'run  the\n"FULL" tests.')).toEqual([0])
     expect(sentencesTouched(text, 'the \\"full\\" tests')).toEqual([0])
     expect(sentencesTouched(text, 'what is')).toEqual([1])
@@ -50,7 +50,7 @@ describe('sentences', () => {
   })
 
   it('prefer the whole sentence to a longer one that holds it', () => {
-    expect(sentencesTouched('Do not stop.\nStop.', 'Stop.')).toEqual([1])
+    expect(sentencesTouched(['Do not stop.', 'Stop.'], 'Stop.')).toEqual([1])
   })
 
   it('stay kept while they stand there with the same words', () => {

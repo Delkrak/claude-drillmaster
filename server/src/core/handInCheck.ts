@@ -1,4 +1,4 @@
-import { readable } from './refs.js'
+import { showText } from './refs.js'
 import type { HandInError } from './events.js'
 import { extractFirstJsonObject, InvalidAnswer } from './review.js'
 import { judgedParts, partGuidsNamed } from './retro.js'
@@ -49,8 +49,11 @@ export function partsToJudge(before: WorkflowDocument, after: WorkflowDocument) 
 
 /** The errors of a review that count, and its warnings (round 39, D8). `after` has the sentences Owner keeps. */
 export function checkReview(before: WorkflowDocument, after: WorkflowDocument, review: StageReview): { errors: HandInError[]; warnings: string[] } {
-  const shown = new Map(judgedParts(readable(after)).map(({ part, text }) => [part.guid, text]))
-  const parts = judgedParts(after)
+  // The stored text is split, and then shown: a name in a reference can have a full stop of its own.
+  const parts = judgedParts(after).map((candidate) => {
+    const stored = sentencesOf(candidate.text)
+    return { ...candidate, stored, shown: stored.map((sentence) => showText(after, sentence)) }
+  })
   const judged = new Set(partsToJudge(before, after).map(({ part }) => part.guid))
   const errors: HandInError[] = []
   const warnings = review.warnings.map(({ at, why }) => (at ? `${at}: ${why}` : why))
@@ -58,19 +61,18 @@ export function checkReview(before: WorkflowDocument, after: WorkflowDocument, r
     const named = partGuidsNamed(after, at)
     const found = parts
       .filter(({ part }) => named.includes(part.guid))
-      .map((candidate) => ({ ...candidate, touched: sentencesTouched(shown.get(candidate.part.guid)!, quote) }))
+      .map((candidate) => ({ ...candidate, touched: sentencesTouched(candidate.shown, quote) }))
       .find(({ touched }) => touched.length)
     if (!found) {
       warnings.push(`Could not place an error${at ? ` at ${at}` : ''}${quote ? `, on "${quote}"` : ''}: ${why || 'no reason given'}`)
       continue
     }
     if (!judged.has(found.part.guid)) continue
-    const stored = sentencesOf(found.text)
-    const sentences = found.touched.map((index) => stored[index]!)
+    const sentences = found.touched.map((index) => found.stored[index]!)
     const kept = new Set((found.part.kept ?? []).map(comparable))
     if (sentences.every((sentence) => kept.has(comparable(sentence)))) continue
     if (errors.some((error) => error.part_guid === found.part.guid && error.sentences.join('\n') === sentences.join('\n'))) continue
-    errors.push({ n: errors.length + 1, part_guid: found.part.guid, kind: found.kind, at: found.ref, sentences, text: found.touched.map((index) => sentencesOf(shown.get(found.part.guid)!)[index]!).join(' '), why, fix })
+    errors.push({ n: errors.length + 1, part_guid: found.part.guid, kind: found.kind, at: found.ref, sentences, text: found.touched.map((index) => found.shown[index]!).join(' '), why, fix })
   }
   return { errors, warnings }
 }

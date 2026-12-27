@@ -345,7 +345,7 @@ Not Owner's words. Owner approved them with the plan:
 
 ## Verification
 
-- 🟥 **V1.** `npm run typecheck`, `npm test`, the viewer tests, `npm run bundle`, and CI green.
+- 🟩 **V1.** `npm run typecheck`, `npm test`, the viewer tests, `npm run bundle`, and CI green.
 - 🟩 **V2. Does Agent write better?** Fresh agents get the old and the new texts (description and skill), and the
   same six ideas that mix process and policy, none of them an example from the skill. Three runs each. Count
   the errors by the definition, without knowing which text a run had. The new text must give fewer.
@@ -369,7 +369,7 @@ Not Owner's words. Owner approved them with the plan:
   first and the last only the sentence they are about.
   The third stages no edit that waits.
 - 🟩 **V4.** The size of the description before and after, in the PR.
-- 🟥 **V5.** Five sandboxes seed with the real reviewer. In one of them: stage a mixed rule and step, hand in, see the refusal,
+- 🟩 **V5.** Five sandboxes seed with the real reviewer. In one of them: stage a mixed rule and step, hand in, see the refusal,
   fix one, overrule one, hand in, approve, apply; see the note in the viewer, and change the step again.
 
 ## What V2 to V4 found
@@ -389,6 +389,14 @@ Not Owner's words. Owner approved them with the plan:
 - **V2:** six workflows with the old texts had 14 errors, and six with the new texts had none, counted without knowing which text a workflow
   came from. Four more were no valid workflow (a label's name), and are not in the count.
 - **V4:** the description of `workflow_stage` went from 11,930 to 12,561 characters. The definition ends at character 1,230.
+
+## What the review of the build found
+
+Three faults, each shown in a test first and put right:
+
+- A name with a full stop in a reference could move an error to the sentence after it, or break the hand-in (D8).
+- A rebase could add or drop a `release_sentence` without Owner's yes (D12).
+- When Drillmaster could not read Owner's overrule, `show` could stage a waiting edit, which ended the refusal and lost the overrule (D13).
 
 ## Not in this round
 
