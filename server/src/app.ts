@@ -3005,7 +3005,7 @@ export class Drillmaster {
     // Nothing changed since a refusal: the same errors stand, or its review goes with the hand-in (round 39, D14).
     if (standingRefusal(state)) return this.withProjectLock(projectDir, async (_projectId, project) => this.storeHandIn(projectDir, project, state, standingRefusal(state)!.review))
     // Recorded, on no work item: the workflow's change is no item's work.
-    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS, partsToJudge(base, after.workflow).map((part) => part.ref)), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [], step_guid: null })
+    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS, partsToJudge(base, after.workflow)), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [], step_guid: null })
       .catch((error: unknown) => {
         throw new UserError(`Drillmaster could not review the staged change: ${error instanceof Error ? error.message : String(error)}`)
       })

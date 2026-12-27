@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.34.0";
+var VERSION = "0.35.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -20744,10 +20744,11 @@ function readable2(workflow) {
   const known = shown.get(workflow);
   if (known) return known;
   const show = (text) => showText(workflow, text);
+  const forWriters = (part) => ({ ...part.notes ? { notes: show(part.notes) } : {}, ...part.kept ? { kept: part.kept.map(show) } : {} });
   const read = {
     ...workflow,
-    stages: workflow.stages.map((stage) => ({ ...stage, purpose: show(stage.purpose), steps: stage.steps.map((step) => ({ ...step, instruction: show(step.instruction) })) })),
-    policies: policiesInOrder(workflow).policies.map((policy) => ({ ...policy, rules: policy.rules.map((rule) => ({ ...rule, rule: show(rule.rule), verified_by: show(rule.verified_by) })) }))
+    stages: workflow.stages.map((stage) => ({ ...stage, purpose: show(stage.purpose), steps: stage.steps.map((step) => ({ ...step, instruction: show(step.instruction), ...forWriters(step) })) })),
+    policies: policiesInOrder(workflow).policies.map((policy) => ({ ...policy, rules: policy.rules.map((rule) => ({ ...rule, rule: show(rule.rule), verified_by: show(rule.verified_by), ...forWriters(rule) })) }))
   };
   shown.set(workflow, read);
   shown.set(read, read);
@@ -20929,6 +20930,30 @@ function ownerWordsIn(events, window) {
   return turns.slice(-MAX_OWNER_WORDS).flat();
 }
 
+// src/core/sentences.ts
+function sentencesOf(text) {
+  return text.split(/\r?\n/).flatMap((line) => withoutMarker(line).split(/(?<=[.!?])\s+/)).map((sentence2) => sentence2.trim()).filter(Boolean);
+}
+var withoutMarker = (line) => line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+var comparable = (text) => sentencesOf(text).join(" ").replace(/\s+/g, " ").toLowerCase();
+var hasSentence = (text, sentence2) => sentencesOf(text).some((candidate) => comparable(candidate) === comparable(sentence2));
+var stillKept = (text, kept) => kept.filter((sentence2, index) => hasSentence(text, sentence2) && kept.findIndex((candidate) => comparable(candidate) === comparable(sentence2)) === index);
+function sentencesTouched(text, quote) {
+  const sentences = sentencesOf(text).map(comparable);
+  const wanted = comparable(quote.replace(/\\"/g, '"'));
+  if (!wanted) return [];
+  const whole = sentences.indexOf(wanted);
+  if (whole >= 0) return [whole];
+  const start = sentences.join(" ").indexOf(wanted);
+  if (start < 0) return [];
+  let at = 0;
+  return sentences.flatMap((sentence2, index) => {
+    const from = at;
+    at += sentence2.length + 1;
+    return from < start + wanted.length && from + sentence2.length > start ? [index] : [];
+  });
+}
+
 // src/core/placement.ts
 var stepsOf = (workflow) => workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ stage: stage.n, step: step.n, guid: step.guid })));
 function placeItem(fromVersion, toVersion, item) {
@@ -21032,9 +21057,12 @@ var questionKeyOf = (question) => (
       // A step out of the redo queue by Owner's words (D13): the item, the step and the event that queued it.
       question.kind === "redo_remove" ? `redo_remove ${question.work_item_id} ${question.step_guid} ${question.queued_by}` : (
         // A goto by Owner's words (D15): the item, the target step and the event where the window starts.
-        question.kind === "item_goto" ? `item_goto ${question.work_item_id} ${question.target_guid} ${question.since}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
-          // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
-          `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+        question.kind === "item_goto" ? `item_goto ${question.work_item_id} ${question.target_guid} ${question.since}` : (
+          // An error of a refused hand-in that Owner can overrule (round 39, D13): the refusal and the error's number.
+          question.kind === "staged_overrule" ? `staged_overrule ${question.refusal} ${question.error}` : question.kind === "proposal" ? `proposal ${question.retro_id} ${question.proposal}` : question.kind === "retro_plan" ? `retro_plan ${question.retro_id} ${question.plan}` : question.kind === "staged_change" ? `staged_change hand-in ${question.hand_in}` : question.kind === "staged_drop" ? `staged_drop ${question.edit}` : question.kind === "staged_edit" ? `staged_edit ${question.edit}` : (
+            // A gate's or a skip's step by its GUID, so the key stays the same across versions (round 33, D18); 0.1 has none.
+            `${question.kind} ${question.work_item_id} ${question.step_guid || `${question.stage}.${question.step}`}`
+          )
         )
       )
     )
@@ -21112,6 +21140,8 @@ function emptyState() {
     stagingWordsSince: null,
     stagingWordsUsed: {},
     stageAsk: null,
+    stageRefusals: {},
+    stageOverrules: [],
     ignoredStaging: [],
     handIns: 0,
     ignoredItemEvents: [],
@@ -21172,6 +21202,12 @@ function foldEvent(state, event) {
       break;
     case "stage_asked":
       state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version };
+      break;
+    case "stage_hand_in_refused":
+      state.stageRefusals[event.on] ??= { event: event.id, at: event.at, errors: event.errors, review: event.review };
+      break;
+    case "stage_overruled":
+      state.stageOverrules.push({ refusal: event.refusal, error: event.error, began: event.began, part_guid: event.part_guid, sentences: event.sentences, quote: event.quote });
       break;
     case "stage_ask_answered":
       if (state.stageAsk?.event === event.ask) state.stageAsk = null;
@@ -21517,6 +21553,11 @@ function withTrace(state, event) {
   if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } };
   return next;
 }
+var standingRefusal = (state) => state.staged && state.latestStagingEvent ? state.stageRefusals[state.latestStagingEvent] : void 0;
+function openErrors(state) {
+  const kept = (error62) => error62.sentences.every((sentence2) => state.stageOverrules.some((overrule) => overrule.began === state.staged.began && overrule.part_guid === error62.part_guid && overrule.sentences.some((one) => comparable(one) === comparable(sentence2))));
+  return (standingRefusal(state)?.errors ?? []).filter((error62) => !kept(error62));
+}
 var STAGING_TYPES = /* @__PURE__ */ new Set(["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised"]);
 var isStagingEvent = (event) => STAGING_TYPES.has(event.type);
 var isStagingType = (type) => STAGING_TYPES.has(type);
@@ -21551,7 +21592,7 @@ function foldStaging(state, event) {
   const staged = state.staged;
   if (event.type === "change_staged") {
     const named = event.edit === "add" ? event.change ?? "" : staged?.changes[(event.n ?? 0) - 1]?.change ?? "";
-    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null };
+    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, began: event.id, last_edit: { event: event.id, at: event.at }, hand_in: null };
     if (event.edit === "add") {
       edited.changes.push({ change: event.change ?? "", purpose: event.purpose ?? "", ops: event.ops ?? [], added_by: event.id });
     } else {
@@ -21853,6 +21894,11 @@ function namedLabelsOf(state, item) {
 }
 var WorkflowQueryError = class extends Error {
 };
+var forWritersOf = ({ notes, kept }) => ({ ...notes ? { notes } : {}, ...kept ? { kept } : {} });
+function rulesForWriters(workflow, step) {
+  const rules = new Map(workflow.policies.flatMap((policy) => policy.rules.map((rule) => [rule.guid, rule])));
+  return rulesOfStep(workflow, step).map((rule) => ({ ...rule, ...forWritersOf(rules.get(rule.guid)) }));
+}
 function viewWorkflow(stored, query) {
   const workflow = readable2(stored);
   if (query.full) return { kind: "full", workflow };
@@ -21870,8 +21916,9 @@ function viewWorkflow(stored, query) {
         instruction: step.instruction,
         ...step.if ? { if: step.if } : {},
         gate: step.gate,
-        rules: rulesOfStep(workflow, step).map(({ ref, rule, verified_by }) => ({ ref, rule, verified_by })),
-        report: step.report
+        rules: rulesForWriters(workflow, step).map(({ guid: _guid2, policy: _policy, name: _name, ...rule }) => rule),
+        report: step.report,
+        ...forWritersOf(step)
       }))
     };
   }
@@ -22901,6 +22948,10 @@ function buildOwnerWordsPrompt(questions) {
     "  the redo queue (redo_remove) is accepted when Owner said the step need not be done again. A goto (item_goto) is",
     "  accepted when Owner asked for, or agreed to, the work item going to that very step; a line said in another session",
     "  counts only when it shows which work item it means, as for an abandon.",
+    "  An error of Drillmaster's review (staged_overrule) is accepted when Owner said that its sentence stays as it is, is no",
+    '  error, or is overruled; "overrule all" accepts each. A line that keeps one sentence and asks for the fix of another',
+    "  accepts only the first. A bare yes accepts it only when Agent had asked whether to keep that sentence: a yes to fixing",
+    "  it, or to an edit, does not, and a yes to keeping it accepts no edit. A wish to fix or change the sentence rejects it.",
     `- Rejected: Owner said no to it, or asked for a change to it ("no, also print the file path", "don't skip it", "change`,
     '  the lint step first"). A gate then goes back to Agent, a skip is refused, a hand-in goes back to Agent. A',
     "  drop Owner did not ask for is rejected, and so is an abandon Owner did not ask for or said no to.",
@@ -23386,6 +23437,13 @@ var SEMVER = /^\d+\.\d+\.\d+$/;
 var WorkflowVersion = external_exports.string().regex(SEMVER, "a workflow version is major.minor.patch");
 var Guid = external_exports.string().min(1);
 var Name = external_exports.string().regex(/^\S(?:.*\S)?$/, "a name is text on one line, and does not start or end with a space");
+var ForWriters = {
+  /** How it is written, and why. */
+  notes: external_exports.string().min(1).optional(),
+  /** The sentences of its text that Owner overruled an error on, as the text stores them. */
+  kept: external_exports.array(external_exports.string().min(1)).min(1).optional()
+};
+var MAX_NOTES_LENGTH = 500;
 var WorkStep = external_exports.object({
   guid: Guid,
   n: external_exports.number().int().positive(),
@@ -23396,7 +23454,8 @@ var WorkStep = external_exports.object({
   gate: GateKind,
   report: external_exports.array(external_exports.string()),
   skippable: SkipDecider.optional(),
-  if: external_exports.string().min(1).optional()
+  if: external_exports.string().min(1).optional(),
+  ...ForWriters
 });
 var WorkStage = external_exports.object({
   guid: Guid,
@@ -23411,7 +23470,8 @@ var PolicyRule = external_exports.object({
   /** Unique in its policy. */
   name: Name,
   rule: external_exports.string().min(1),
-  verified_by: external_exports.string().min(1)
+  verified_by: external_exports.string().min(1),
+  ...ForWriters
 });
 var WorkPolicy = external_exports.object({
   guid: Guid,
@@ -23909,6 +23969,10 @@ export {
   describeLabelsOf,
   mapLabels,
   renameLabel,
+  sentencesOf,
+  comparable,
+  stillKept,
+  sentencesTouched,
   parsePipeline,
   runPipeline,
   toSemver,
@@ -23919,6 +23983,7 @@ export {
   SkipDecider,
   SEMVER,
   Name,
+  MAX_NOTES_LENGTH,
   PolicyRule,
   WorkItemLabel,
   ToolCapture,
@@ -23936,6 +24001,8 @@ export {
   replay,
   applyEvent,
   withTrace,
+  standingRefusal,
+  openErrors,
   isStagingEvent,
   stagingBaseOf,
   changeNumberAt,
@@ -23950,6 +24017,8 @@ export {
   labelNameOf,
   namedLabelsOf,
   WorkflowQueryError,
+  forWritersOf,
+  rulesForWriters,
   viewWorkflow,
   Refused,
   SessionHoldsItem,

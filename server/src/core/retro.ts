@@ -5,7 +5,7 @@ import { BASELINE_WINDOW, currentMeasureName, isTokenRecord, measureDeliveredIte
 import { ownerKeyCandidatesOf, type OwnerKeyCandidate } from './ownerInputs.js'
 import { extractFirstJsonObject, InvalidAnswer, labelRecordsOf } from './review.js'
 import { workflowOfWorkItem } from './work.js'
-import { InvalidReference, isGuid, newGuid, parseRef, policiesInOrder, readable, refOfGuid, refsInText, resolveRef, resolveTextRef, ruleName, rulesOfStep, stageRef, stepName, stepRef, storeText, versionsIn, writeNames, type RefKind, type StepRule } from './refs.js'
+import { InvalidReference, isGuid, newGuid, parseRef, policiesInOrder, readable, refOfGuid, refsInText, resolveRef, resolveTextRef, ruleName, rulesOfStep, showText, stageRef, stepName, stepRef, storeText, versionsIn, writeNames, type RefKind, type StepRule } from './refs.js'
 import { scoreboardLines, scoreboardOf } from './scoreboards.js'
 import { namedLabelsOf, type ProjectState, type RetroState, type StagedState, type WorkItemState } from './state.js'
 import { comparable, stillKept } from './sentences.js'
@@ -597,7 +597,7 @@ export interface ToolContract {
  * sees wrong or missing; it does not ask about open work items, which move to the new version at
  * once (round 33, Q1). It plans no experiment (issue #66): each version's scoreboard shows how it does.
  */
-export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[], toJudge: readonly string[]) {
+export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[], toJudge: readonly ReturnType<typeof judgedParts>[number][]) {
   const workflow = state.workflow!
   const scoreboard = scoreboardOf(events, workflow.version)
   const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
@@ -607,14 +607,16 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     PROCESS_AND_POLICY,
     '',
     'Judge the instructions and rules that the changes add or change, each as a whole.',
+    // Without this line the reviewer let "Write the script with a dry-run mode" through (round 39, V3).
+    'An instruction names only the work. What the result must have or be is policy, also inside the same sentence.',
     'Skip the sentences that Owner has decided to keep.',
     '',
     'The staged changes, in order:',
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
     ...(staged.note ? ['', `Owner's note on the version: what Owner expects from it, or what to watch: ${staged.note}`] : []),
     '',
-    'The steps and rules to judge, each with its whole text as it is after the changes; `kept` has the sentences Owner keeps:',
-    ...(toJudge.length ? toJudge.map((ref) => `- ${ref}`) : ['- none']),
+    'The steps and rules to judge, each with its whole text; `kept` has the sentences Owner keeps:',
+    ...(toJudge.length ? toJudge.map(({ ref, text, part }) => `- ${JSON.stringify({ at: ref, text: showText(after, text), ...(part.kept ? { kept: part.kept.map((sentence) => showText(after, sentence)) } : {}) })}`) : ['- none']),
     '',
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, ' ')}`),

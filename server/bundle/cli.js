@@ -33,7 +33,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-ZQQ4Q6N2.js";
+} from "./chunk-JCFADZZ7.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -52,6 +52,7 @@ import {
   JudgedMeasure,
   LABELS_REVIEW_KIND,
   LabelsNeeded,
+  MAX_NOTES_LENGTH,
   MAX_QUOTE_LENGTH,
   MEASURE_COLORS,
   MIGRATION_STAGE_GUID,
@@ -96,6 +97,7 @@ import {
   bumpVersion,
   changeNumberAt,
   changedLabels,
+  comparable,
   compareVersions,
   conditionInWords,
   conditionText,
@@ -121,6 +123,7 @@ import {
   firstClosingOf,
   foldState,
   forStepField,
+  forWritersOf,
   gateOfQueued,
   gotoSnapshotOf,
   guidFromSeed,
@@ -172,6 +175,7 @@ import {
   nextPosition,
   number,
   object,
+  openErrors,
   openItemsWithKey,
   optional,
   outsideSessionStages,
@@ -231,18 +235,22 @@ import {
   resumeLine,
   ruleName,
   ruleNamesOf,
+  rulesForWriters,
   rulesOfStep,
   runPipeline,
   runningProjectServer,
   runningProjectServerOf,
   safeParse,
   sameKey,
+  sentencesOf,
+  sentencesTouched,
   sessionStagesOf,
   sessionsLastActive,
   showText,
   splitMeasureByLabel,
   stageRef,
   stagingBaseOf,
+  standingRefusal,
   startRecordsOf,
   startWalk,
   stepAt,
@@ -253,6 +261,7 @@ import {
   stepNameOf,
   stepNamed,
   stepRef,
+  stillKept,
   storeText,
   string,
   summaryOf,
@@ -285,7 +294,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-LXPPY47G.js";
+} from "./chunk-4LZRRQOO.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -8188,15 +8197,19 @@ var STAGE_REVIEW_KIND = "stage_review";
 var MEASURES_REVIEW_KIND = "measures";
 var MAX_EVENTS_IN_MEASURES_PROMPT = 200;
 var MAX_ANSWER_IN_ERROR = 300;
+var Notes = external_exports.string().superRefine((notes, refinement) => {
+  if (notes.length > MAX_NOTES_LENGTH) refinement.addIssue({ code: "custom", message: `notes hold at most ${MAX_NOTES_LENGTH} characters, and these have ${notes.length}` });
+});
 var StepInput = external_exports.object({
   name: Name,
   instruction: external_exports.string().min(1),
   gate: GateKind,
   report: external_exports.array(external_exports.string()),
   skippable: SkipDecider.optional(),
-  if: external_exports.string().min(1).optional()
+  if: external_exports.string().min(1).optional(),
+  notes: Notes.optional()
 }).strict();
-var RuleInput = PolicyRule.omit({ guid: true }).strict();
+var RuleInput = PolicyRule.omit({ guid: true, kept: true }).extend({ notes: Notes.optional() }).strict();
 var NewLabel = WorkItemLabel.omit({ guid: true, from_input: true }).strict();
 var NewToolCapture = ToolCapture.omit({ guid: true }).strict();
 var ChangedCondition = external_exports.string();
@@ -8214,14 +8227,17 @@ var WorkflowOp = external_exports.discriminatedUnion("op", [
     gate: GateKind.optional(),
     report: external_exports.array(external_exports.string()).optional(),
     skippable: external_exports.union([SkipDecider, external_exports.literal("no")]).optional(),
-    if: ChangedCondition.optional()
+    if: ChangedCondition.optional(),
+    notes: Notes.optional()
   }).strict(),
   external_exports.object({ op: external_exports.literal("remove_step"), step: Ref }).strict(),
   external_exports.object({ op: external_exports.literal("add_policy"), name: Name, rules: external_exports.array(RuleInput) }).strict(),
   external_exports.object({ op: external_exports.literal("change_policy"), policy: Ref, name: Name }).strict(),
   external_exports.object({ op: external_exports.literal("add_rule"), policy: external_exports.string().min(1), rule: RuleInput }).strict(),
-  external_exports.object({ op: external_exports.literal("change_rule"), rule: Ref, name: Name.optional(), text: external_exports.string().min(1).optional(), verified_by: external_exports.string().min(1).optional() }).strict(),
+  external_exports.object({ op: external_exports.literal("change_rule"), rule: Ref, name: Name.optional(), text: external_exports.string().min(1).optional(), verified_by: external_exports.string().min(1).optional(), notes: Notes.optional() }).strict(),
   external_exports.object({ op: external_exports.literal("remove_rule"), rule: Ref }).strict(),
+  // Takes back an overrule of Owner's that the applied workflow keeps (round 39, D12).
+  external_exports.object({ op: external_exports.literal("release_sentence"), at: Ref, sentence: external_exports.string().min(1) }).strict(),
   external_exports.object({ op: external_exports.literal("add_label"), label: NewLabel }).strict(),
   external_exports.object({ op: external_exports.literal("change_label"), label: Ref, name: NewLabel.shape.name.optional(), description: external_exports.string().min(1).optional() }).strict(),
   external_exports.object({ op: external_exports.literal("remove_label"), label: Ref }).strict(),
@@ -8239,7 +8255,13 @@ var WorkflowOp = external_exports.discriminatedUnion("op", [
 var InvalidChange = class extends Error {
 };
 var LEVEL_RANK = { patch: 0, minor: 1, major: 2 };
+function isForWritersOnly(op) {
+  if (op.op === "release_sentence") return true;
+  if (op.op !== "change_step" && op.op !== "change_rule" || op.notes === void 0) return false;
+  return Object.entries(op).every(([field, value]) => value === void 0 || ["op", "step", "rule", "notes"].includes(field));
+}
 function levelOfOp(op) {
+  if (isForWritersOnly(op)) return "patch";
   switch (op.op) {
     case "add_stage":
     case "remove_stage":
@@ -8260,7 +8282,7 @@ function levelOfOp(op) {
       return "minor";
   }
 }
-var changesWhatAgentDoes = (ops) => ops.some((op) => !["end_experiment", "add_measure", "change_measure", "remove_measure", "set_key_pattern"].includes(op.op));
+var changesWhatAgentDoes = (ops) => ops.some((op) => !isForWritersOnly(op) && !["end_experiment", "add_measure", "change_measure", "remove_measure", "set_key_pattern"].includes(op.op));
 function levelOfChange(before, after, ops) {
   const highest = ops.map(levelOfOp).reduce((level, opLevel) => LEVEL_RANK[opLevel] > LEVEL_RANK[level] ? opLevel : level, "patch");
   if (gateChanges(before, after).length) return "major";
@@ -8340,6 +8362,41 @@ function setCondition(workflow, component, condition) {
   if (condition.trim() === "") delete component.if;
   else component.if = condition;
 }
+function setNotes(part, notes) {
+  if (notes === void 0) return;
+  if (notes.trim() === "") delete part.notes;
+  else part.notes = notes.trim();
+}
+function dropGoneSentences(workflow) {
+  for (const { part, text } of judgedParts(workflow)) if (part.kept) setKept(part, stillKept(text, part.kept));
+}
+function setKept(part, kept) {
+  if (kept.length) part.kept = kept;
+  else delete part.kept;
+}
+function judgedParts(workflow) {
+  return [
+    ...workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ part: step, kind: "step", ref: stepRef(workflow, { stage: stage.n, step: step.n }), text: step.instruction }))),
+    ...workflow.policies.flatMap((policy) => policy.rules.map((rule) => ({ part: rule, kind: "rule", ref: `rule ${ruleName(policy, rule)}`, text: rule.rule })))
+  ];
+}
+function partGuidsNamed(workflow, at) {
+  if (!at) return [];
+  return ["step", "rule"].flatMap((impliedKind) => {
+    try {
+      return resolveRef(workflow, at, { impliedKind }).guid ?? [];
+    } catch (error) {
+      if (error instanceof InvalidReference) return [];
+      throw error;
+    }
+  });
+}
+function requireJudgedPart(workflow, at) {
+  const guids = partGuidsNamed(workflow, at);
+  const found = judgedParts(workflow).find(({ part }) => guids.includes(part.guid));
+  if (!found) throw new InvalidChange(`"${at}" is no step or rule: only those keep sentences.`);
+  return found;
+}
 var withoutUndefined = (fields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== void 0));
 var conditionsNaming = (workflow, name) => [
   ...workflow.stages.filter((stage) => stage.if && labelsOf(parseCondition(stage.if)).includes(name)).map(stageRef),
@@ -8355,12 +8412,14 @@ function textsOf(workflow) {
     ...workflow.stages.flatMap((stage) => [
       { where: `the purpose of ${stageRef(stage)}`, text: stage.purpose, set: (text) => void (stage.purpose = text) },
       // What the migration step lists can be removed: it is there to be read, and then deleted (D13).
-      ...stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => ({ where: `the instruction of ${stepRef(workflow, { stage: stage.n, step: step.n })}`, text: step.instruction, set: (text) => void (step.instruction = text) }))
+      ...stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => ({ where: `the instruction of ${stepRef(workflow, { stage: stage.n, step: step.n })}`, text: step.instruction, set: (text) => void (step.instruction = text) })),
+      ...stage.steps.flatMap((step) => step.notes ? [{ where: `the notes of ${stepRef(workflow, { stage: stage.n, step: step.n })}`, text: step.notes, set: (text) => void (step.notes = text) }] : [])
     ]),
     ...workflow.policies.flatMap(
       (policy) => policy.rules.flatMap((rule) => [
         { where: `the text of rule ${ruleName(policy, rule)}`, text: rule.rule, set: (text) => void (rule.rule = text) },
-        { where: `verified_by of rule ${ruleName(policy, rule)}`, text: rule.verified_by, set: (text) => void (rule.verified_by = text) }
+        { where: `verified_by of rule ${ruleName(policy, rule)}`, text: rule.verified_by, set: (text) => void (rule.verified_by = text) },
+        ...rule.notes ? [{ where: `the notes of rule ${ruleName(policy, rule)}`, text: rule.notes, set: (text) => void (rule.notes = text) }] : []
       ])
     )
   ];
@@ -8396,7 +8455,9 @@ function whyNotReady(workflow, earlier = []) {
 function applyWorkflowOps(current, ops, makeGuid = newGuid) {
   let workflow = structuredClone(current);
   const condition = (text) => text ? { if: text } : {};
-  const newStep = (stageName, step) => ({ guid: makeGuid("step", writeNames(stageName, step.name)), n: 0, ...step, ...condition(step.if) });
+  const notesOf = (notes) => notes?.trim() ? { notes: notes.trim() } : {};
+  const newStep = (stageName, { notes, ...step }) => ({ guid: makeGuid("step", writeNames(stageName, step.name)), n: 0, ...step, ...condition(step.if), ...notesOf(notes) });
+  const newRule = (policyName, { notes, ...rule }) => ({ guid: makeGuid("rule", writeNames(policyName, rule.name)), ...rule, ...notesOf(notes) });
   for (const op of ops) {
     switch (op.op) {
       case "add_stage": {
@@ -8440,11 +8501,12 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
         const { op: _op, step: ref, ...stepChanges } = op;
         const { stage, step } = requireStep(workflow, ref);
         if (op.name !== void 0) requireFreeName(`In stage "${stage.name}", step`, stage.steps, op.name, step.guid);
-        const { skippable, if: condition2, ...otherChanges } = stepChanges;
+        const { skippable, if: condition2, notes, ...otherChanges } = stepChanges;
         Object.assign(step, withoutUndefined(otherChanges));
         if (skippable === "no") delete step.skippable;
         else if (skippable !== void 0) step.skippable = skippable;
         setCondition(workflow, step, condition2);
+        setNotes(step, notes);
         break;
       }
       case "remove_step": {
@@ -8457,7 +8519,7 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
         const rules = [];
         for (const rule of op.rules) {
           requireFreeName(`In policy "${op.name}", rule`, rules, rule.name);
-          rules.push({ guid: makeGuid("rule", writeNames(op.name, rule.name)), ...rule });
+          rules.push(newRule(op.name, rule));
         }
         workflow.policies.push({ guid: makeGuid("policy", op.name), name: op.name, rules });
         break;
@@ -8471,7 +8533,7 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
       case "add_rule": {
         const policy = requirePolicy(workflow, op.policy);
         requireFreeName(`In policy "${policy.name}", rule`, policy.rules, op.rule.name);
-        policy.rules.push({ guid: makeGuid("rule", writeNames(policy.name, op.rule.name)), ...op.rule });
+        policy.rules.push(newRule(policy.name, op.rule));
         break;
       }
       case "change_rule": {
@@ -8479,11 +8541,18 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
         const rule = policy.rules[ruleIndex];
         if (op.name !== void 0) requireFreeName(`In policy "${policy.name}", rule`, policy.rules, op.name, rule.guid);
         policy.rules[ruleIndex] = { ...rule, ...op.name ? { name: op.name } : {}, ...op.text ? { rule: op.text } : {}, ...op.verified_by ? { verified_by: op.verified_by } : {} };
+        setNotes(policy.rules[ruleIndex], op.notes);
         break;
       }
       case "remove_rule": {
         const { policy, ruleIndex } = requireRule(workflow, op.rule);
         policy.rules.splice(ruleIndex, 1);
+        break;
+      }
+      case "release_sentence": {
+        const { part } = requireJudgedPart(workflow, op.at);
+        const released = comparable(storeText(workflow, op.sentence));
+        if (part.kept) setKept(part, part.kept.filter((sentence) => comparable(sentence) !== released));
         break;
       }
       case "add_label": {
@@ -8549,27 +8618,32 @@ function applyWorkflowOps(current, ops, makeGuid = newGuid) {
     }
     workflow = renumberStagesAndSteps(workflow);
     storeTexts(workflow);
+    dropGoneSentences(workflow);
   }
   const parsed2 = WorkflowDocument.safeParse({ ...workflow, experiments: [], version: bumpVersion(current.version, levelOfChange(current, workflow, ops)) });
   if (!parsed2.success) throw new InvalidChange(`The changed workflow is invalid: ${external_exports.prettifyError(parsed2.error)}`);
   return parsed2.data;
 }
 var stagedTitle = (changes) => changes.length === 1 ? changes[0].change : `${changes.length} changes`;
-var WRITING_RULES = `Write steps and policies so that each holds one thing:
-- A policy's rule says what must be true, so that a gate can check it: "each public function has a test". It contains no process: no order of work, no "first", "then" or "before", no step or stage.
-- A step's instruction gives the order of work, as an order to Agent, and refers to the rules that the work must meet: "Move the issue to Refinement, following {{rule issue \\"in refinement\\"}}."`;
-var WORKFLOW_OP_REFERENCE = `${WRITING_RULES}
+var PROCESS_AND_POLICY = `Process names the work to do. It stands in a step.
+Policy sets a requirement that the work or its result must meet. It stands in a rule.
 
-References. Stages, steps, policies and rules go by name. A stage's name is unique in the workflow, a step's in its stage, a rule's in its policy. A field of an operation names a part as <stage>, <stage> <step>, <policy> or <policy> <rule>; a name with spaces goes in quotes: build "write tests" (in quotes, \\" is a quote and \\\\ a backslash). In a text (purpose, instruction, rule, text, verified_by) a reference stands in braces, with its kind: {{stage build}}, {{step build "write tests"}}, {{rule pr naming}}, {{policy pr}}. Drillmaster keeps it right when the part is renamed or moved.
-A rule applies to a step because the step's instruction refers to it: {{rule pr naming}} attaches one rule, {{policy pr}} each rule of the policy, also the ones added later. The step's gate then checks it. A step can have no rule. Each rule must be used by a step before the change is handed in.
+Process in policy is an error.
+Policy in process is an error.
+Sub optimal process or policy is a warning.`;
+var WRITING_RULES = `Before you write a step or a rule, load /drillmaster:stage-workflow-change: it has examples.
+${PROCESS_AND_POLICY}
+An error refuses the hand-in. A warning informs Owner.`;
+var WORKFLOW_OP_REFERENCE = `References. Stages, steps, policies and rules go by name. A stage's name is unique in the workflow, a step's in its stage, a rule's in its policy. A field of an operation names a part as <stage>, <stage> <step>, <policy> or <policy> <rule>; a name with spaces goes in quotes: build "write tests" (in quotes, \\" is a quote and \\\\ a backslash). In a text (purpose, instruction, rule, text, verified_by, notes) a reference stands in braces, with its kind: {{stage build}}, {{step build "write tests"}}, {{rule pr naming}}, {{policy pr}}. Drillmaster keeps it right when the part is renamed or moved.
+A rule applies to a step because the step's instruction refers to it: {{rule pr naming}} attaches one rule, {{policy pr}} each rule of the policy, also the ones added later. The step's gate then checks it. An instruction can stand without a rule: Agent does it, and no gate checks it. Each rule must be used by a step before the change is handed in.
 Two braces that are no reference are written \\{{ ("$\\{{ github.ref }}").
 
-Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. An operation refers to parts as they are after the previous operation.
+Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, notes, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. An operation refers to parts as they are after the previous operation.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"plan","steps":[{"name":"write tests","instruction":"<the work to do in this step, as an order to Agent> Follow {{rule test \\"red first\\"}}.","gate":"self","report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
 {"op":"change_stage","stage":"build","purpose":"..."}   (any of name, purpose, if ("" removes it))
 {"op":"remove_stage","stage":"build"}
 {"op":"add_step","stage":"build","after":"build \\"write tests\\"","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","report":["..."],"skippable":"self|drillmaster|owner","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable and if are optional, see below)
-{"op":"change_step","step":"build \\"write tests\\"","gate":"drillmaster"}   (any of name, instruction, gate, report, skippable ("no" makes it unskippable), if ("" removes it). A new instruction replaces the whole text, so keep its references to rules)
+{"op":"change_step","step":"build \\"write tests\\"","gate":"drillmaster"}   (any of name, instruction, notes, gate, report, skippable ("no" makes it unskippable), if ("" removes it). A new instruction replaces the whole text, so keep its references to rules)
 A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false; never is always false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
 A step's instruction can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo {{step build \\"write tests\\"}}." or "If the fix changes the API, redo {{stage build}}." Agent then gets the work_item_redo call with the step, and Drillmaster's gate rejects a hand-in when the text required a redo that was not done.
@@ -8577,8 +8651,10 @@ A step's instruction can require a redo of earlier steps, in plain words: "If Ow
 {"op":"add_policy","name":"pr","rules":[{"name":"says what changes","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
 {"op":"change_policy","policy":"pr","name":"pull request"}   (a new name; the references follow it)
 {"op":"add_rule","policy":"pr","rule":{"name":"naming","rule":"...","verified_by":"..."}}
-{"op":"change_rule","rule":"pr naming","text":"...","verified_by":"..."}   (any of name, text, verified_by)
+{"op":"change_rule","rule":"pr naming","text":"...","verified_by":"..."}   (any of name, text, verified_by, notes)
 {"op":"remove_rule","rule":"pr naming"}
+A step and a rule can have notes, at most ${MAX_NOTES_LENGTH} characters: how it is written, and why, for those who write the workflow. Agent does not get them with the step's work, and no gate judges by them. "" removes them.
+{"op":"release_sentence","at":"build \\"write tests\\"","sentence":"<a sentence in kept>"}   (kept of a step or rule has the sentences Owner keeps, by overruling an error. This takes one back: the next review judges it again)
 {"op":"add_label","label":{"name":"bug","description":"<when the label is true>"}}   (Agent reports every label, true or false, with the call that moves the work item, and Drillmaster checks it)
 {"op":"change_label","label":"bug","description":"..."}   (any of name, description; a new name is written into every if that names the label)
 {"op":"remove_label","label":"bug"}   (refused while an if names it)
@@ -8599,20 +8675,27 @@ function retrospectiveDue(state, events) {
   const sinceLast = deliveredSinceLastRetro(state, events).length;
   return sinceLast >= BASELINE_WINDOW ? `${sinceLast} work items were delivered since the last retrospective` : null;
 }
-function buildStageReviewPrompt(state, events, staged, after, tools) {
+function buildStageReviewPrompt(state, events, staged, after, tools, toJudge) {
   const workflow = state.workflow;
   const scoreboard = scoreboardOf(events, workflow.version);
   const openItems = Object.values(state.workItems).filter((item) => item.status === "active");
   return [
-    "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version.",
-    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate whose instruction doesn't refer to the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
-    "A policy says what must be true, and the steps give the order of work. When a rule that these changes add or change contains a process (an order of work, or what to do at some step), say which rule, and what to move to a step.",
-    "A gate checks the rules that its step's instruction refers to, as {{rule <policy> <rule>}} or {{policy <policy>}}.",
+    "You are Drillmaster. Agent hands in the workflow changes below for Owner's approval.",
+    "",
+    PROCESS_AND_POLICY,
+    "",
+    "Judge the instructions and rules that the changes add or change, each as a whole.",
+    // Without this line the reviewer let "Write the script with a dry-run mode" through (round 39, V3).
+    "An instruction names only the work. What the result must have or be is policy, also inside the same sentence.",
+    "Skip the sentences that Owner has decided to keep.",
     "",
     "The staged changes, in order:",
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"}
    ${JSON.stringify(change.ops)}`),
     ...staged.note ? ["", `Owner's note on the version: what Owner expects from it, or what to watch: ${staged.note}`] : [],
+    "",
+    "The steps and rules to judge, each with its whole text; `kept` has the sentences Owner keeps:",
+    ...toJudge.length ? toJudge.map(({ ref, text, part }) => `- ${JSON.stringify({ at: ref, text: showText(after, text), ...part.kept ? { kept: part.kept.map((sentence) => showText(after, sentence)) } : {} })}`) : ["- none"],
     "",
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, " ")}`),
@@ -8630,13 +8713,8 @@ function buildStageReviewPrompt(state, events, staged, after, tools) {
     ...scoreboard ? scoreboardLines(scoreboard) : ["- no scoreboard"],
     "",
     "Answer with JSON only:",
-    '{"review":"<what you see wrong or missing; "Nothing to add." if nothing>"}'
+    '{"errors":[{"at":"<the step or rule>","quote":"<the sentence, word for word>","why":"...","fix":"<a text that puts it right>"}],"warnings":[{"at":"<the step or rule>","why":"..."}],"review":"<a short summary>"}'
   ].join("\n");
-}
-function readStageReviewAnswer(answer) {
-  const reviewAnswer = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
-  if (!reviewAnswer || typeof reviewAnswer.review !== "string") throw new InvalidAnswer(`Drillmaster's review has no review: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`);
-  return { review: reviewAnswer.review.trim() || "Nothing to add." };
 }
 function buildMeasuresPrompt(item, workflow, events) {
   const startRecords = new Set(labelRecordsOf(events, item.work_item_id).filter((record2) => !record2.work_item_id));
@@ -8710,13 +8788,13 @@ function partsOf(workflow) {
     const { steps, n: _n, ...rest } = stage;
     parts.set(stage.guid, canonicalJson(rest));
     for (const step of steps) {
-      const { n: _stepN, ...stepRest } = step;
+      const { n: _stepN, kept: _kept, ...stepRest } = step;
       parts.set(step.guid, canonicalJson(stepRest));
     }
   }
   for (const policy of workflow.policies) {
     parts.set(policy.guid, canonicalJson({ policy: policy.name }));
-    for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.guid, ...rule }));
+    for (const { kept: _kept, ...rule } of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.guid, ...rule }));
   }
   for (const label of workflow.labels) parts.set(label.guid, canonicalJson(label));
   for (const capture of workflow.tool_captures) parts.set(capture.guid, canonicalJson(capture));
@@ -8737,7 +8815,47 @@ function effectOf(before, after, ops) {
   });
   return { touched, steps, rules: rules.sort(), level: levelOfChange(before, after, ops) };
 }
-function applyStagedChanges(base, changes) {
+var keptInStaged = (state) => state.stageOverrules.filter((overrule) => overrule.began === state.staged?.began).flatMap(({ part_guid, sentences }) => sentences.map((sentence) => ({ part_guid, sentence })));
+function withKept(workflow, kept) {
+  if (!kept.length) return workflow;
+  const after = structuredClone(workflow);
+  for (const { part, text } of judgedParts(after)) {
+    const here = kept.filter((one) => one.part_guid === part.guid).map((one) => one.sentence);
+    if (here.length) setKept(part, stillKept(text, [...part.kept ?? [], ...here]));
+  }
+  return after;
+}
+function ownerKeeps(state, after) {
+  const kept = keptInStaged(state);
+  return judgedParts(after).flatMap(({ part, ref, text }) => stillKept(text, kept.filter((one) => one.part_guid === part.guid).map((one) => one.sentence)).map((sentence) => ({ at: ref, sentence: showText(after, sentence) })));
+}
+function ownerKeepsNow(state) {
+  if (!state.staged || !state.workflow || !keptInStaged(state).length) return [];
+  try {
+    return ownerKeeps(state, applyStagedChanges(findVersion(state, state.staged.base_version) ?? state.workflow, state.staged.changes).workflow);
+  } catch {
+    return [];
+  }
+}
+function checkReleases(base, changes, n) {
+  const releases = parseOps(changes[n - 1].ops).flatMap((op) => op.op === "release_sentence" ? [op] : []);
+  if (!releases.length) return;
+  const versions = [applyStagedChanges(base, changes.slice(0, n - 1)).workflow, applyStagedChanges(base, changes.slice(0, n)).workflow];
+  for (const { at, sentence } of releases) {
+    const named = versions.map((workflow) => {
+      try {
+        return { workflow, guid: requireJudgedPart(workflow, at).part.guid };
+      } catch {
+        return void 0;
+      }
+    }).find((found) => found !== void 0);
+    const kept = judgedParts(base).find(({ part }) => part.guid === named?.guid)?.part.kept ?? [];
+    if (!named || !kept.some((one) => comparable(one) === comparable(storeText(named.workflow, sentence)))) {
+      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${at}, so there is none to release: "${sentence}".`);
+    }
+  }
+}
+function applyStagedChanges(base, changes, kept = []) {
   let workflow = base;
   const effects = [];
   const allOps = [];
@@ -8755,7 +8873,7 @@ function applyStagedChanges(base, changes) {
     allOps.push(...ops);
   }
   const level = levelOfChange(base, workflow, allOps);
-  return { workflow: { ...workflow, version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects };
+  return { workflow: { ...withKept(workflow, kept), version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects };
 }
 var DECIDING_FIELDS = ["gate", "if", "skippable"];
 function lossesOf(before, after) {
@@ -8810,8 +8928,9 @@ function stagedAskEffect(state) {
   const edit = ask.staging;
   const asked = edit.action === "add" ? [...changes, { change: edit.change ?? "", purpose: edit.purpose ?? "", ops: edit.ops ?? [], added_by: ask.event }] : edit.action === "remove" ? changes.filter((_change, index) => index !== (edit.n ?? 0) - 1) : changes.map((change, index) => index === (edit.n ?? 0) - 1 ? { ...change, ...edit.ops ? { ops: edit.ops } : {} } : change);
   try {
-    const before = changes.length ? applyStagedChanges(base, changes).workflow : base;
-    const after = applyStagedChanges(base, asked).workflow;
+    const kept = keptInStaged(state);
+    const before = changes.length ? applyStagedChanges(base, changes, kept).workflow : base;
+    const after = applyStagedChanges(base, asked, kept).workflow;
     const gates = gateChanges(before, after).map((change) => change.line);
     const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.kind !== "step" && edited.name ? ` "${edited.name}"` : ""}${edited.was ? ` (was ${edited.was})` : ""}`);
     return edits.length || gates.length ? [...edits, ...gates] : ["changes no stage, step or rule (only the objective, labels or captures, or the words about it)"];
@@ -8826,13 +8945,13 @@ function placedParts(workflow) {
     const { steps, n: _n, ...rest } = stage;
     parts.set(stage.guid, { ...rest, after: workflow.stages[stageIndex - 1]?.guid ?? null });
     steps.forEach((step, stepIndex) => {
-      const { n: _stepN, ...stepRest } = step;
+      const { n: _stepN, kept: _kept, ...stepRest } = step;
       parts.set(step.guid, { ...stepRest, rules: rules.get(step.guid), in: stage.guid, after: steps[stepIndex - 1]?.guid ?? null });
     });
   });
   for (const policy of workflow.policies) {
     parts.set(policy.guid, { name: policy.name });
-    for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.guid, ...rule });
+    for (const { kept: _kept, ...rule } of policy.rules) parts.set(rule.guid, { policy: policy.guid, ...rule });
   }
   for (const label of workflow.labels) parts.set(label.guid, { ...label });
   for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture });
@@ -8897,7 +9016,7 @@ function handInVersion(state) {
   const base = findVersion(state, staged.base_version) ?? state.workflow;
   if (!base) return void 0;
   try {
-    return applyStagedChanges(base, staged.changes).workflow.version;
+    return applyStagedChanges(base, staged.changes, keptInStaged(state)).workflow.version;
   } catch {
     return void 0;
   }
@@ -9073,6 +9192,7 @@ function stepSkipQuestion(state, item) {
   };
 }
 function stagedChangeQuestion(state) {
+  if (openErrors(state).length) return void 0;
   const handIn = state.staged?.hand_in;
   if (!state.staged || !handIn || handIn.decided) return void 0;
   const version = handInVersion(state);
@@ -9082,7 +9202,7 @@ function stagedChangeQuestion(state) {
     hand_in: handIn.n,
     question: `Hand-in ${handIn.n} of the staged change${version ? `, which makes workflow ${version}` : ""}: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? "" : "s"} to the workflow, applied together as one version. Does Owner approve ${handInName(state)}? Owner's yes counts only when it names ${names}; a no or a change request sends it back.`,
     header: version ? `Workflow ${version}` : `Hand-in ${handIn.n}`,
-    decides_on: stagedPreview(state.staged, handIn, version)
+    decides_on: stagedPreview(state.staged, handIn, version, ownerKeepsNow(state))
   };
 }
 function stagedDropQuestion(state) {
@@ -9095,6 +9215,19 @@ function stagedDropQuestion(state) {
     decides_on: stagedPreview(state.staged, null)
   };
 }
+function overruleQuestions(state) {
+  const refusal = standingRefusal(state);
+  if (!refusal) return [];
+  return openErrors(state).map((error) => ({
+    kind: "staged_overrule",
+    refusal: refusal.event,
+    error: error.n,
+    question: `Did Owner overrule error ${error.n} of Drillmaster's review, so this sentence stays as it is? Accepted when Owner said that the sentence stays, is no error, or is overruled ("overrule all" counts for each error). A bare yes counts only as the answer to Agent's question whether to keep this sentence. A wish to fix or change the sentence is rejected. Never weigh whether Owner is right.`,
+    header: `Error ${error.n}`,
+    decides_on: [`Error ${error.n} of ${refusal.errors.length}, ${errorName(error)}, in ${error.at}: "${error.text}"`, `Why: ${error.why}`, ...error.fix ? [`Drillmaster's fix: ${error.fix}`] : []].join("\n")
+  }));
+}
+var errorName = (error) => error.kind === "step" ? "policy in process" : "process in policy";
 function itemAbandonQuestion(state, args) {
   const item = state.workItems[args.work_item_id];
   if (!item || item.status !== "active") return void 0;
@@ -9143,13 +9276,15 @@ function itemGotoQuestion(state, args) {
     ].join("\n")
   };
 }
-function stagedPreview(staged, handIn, version) {
+function stagedPreview(staged, handIn, version, keeps = []) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ""}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || "no purpose given"}`),
     ...staged.note ? ["", "## Your note", staged.note] : [],
     // Owner sees the redo advice before Owner approves (round 33, D7).
     ...staged.advice ? ["", "## Redo advice for open work items", staged.advice] : [],
+    // What Owner overruled is part of what Owner approves (round 39, D12).
+    ...keeps.length ? ["", "## Owner keeps", ...keeps.map(({ at, sentence }) => `- ${at}: "${sentence}"`)] : [],
     ...handIn ? ["", "## Drillmaster's review", handIn.review || "Nothing to add."] : []
   ].join("\n");
 }
@@ -9275,6 +9410,15 @@ function decideOwnerQuestion(state, question, chat) {
         lines: [`Owner had work item ${item.issue} go ${question.goto.direction} to step ${to}${inChat(chat)}.`]
       };
     }
+    case "staged_overrule": {
+      const error = standingRefusal(state)?.errors.find((candidate) => candidate.n === question.error);
+      if (!error) return { events: [], lines: [] };
+      if (!accepted) return { events: [], lines: [`Owner did not overrule error ${error.n}, in ${error.at}: "${quote(chat.quote)}".`] };
+      return {
+        events: [{ type: "stage_overruled", refusal: question.refusal, error: error.n, began: state.staged.began, part_guid: error.part_guid, part: error.at, text: error.text, sentences: error.sentences, quote: chat.quote, owner_words: chat.owner_words }],
+        lines: [`Owner keeps "${error.text}" in ${error.at}${inChat(chat)}.`]
+      };
+    }
     case "staged_drop":
       return accepted ? { events: [{ type: "stage_dropped", base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] } : { events: [], lines: [] };
     case "staged_edit": {
@@ -9338,6 +9482,7 @@ function wordsWindowOf(state, question) {
   if (question.kind === "item_goto") return { since: "event", event: question.since, item: question.work_item_id };
   if (question.kind === "staged_change") return { since: "event", event: state.staged.hand_in.event };
   if (question.kind === "staged_drop") return { since: "event", event: question.edit };
+  if (question.kind === "staged_overrule") return { since: "event", event: question.refusal };
   if (question.kind === "staged_edit") return { since: "event", event: state.stagingWordsSince, used: state.stagingWordsUsed };
   if (question.stage === null || question.step === null) return { since: "start", work_item_id: question.work_item_id };
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]);
@@ -9367,7 +9512,8 @@ function processOf(workflow, stage, step) {
     skippable: step.skippable ?? null,
     when: conditionTextInWords(step.if),
     labels: [...new Set([stage.if, step.if].flatMap((condition) => condition ? labelsOf(parseCondition(condition)) : []))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? "" })),
-    rules: rulesOfStep(workflow, step)
+    rules: rulesForWriters(workflow, step),
+    ...forWritersOf(step)
   };
 }
 var capturesOf = (workflow) => workflow.tool_captures.map(({ name, command, keep }) => ({ name, command, keep }));
@@ -9389,6 +9535,7 @@ function policiesOf(workflow) {
       ref: ruleName(policy, rule),
       rule: rule.rule,
       verified_by: rule.verified_by,
+      ...forWritersOf(rule),
       steps: steps.filter((step) => step.rules.has(rule.guid)).map((step) => step.entry)
     }))
   })).filter((policy) => policy.rules.length);
@@ -9474,11 +9621,11 @@ function stagedViews(state) {
   let applied;
   let problem = null;
   try {
-    applied = applyStagedChanges(base, staged.changes);
+    applied = applyStagedChanges(base, staged.changes, keptInStaged(state));
   } catch (error) {
     problem = error.message;
   }
-  const handIn = staged.hand_in;
+  const handIn = openErrors(state).length ? null : staged.hand_in;
   const waiting = pendingOwnerQuestions(state).some((question) => question.kind === "staged_change");
   return {
     staged: {
@@ -10115,6 +10262,7 @@ function partsOf2(workflow) {
     policy: `policy ${writeNames(policy.name)}`,
     rule: rule.rule,
     verified_by: rule.verified_by,
+    ...forWritersOf(rule),
     checked_by: checkedBy(rule.guid)
   });
   const stepPart = (stage, step) => ({
@@ -10128,7 +10276,8 @@ function partsOf2(workflow) {
     ...step.if ? { if: step.if } : {},
     report: step.report,
     rules: rulesOfStep(workflow, step).map((rule) => ({ ref: `rule ${rule.ref}`, rule: rule.rule, verified_by: rule.verified_by })),
-    labels: labelRefsOf(step.if)
+    labels: labelRefsOf(step.if),
+    ...forWritersOf(step)
   });
   const stagePart = (stage) => ({
     kind: "stage",
@@ -10157,11 +10306,11 @@ function partsOf2(workflow) {
   const all = [
     ...workflow.stages.flatMap((stage) => [
       { kind: "stage", guid: stage.guid, texts: [stage.name, stage.purpose], part: stagePart(stage) },
-      ...stage.steps.map((step) => ({ kind: "step", guid: step.guid, texts: [step.name, step.instruction, ...step.report, step.gate], part: stepPart(stage, step) }))
+      ...stage.steps.map((step) => ({ kind: "step", guid: step.guid, texts: [step.name, step.instruction, ...step.report, step.gate, step.notes ?? ""], part: stepPart(stage, step) }))
     ]),
     ...workflow.policies.flatMap((policy) => [
       { kind: "policy", guid: policy.guid, texts: [], part: policyPart(policy) },
-      ...policy.rules.map((rule) => ({ kind: "rule", guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.name, policy.name], part: rulePart(policy, rule) }))
+      ...policy.rules.map((rule) => ({ kind: "rule", guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.name, policy.name, rule.notes ?? ""], part: rulePart(policy, rule) }))
     ]),
     ...workflow.labels.map((label) => ({ kind: "label", guid: label.guid, texts: [label.name, label.description], part: labelPart(label) })),
     ...workflow.tool_captures.map((capture) => ({ kind: "capture", guid: capture.guid, texts: [capture.name, capture.command, capture.keep], part: capturePart(capture) }))
@@ -10238,7 +10387,7 @@ function drillmasterPageView(events, toolNames, at) {
 
 // src/core/records.ts
 var ITEM_KINDS = ["item_started", "item_resumed", "item_edited", "item_updated", "item_update_told", "redo_queued", "goto", "item_stopped", "item_abandoned", "item_delivered"];
-var STAGING_KINDS = ["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised", "stage_asked", "stage_ask_answered"];
+var STAGING_KINDS = ["change_staged", "stage_rebased", "stage_handed_in", "stage_decided", "stage_dropped", "stage_noted", "stage_advised", "stage_asked", "stage_ask_answered", "stage_hand_in_refused", "stage_overruled"];
 var RECORD_KINDS = [
   ...ITEM_KINDS,
   "take_up_refused",
@@ -10380,6 +10529,8 @@ var EVENT_TYPES_OF_KIND = {
   stage_advised: ["stage_advised"],
   stage_asked: ["stage_asked"],
   stage_ask_answered: ["stage_ask_answered"],
+  stage_hand_in_refused: ["stage_hand_in_refused"],
+  stage_overruled: ["stage_overruled"],
   session: ["session_registered", "session_bound"],
   deprecated: ["deprecated"]
 };
@@ -10599,7 +10750,8 @@ function project(event) {
             note: event.staged?.note ?? null,
             ...event.staged?.advice ? { redo_advice: event.staged.advice } : {},
             staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
-            ...event.staged ? { hand_in: event.staged.hand_in } : {}
+            ...event.staged ? { hand_in: event.staged.hand_in } : {},
+            ...event.staged?.kept?.length ? { owner_keeps: event.staged.kept } : {}
           },
           { version: event.workflow.version }
         )
@@ -10632,6 +10784,10 @@ function project(event) {
       return [head("stage_asked", { ask: event.ask, edit: { action: event.staging.action, ...event.staging.n !== void 0 ? { n: event.staging.n } : {}, ...event.staging.change !== void 0 ? { change: event.staging.change } : {}, ...event.staging.purpose !== void 0 ? { purpose: event.staging.purpose } : {} }, on_version: event.on_version })];
     case "stage_ask_answered":
       return [head("stage_ask_answered", { ask: event.ask, quote: event.quote })];
+    case "stage_hand_in_refused":
+      return [head("stage_hand_in_refused", { errors: event.errors.map(({ n, at, text, why, fix }) => ({ n, at, text, why, fix })), review: event.review })];
+    case "stage_overruled":
+      return [head("stage_overruled", { refusal: event.refusal, error: event.error, at: event.part, text: event.text, quote: event.quote })];
     case "session_registered":
       return [head("session", { what: "registered", source: event.source })];
     case "session_bound":
@@ -12076,7 +12232,8 @@ function stagingLine(state) {
   const count2 = `${staged.changes.length} change${staged.changes.length === 1 ? "" : "s"}`;
   const handIn = staged.hand_in;
   const named = handIn ? handInName(state) : "";
-  const stands = !handIn ? "not handed in yet: when Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner" : handIn.decided === "approved" ? `Owner approved ${named}: apply it (/drillmaster:commit-workflow-changes does)` : handIn.decided === "declined" ? `Owner sent ${named} back: stage what Owner asks (/drillmaster:stage-workflow-change)` : `${named} waits for Owner (/drillmaster:commit-workflow-changes asks)`;
+  const errors = openErrors(state).length;
+  const stands = errors ? `Drillmaster refused its hand-in for ${errors} error${errors === 1 ? "" : "s"}: workflow_stage show gives them, and Owner has each fixed or overrules it` : !handIn ? "not handed in yet: when Owner is happy with it, /drillmaster:commit-workflow-changes hands it in and asks Owner" : handIn.decided === "approved" ? `Owner approved ${named}: apply it (/drillmaster:commit-workflow-changes does)` : handIn.decided === "declined" ? `Owner sent ${named} back: stage what Owner asks (/drillmaster:stage-workflow-change)` : `${named} waits for Owner (/drillmaster:commit-workflow-changes asks)`;
   const moved = staged.base_version !== state.workflow?.version ? ` The workflow changed under it (${staged.base_version} to ${state.workflow?.version}): rebase it.` : "";
   return `A staged change of ${count2} to workflow ${staged.base_version} is open, ${stands}. workflow_stage show shows it; Owner sees the workflow after it on the viewer's process page.${moved}`;
 }
@@ -12401,7 +12558,7 @@ function plainNumbers(tokens) {
   }
   return items.length ? { only: words2.every((token) => /^(and|to|through)$/i.test(token.text)), items } : void 0;
 }
-function sentencesOf(text) {
+function sentencesOf2(text) {
   const starts = [];
   let lineAt = 0;
   for (const line of text.split("\n")) {
@@ -12429,7 +12586,7 @@ function numberMentions(line, before) {
   for (const span of spansOf(line)) {
     const asks = span.question ?? before.map((said) => said.words).join("\n");
     for (const own of span.own) {
-      for (const sentence of sentencesOf(line.words.slice(own.at, own.end))) {
+      for (const sentence of sentencesOf2(line.words.slice(own.at, own.end))) {
         const tokens = tokensOf(sentence.text);
         if (EXCLUDES.test(sentence.text)) {
           if (sentence.marker !== void 0) excluded.push({ from: sentence.marker, to: sentence.marker });
@@ -12495,12 +12652,66 @@ function namesInPlace(line, used, place) {
   return isFirst && own.trim() !== "" && answer.question_at !== void 0 && namesSomething(within(answer.question_at));
 }
 
+// src/core/handInCheck.ts
+var MAX_ANSWER_IN_ERROR2 = 300;
+function readStageReviewAnswer(answer) {
+  const reviewAnswer = typeof answer === "string" ? extractFirstJsonObject(answer) : answer;
+  const unreadable = (what) => new InvalidAnswer(`${what}: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR2)}`);
+  if (!reviewAnswer || typeof reviewAnswer.review !== "string") throw unreadable("Drillmaster's review has no review");
+  const listOf = (name) => {
+    const list = reviewAnswer[name] ?? [];
+    if (!Array.isArray(list)) throw unreadable(`Drillmaster's review has ${name} that are no list`);
+    return list.map((entry) => entry && typeof entry === "object" ? entry : { why: entry });
+  };
+  const text = (value) => typeof value === "string" ? value.trim() : "";
+  return {
+    errors: listOf("errors").map((error) => ({ at: text(error.at), quote: text(error.quote), why: text(error.why), fix: text(error.fix) })),
+    warnings: listOf("warnings").flatMap((warning) => text(warning.why) ? [{ at: text(warning.at), why: text(warning.why) }] : []),
+    review: reviewAnswer.review.trim() || "Nothing to add."
+  };
+}
+function partsToJudge(before, after) {
+  const written = (workflow) => new Map(
+    judgedParts(workflow).map(({ part, kind }) => {
+      const { notes: _notes, kept: _kept, ...judged } = part;
+      const { n: _n, ...rest } = judged;
+      return [part.guid, canonicalJson(kind === "step" ? withLabelsByGuid(workflow, rest) : rest)];
+    })
+  );
+  const [was, is] = [written(before), written(after)];
+  return judgedParts(after).filter(({ part }) => was.get(part.guid) !== is.get(part.guid));
+}
+function checkReview(before, after, review) {
+  const shown = new Map(judgedParts(readable(after)).map(({ part, text }) => [part.guid, text]));
+  const parts = judgedParts(after);
+  const judged = new Set(partsToJudge(before, after).map(({ part }) => part.guid));
+  const errors = [];
+  const warnings = review.warnings.map(({ at, why }) => at ? `${at}: ${why}` : why);
+  for (const { at, quote: quote2, why, fix } of review.errors) {
+    const named = partGuidsNamed(after, at);
+    const found = parts.filter(({ part }) => named.includes(part.guid)).map((candidate) => ({ ...candidate, touched: sentencesTouched(shown.get(candidate.part.guid), quote2) })).find(({ touched }) => touched.length);
+    if (!found) {
+      warnings.push(`Could not place an error${at ? ` at ${at}` : ""}${quote2 ? `, on "${quote2}"` : ""}: ${why || "no reason given"}`);
+      continue;
+    }
+    if (!judged.has(found.part.guid)) continue;
+    const stored = sentencesOf(found.text);
+    const sentences = found.touched.map((index) => stored[index]);
+    const kept = new Set((found.part.kept ?? []).map(comparable));
+    if (sentences.every((sentence) => kept.has(comparable(sentence)))) continue;
+    if (errors.some((error) => error.part_guid === found.part.guid && error.sentences.join("\n") === sentences.join("\n"))) continue;
+    errors.push({ n: errors.length + 1, part_guid: found.part.guid, kind: found.kind, at: found.ref, sentences, text: found.touched.map((index) => sentencesOf(shown.get(found.part.guid))[index]).join(" "), why, fix });
+  }
+  return { errors, warnings };
+}
+var reviewText = (warnings, review) => warnings.length ? ["Warnings:", ...warnings.map((warning) => `- ${warning}`), "", review].join("\n") : review;
+
 // src/core/stagedAnswers.ts
 function appliedOf(state) {
   if (!state.staged || !state.workflow) return void 0;
   const base = findVersion(state, state.staged.base_version) ?? state.workflow;
   try {
-    const applied = applyStagedChanges(base, state.staged.changes);
+    const applied = applyStagedChanges(base, state.staged.changes, keptInStaged(state));
     return { ...applied, losses: lossesOf(base, applied.workflow) };
   } catch (error) {
     return { error: error.message };
@@ -12575,6 +12786,42 @@ function stagedShortAnswer(before, events, state, head, notes = []) {
     ...note ? { note } : {}
   };
 }
+var HOW_TO_OVERRULE = `Show Owner each error with its sentence, why and the fix, and ask whether to fix it or keep the sentence. A fix is an edit (patch), with Owner's yes. Owner overrules in Owner's own words ("keep that sentence", "overrule error 2"); your next workflow_stage call reads them. The warnings only inform Owner: ask nothing about them.`;
+function refusedOf(state) {
+  const refusal = standingRefusal(state);
+  const open2 = openErrors(state);
+  if (!refusal || !open2.length) return {};
+  const questions = overruleQuestions(state);
+  return {
+    refused: {
+      errors: open2.map(({ n, kind, at, text, why, fix }) => {
+        const question = questions.find((candidate) => candidate.kind === "staged_overrule" && candidate.error === n);
+        return { n, error: errorName({ kind }), at, sentence: text, why, ...fix ? { fix } : {}, ...question ? whyStillWaiting(state, question) : {} };
+      }),
+      review: refusal.review,
+      note: `Drillmaster refused the hand-in. ${HOW_TO_OVERRULE}`
+    }
+  };
+}
+function refusalText(state) {
+  const { refused } = refusedOf(state);
+  if (!refused) return void 0;
+  const { errors, review } = refused;
+  return [
+    `Not handed in: Drillmaster found ${errors.length === 1 ? "an error" : `${errors.length} errors`}.`,
+    ...errors.flatMap((error) => [
+      `${error.n}. ${error.error[0].toUpperCase()}${error.error.slice(1)}, in ${error.at}: "${error.sentence}"`,
+      `   Why: ${error.why || "no reason given"}`,
+      ...error.fix ? [`   Fix: ${error.fix}`] : [],
+      ..."still_waiting_because" in error ? [`   Not overruled yet: ${error.still_waiting_because}`] : []
+    ]),
+    "",
+    "Drillmaster's review:",
+    review,
+    "",
+    HOW_TO_OVERRULE
+  ].join("\n");
+}
 var HOW_TO_READ_MORE = 'show {n} gives one change with its operations. workflow_find and workflow_get with version "staged" give the workflow as the staged changes leave it.';
 function waitingQuestion(state, detail) {
   const ask = state.stageAsk;
@@ -12610,11 +12857,15 @@ function stagedList(state, question) {
   }
   const applied = appliedOf(state);
   const version = handInVersion(state);
+  const refused = refusedOf(state);
+  const keeps = applied && "workflow" in applied ? ownerKeeps(state, applied.workflow) : [];
   const waiting = pendingOwnerQuestions(state).filter((pending) => pending.kind === "staged_change");
   return {
     ...droppedInUpgrade(state),
-    hand_in: staged.hand_in ? { n: staged.hand_in.n, ...version ? { version } : {}, review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
+    hand_in: staged.hand_in && !refused.refused ? { n: staged.hand_in.n, ...version ? { version } : {}, review: staged.hand_in.review, decided: staged.hand_in.decided } : null,
+    ...refused,
     ...listIfAny("warnings", warningsOf(lossesIn(applied))),
+    ...listIfAny("owner_keeps", keeps),
     changes: staged.changes.map((change, index) => rowOf(change, index, applied)),
     staged_on: staged.base_version,
     ...applied && "workflow" in applied ? { after_version: applied.workflow.version, level: applied.level } : {},
@@ -13726,12 +13977,13 @@ var TOOLS = [
     description: [
       'Only for changes to the Drillmaster workflow (its stages, steps, gates, policies, rules, labels). When Owner says "stage" about files, code or a commit, Owner means git: use git, not this tool. When it is unclear which Owner means, ask.',
       "The staged change: the changes to the Drillmaster workflow that Owner asked for or said yes to, staged one by one in a dialogue at any time (/drillmaster:stage-workflow-change), then handed in, approved by Owner and applied together as one workflow version (/drillmaster:commit-workflow-changes). Each version keeps a scoreboard of how work went on it. It is apart from any retrospective: a retrospective's proposals are only what Owner may ask for. One staged change per project, kept between sessions and machines; Owner sees the Drillmaster workflow after it, marked, on the viewer's process page.",
+      WRITING_RULES,
       "- add {change, purpose, ops}: stage one change to the Drillmaster workflow, in Owner's words where you can: a one-line change, its purpose (the impediment it removes or the better way it delivers), and its workflow operations. Once the version applies, each open work item moves to it at once, on its step.",
       `  A change to the Drillmaster workflow is staged only on Owner's own words: Drillmaster reads whether Owner asked for this change, or said yes when you asked ("Do you want to change the Drillmaster workflow: <change>?"). A yes stages one change; a line of Owner's that names several changes, in words or by number ("changes 3, 4 and 5", "3 to 5"), stages one edit of each. Without that, add, patch and remove are refused, and the edit waits as your question: ask it, and Owner's yes stages it at your next workflow_stage call (any action); Owner's no ends it. Never stage a change to the Drillmaster workflow you thought of yourself before Owner said yes to it. Operations over 10000 characters are refused: split the change.`,
       "- patch {n, patch: {change?, purpose?, ops?}}: change staged change n of the Drillmaster workflow: only what patch gives changes, and the other changes stay exactly as they are. remove {n}: take staged change n out. Each needs Owner's words, as add does.",
       "  Each change's operations see the workflow as the changes before it leave it. A reference that does not resolve yet can be staged; before_hand_in in the answer lists what to mend before the hand-in. warnings in the answer names what this call takes from the checks: a gate that no longer checks a rule, another gate, if or skippable, a step taken out. When Owner did not ask for it, tell Owner. An edit that makes a later change point at another stage, step or rule than before, or changes which rules its steps check, is refused, naming the changes to fix.",
       `- show {n?}: the staged change to the Drillmaster workflow: each change with its line, purpose and level, the warnings, the hand-in, where Owner's approval stands, and your question that waits for Owner. With n: that one change with its operations; read it before you patch, rebase or explain a change you did not write in this session. It reads Owner's words on them first. workflow_find and workflow_get with version "staged" give the texts as the staged changes leave them.`,
-      `- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it (what it sees wrong or missing). Show Owner the changes, each warning, the note and the review. Owner approves it in Owner's own words by naming the version it makes ("approve workflow 0.4.0") or its number ("yes to hand-in 3"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.`,
+      `- hand_in: when Owner is happy with it, hand it to Owner as hand-in N, which makes workflow x.y.z (as /drillmaster:commit-workflow-changes does). Drillmaster reviews it. An error refuses it: show Owner each error with why and the fix, and Owner has it fixed (an edit) or keeps the sentence, in Owner's own words, which your next call reads. Show Owner the changes, each warning, the note and the review; ask nothing about the warnings. Owner approves it in Owner's own words by naming the version it makes ("approve workflow 0.4.0") or its number ("yes to hand-in 3"); a no or a change request sends it back. Any edit after it withdraws it. Refused while Owner's approval of the last hand-in waits to be applied.`,
       "- rebase {changes?: [{n, ops}]}: when the Drillmaster workflow changed under the staged change (another machine applied a version first), give the operations of every change whose references moved. A rebase only moves references: each change must do on the new workflow exactly what it did before, or the rebase is refused; then take that change out and add it again, each with Owner's yes.",
       "- apply: applies the hand-in Owner approved as one workflow version (the version it names), with its note and redo advice. Each open work item moves to it at once; the answer gives the upgrade notice (upgrade_notice) for the work item of this session.",
       `- note {text}: the version's note: what Owner expects from it, or what to watch, in Owner's words. Set it only when Owner gives one; "" removes it. It withdraws a hand-in, as an edit does.`,
@@ -15773,7 +16025,31 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     });
     return { ...await this.readRetrospective(projectDir, retroId), note: "Recorded. It shows on the viewer's retrospectives tab, and workflow_retrospective({retro_id}) reads it later." };
   }
+  /**
+   * What Owner said on the errors of a refused hand-in is read first, whatever Agent calls (round 39,
+   * D13): the call itself can end the refusal, as the fix of one error does.
+   */
   async stage(projectDir, args) {
+    const overruled = await this.readOverrules(projectDir, args.action === "show");
+    try {
+      const result = await this.stageOnWords(projectDir, args);
+      return {
+        ...overruled.error ? { owner_words_unread: overruled.error } : {},
+        ...result,
+        ...overruled.lines.length ? { decided_in_chat: [...overruled.lines, ...result.decided_in_chat ?? []] } : {}
+      };
+    } catch (error) {
+      if (overruled.lines.length && error instanceof UserError) throw new UserError(`${overruled.lines.join(" ")} ${error.message}`, error.status);
+      throw error;
+    }
+  }
+  /** Reads whether Owner overruled an error of the refused hand-in. A failed reading stops every call but `show`, which ends no refusal. */
+  async readOverrules(projectDir, isShow) {
+    const read = await this.readOwnerWords(projectDir, (question) => question.kind === "staged_overrule", overruleQuestions);
+    if (read.error && !isShow) throw new UserError(`Drillmaster could not read whether Owner overruled an error of the refused hand-in, so nothing is done: ${read.error} Call again.`, 503);
+    return { lines: read.lines, ...read.error ? { error: `Drillmaster could not read Owner's latest words: ${read.error}` } : {} };
+  }
+  async stageOnWords(projectDir, args) {
     if (args.action === "add" || args.action === "patch" || args.action === "remove") return this.editStaged(projectDir, stagedEditOf(args));
     const before = stagedBefore(foldState(await this.events(projectDir)));
     const asked = await this.decideFromOwnerWords(projectDir, (question) => question.kind === "staged_edit");
@@ -15862,6 +16138,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         (change, index) => index === args.n - 1 ? { ...change, ...args.change ? { change: args.change } : {}, ...args.purpose ? { purpose: args.purpose } : {}, ...args.ops ? { ops: args.ops } : {} } : change
       );
       checkEdit(base, changes, after, args.action === "add" ? after.length : args.action === "remove" ? args.n - 1 : args.n);
+      if ("ops" in args && args.ops) checkReleases(base, after, args.action === "add" ? after.length : args.n);
       return { ...stagedBefore(state2), ask: `Do you want to ${stagedEditWords(state2, edit)}?` };
     });
     const editKey = stagedEditKey(edit);
@@ -15918,24 +16195,38 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
     if (!staged || !state.workflow) throw new UserError("Nothing is staged. Stage what Owner agrees first (workflow_stage add).");
     if (staged.base_version !== state.workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${state.workflow.version}). Check each change's references, and rebase first (workflow_stage show says what changed).`, 409);
     if (staged.hand_in?.decided === "approved") throw new UserError(`Owner approved ${handInName(state)}: apply it (workflow_stage apply), as /drillmaster:commit-workflow-changes does. It is not handed in again.`, 409);
-    const after = applyStagedChanges(state.workflow, staged.changes);
+    const base = state.workflow;
+    const after = applyStagedChanges(base, staged.changes, keptInStaged(state));
     const notReady = whyStagedNotReady(state, after.workflow);
     if (notReady) throw new UserError(`Not handed in. ${notReady}`, 409);
-    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [], step_guid: null }).catch((error) => {
+    if (standingRefusal(state)) return this.withProjectLock(projectDir, async (_projectId, project2) => this.storeHandIn(projectDir, project2, state, standingRefusal(state).review));
+    const { answer } = await this.review(this.projectOf(projectDir), { kind: STAGE_REVIEW_KIND, prompt: buildStageReviewPrompt(state, events, staged, after.workflow, TOOLS, partsToJudge(base, after.workflow)), minTimeoutMs: RETROSPECTIVE_TIMEOUT_MS }, { work_item_ids: [], step_guid: null }).catch((error) => {
       throw new UserError(`Drillmaster could not review the staged change: ${error instanceof Error ? error.message : String(error)}`);
     });
     const reviewed = readStageReviewAnswer(answer);
     return this.withProjectLock(projectDir, async (_projectId, project2) => {
+      const { errors, warnings } = checkReview(base, after.workflow, reviewed);
+      const review = reviewText(warnings, reviewed.review);
       const now = foldState(await this.events(projectDir));
-      if (now.latestStagingEvent !== state.latestStagingEvent) throw new UserError("The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.", 409);
-      const handIn = now.handIns + 1;
-      const version = after.workflow.version;
-      await this.appendEvent(project2, { type: "stage_handed_in", base: now.latestStagingEvent, hand_in: handIn, ...reviewed, version, ...now.staged?.advice ? { advice: now.staged.advice } : {} });
-      return {
-        ...stagedList(foldState(await this.events(projectDir)), "line"),
-        note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Read each change that you did not write in this session (workflow_stage show {n}) before you explain it. Show Owner every change, each warning, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`
-      };
+      if (errors.length && now.latestStagingEvent === state.latestStagingEvent && !standingRefusal(now)) {
+        await this.appendEvent(project2, { type: "stage_hand_in_refused", on: now.latestStagingEvent, began: now.staged.began, errors, review });
+      }
+      return this.storeHandIn(projectDir, project2, state, review);
     });
+  }
+  /** Hands the staged change in with this review, in the project's lock; refused while an error stands (round 39, D9). */
+  async storeHandIn(projectDir, project2, reviewedState, review) {
+    const now = foldState(await this.events(projectDir));
+    if (now.latestStagingEvent !== reviewedState.latestStagingEvent || !now.staged || !now.workflow) throw new UserError("The staged change changed while Drillmaster reviewed it. Show it to Owner again (workflow_stage show), and hand it in again.", 409);
+    const refused = refusalText(now);
+    if (refused) throw new UserError(refused, 409);
+    const handIn = now.handIns + 1;
+    const version = applyStagedChanges(findVersion(now, now.staged.base_version) ?? now.workflow, now.staged.changes).workflow.version;
+    await this.appendEvent(project2, { type: "stage_handed_in", base: now.latestStagingEvent, hand_in: handIn, review, version, ...now.staged.advice ? { advice: now.staged.advice } : {} });
+    return {
+      ...stagedList(foldState(await this.events(projectDir)), "line"),
+      note: `Handed in as hand-in ${handIn}, which makes workflow ${version}. Read each change that you did not write in this session (workflow_stage show {n}) before you explain it. Show Owner every change, each warning (for Owner to know: ask nothing about them), what Owner keeps, the note, the redo advice for open work items, and Drillmaster's review, and ask Owner in your own question (nothing filled in): "Approve workflow ${version} (hand-in ${handIn})" or "Send it back". A yes counts only when it names workflow ${version} or hand-in ${handIn}. workflow_stage show or apply reads Owner's answer.`
+    };
   }
   /** The hand-in Owner approved, applied as one workflow version, with its note; no experiment (issue #66). */
   applyStaged(projectDir) {
@@ -15944,6 +16235,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       const state = foldState(events);
       const staged = state.staged;
       if (!staged || !state.workflow) throw new UserError("Nothing is staged.", 409);
+      const refused = refusalText(state);
+      if (refused) throw new UserError(refused, 409);
       const handIn = staged.hand_in;
       if (!handIn) throw new UserError("The staged change is not handed in. /drillmaster:commit-workflow-changes hands it in and asks Owner.", 409);
       if (handIn.decided !== "approved") {
@@ -15955,7 +16248,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
       }
       const workflow = state.workflow;
       if (staged.base_version !== workflow.version) throw new UserError(`The workflow changed under the staged change (${staged.base_version} to ${workflow.version}). Check each change's references, rebase, and hand it in again.`, 409);
-      const after = applyStagedChanges(workflow, staged.changes);
+      const after = applyStagedChanges(workflow, staged.changes, keptInStaged(state));
+      const keeps = ownerKeeps(state, after.workflow);
       const notReady = whyStagedNotReady(state, after.workflow);
       if (notReady) throw new UserError(`Not applied. ${notReady}`, 409);
       const title = stagedTitle(staged.changes);
@@ -15972,7 +16266,8 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
           retro_ids: [],
           changes: staged.changes.map((change) => ({ change: change.change, purpose: change.purpose })),
           ...staged.note ? { note: staged.note } : {},
-          ...staged.advice ? { advice: staged.advice } : {}
+          ...staged.advice ? { advice: staged.advice } : {},
+          ...keeps.length ? { kept: keeps } : {}
         }
       });
       const moved = await this.bringUpToDate(project2);
@@ -15986,6 +16281,7 @@ This session now holds ${heldNameOf(item)}: stop work on it (work_item_stop) bef
         workflow_version: next.version,
         level: after.level,
         changes: staged.changes.map((change) => ({ change: change.change })),
+        ...keeps.length ? { owner_keeps: keeps } : {},
         ...staged.note ? { version_note: staged.note } : {},
         ...staged.advice ? { redo_advice: staged.advice } : {},
         ...moved.length ? { note: `Open work items (${moved.join(", ")}) moved to workflow ${next.version}, each on its step.` } : {},
