@@ -19,7 +19,9 @@ Release 0.37.0, on main (0.36.0).
 - The first version of this plan only made the limit larger. That is not the fix.
 - For the measures the judge needs four things: what Owner said or sent back; what Agent said or asked just before it; the
   step Agent was on, with the list of steps; and the definitions of the measures. It needs no tool calls.
-- A setting says how many characters of each tool call the judge gets as well. The default is none. It is an environment variable for this first round.
+- Two settings, as environment variables for this first round, say whether the judge gets the tool calls too, and how many characters of each. The default is no tool calls.
+- Work items that are already judged are marked as not comparable, not judged again.
+- Owner approved this plan on 27 December 2026.
 - It is judged by stage, one call for each.
 - This is for the measures only. The gate and skip prompts stay as they are.
 
@@ -87,13 +89,15 @@ With tool calls (D13), a call in each stage, 2.5 characters for each token of a 
 
 ### Tool calls, when Owner wants them
 
-- 🟧 **D13. `DRILLMASTER_MEASURES_TOOL_CHARS`** is the number of characters of each tool call that the judge gets.
-  - Not set, `none` or `0`: no tool calls. This is the default. A whole number above 0: each tool call of the item, up to its delivery, with that many first characters of its input, and `...` when it is cut.
-    Anything else counts as `none`. At most 2,000 characters of an input are recorded, so a larger number counts as 2,000.
+- 🟧 **D13. Two settings:**
+  - `DRILLMASTER_MEASURE_USE_TOOL_CALLS`: `true` or `false`, default `false`. It decides: when it is `false`, the number does nothing.
+  - `DRILLMASTER_MEASURE_TOOL_CALL_CHARACTERS`: a whole number from 1, default 200. Each tool call of the item, up to its delivery, is shown with that many first characters of its input, and `...` when it is cut.
+    At most 2,000 characters of an input are recorded, so a larger number counts as 2,000.
+  - Any other value gives the default.
   - A finished call is one line: the id of its event, the step, the tool, its input, and "(failed)" when it failed. `withoutFinishedCalls`, which `review.ts` exports, leaves out its start. The output is not shown. A question that Owner answered is a moment already, and is not shown again.
   - Its stage is found as in D3. A finished gate call is recorded after the item moved on, so its step is the one its input names (`gateCallStep` in `core/records.ts`).
   - The tool calls stand between the moments of their stage, in order of time. An occurrence can name one. The prompt says that they are there, and at how many characters they are cut.
-  - `measures_judged` records the number as `tool_chars` for each work item whose workflow has measures, with 0 for none, also when Owner said nothing and no reviewer was asked. The timeline and `query_logs` always show it. So a wrong value in the setting, which counts as none, can be seen.
+  - `measures_judged` records the number as `tool_chars` for each work item whose workflow has measures, with 0 for none, also when Owner said nothing and no reviewer was asked. The timeline and `query_logs` always show it. So a wrong value, which gives the default, can be seen.
   - The variable is set for each machine, so items of one version can be judged differently. When the items of a judged measure, with those of the version before, have different numbers, the scoreboard says it in the line of D10: "judged with different tool call settings: not comparable".
   - `env.ts` reads it, and `daemon/main.ts` gives it to the app as an option. `drillmaster --help` and `README.md` name it. The project's server keeps the environment it started with, so `README.md` says how to end it, for a change to count. There is no command for that: it is the process whose `pid` is in the project's `daemon.json`.
 
@@ -105,7 +109,7 @@ With tool calls (D13), a call in each stage, 2.5 characters for each token of a 
   They say that something Agent did, which Owner did not mention, is counted only when the judge gets tool calls too (D13).
   A workflow can have such a measure already: it falls to about 0 after the upgrade, and that is no improvement, unless the setting of D13 is on. The mark (D10) and the PR say that old and new numbers are not comparable.
 
-### Work items that are already judged (question 1)
+### Work items that are already judged
 
 - 🟥 **D10. They are marked, not judged again.** The two numbers do not count the same thing, so each older judgement is marked, also of a short item.
   - A conversion for 0.37.0 (`core/deprecated/before037.ts`) gives an older judgement `last_events: 200`. It skips a failed one, and one with `measured: []`. `measureDeliveredItems` gives the item `judged_from_last_events: true`.
@@ -136,7 +140,7 @@ With tool calls (D13), a call in each stage, 2.5 characters for each token of a 
 - 🟥 **T4. Failure** (api): the second call fails. Then `error` is recorded with no number, and the next try asks from the first stage again. No words of Owner: no call, and zeros.
 - 🟥 **T5. Long text** (unit): a stage over 300,000 characters is two calls with each moment in one of them, and the second has what the first counted. A paste of 1,000,000 characters is cut, said and recorded, and the other moments are whole.
 - 🟥 **T6. The mark** (unit, api and viewer): an old judgement, one with no version, one from an old post mortem, a failed one, an empty one and a new one, in each reader of D10. A counted measure has no mark.
-- 🟧 **T7. The setting** (unit and api): not set, `none`, `0`, `200`, more than 2,000 and a text that is no number. With 200: a call in a stage where Owner did not speak; a finished call once, a failed one, a call with no result; the cut; an occurrence that names a tool call; a finished gate call that closes a stage, which is in that stage; `tool_chars` in the judgement, 0 by default and then no tool call in any prompt; the scoreboard with different numbers, with the same, and with an item where no reviewer was asked.
+- 🟧 **T7. The setting** (unit and api): each of the two not set, right and wrong, a number above 2,000, and a number with the first one off. With 200: a call in a stage where Owner did not speak; a finished call once, a failed one, a call with no result; the cut; an occurrence that names a tool call; a finished gate call that closes a stage, which is in that stage; `tool_chars` in the judgement, 0 by default and then no tool call in any prompt; the scoreboard with different numbers, with the same, and with an item where no reviewer was asked.
 
 ## Verification
 
@@ -148,8 +152,7 @@ With tool calls (D13), a call in each stage, 2.5 characters for each token of a 
 - 🟥 **V4.** A sandbox for Owner with two such delivered work items: one that waits for its judgement, and one judged by 0.36.0, which is marked. A script of this round's own writes them, as `sandboxHistory.ts` does.
 - 🟧 **V5. The setting with the real reviewer:** the same work item at 200, with a measure on what Agent did ("Agent changed code before a test existed"). It is counted there, and not at `none`. The three corrections are still counted once each. The way to end the server that `README.md` gives is tried here.
 
-## Question for Owner
+## Why the old work items are not judged again
 
-1. Work items that are already judged: mark them as not comparable (D10), or judge them again?
-   Recommendation: mark them. To judge them again costs about USD 0.11 each with Sonnet 5.6 (the average of all 54 delivered items of that project; the older ones have less text), for every project that upgrades.
-   For the older ones, what Agent said is mostly not recorded, so the new numbers would not be reliable either.
+To judge them again costs about USD 0.11 each with Sonnet 5.6 (the average of all 54 delivered items of that project; the older ones have less text), for every project that upgrades.
+For the older ones, what Agent said is mostly not recorded, so the new numbers would not be reliable either.
