@@ -1,3 +1,4 @@
+import { sameForWriters } from '../ui/WriterNotes'
 import { api, usePolled } from '../api'
 import { href } from '../router'
 import type { WorkflowPage } from '../types'
@@ -33,7 +34,7 @@ function policiesChangedIn(page: WorkflowPage): boolean {
     const oldRules = new Map(old.rules.map((r) => [r.guid || r.name, r]))
     for (const r of p.rules) {
       const oldR = oldRules.get(r.guid || r.name)
-      if (!oldR || oldR.name !== r.name || oldR.rule !== r.rule || oldR.verified_by !== r.verified_by) return true
+      if (!oldR || oldR.name !== r.name || oldR.rule !== r.rule || oldR.verified_by !== r.verified_by || !sameForWriters(oldR, r)) return true
     }
   }
   return false

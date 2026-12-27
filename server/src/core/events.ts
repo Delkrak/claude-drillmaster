@@ -51,6 +51,8 @@ export interface WorkflowChanged extends EventEnvelope {
     note?: string
     /** Since 0.29.0: the redo advice of the version, which the upgrade notice gives Agent (round 33, D7). */
     advice?: string
+    /** Since 0.35.0: the sentences Owner keeps, overruling an error of Drillmaster's review (round 39, D12). */
+    kept?: { at: string; sentence: string }[]
   }
 }
 
@@ -244,6 +246,55 @@ export interface StageAskAnswered extends EventEnvelope {
   type: 'stage_ask_answered'
   /** The stage_asked event. */
   ask: string
+  quote: string
+  owner_words?: string
+}
+
+/** An error in a hand-in (round 39): policy in a step's instruction, or process in a rule's text. */
+export interface HandInError {
+  /** Its number in the refusal, from 1. */
+  n: number
+  part_guid: string
+  kind: 'step' | 'rule'
+  /** The step or rule as it was named then. */
+  at: string
+  /** The sentences it is about, as the text stores them. */
+  sentences: string[]
+  /** Those sentences as readers saw them. */
+  text: string
+  why: string
+  /** A text that puts it right. */
+  fix: string
+}
+
+/**
+ * Since 0.35.0: Drillmaster found errors in a hand-in and refused it (round 39, D9). Not a staging event:
+ * it doesn't move the staged change, and stands while the staging event it was made on is the latest.
+ */
+export interface StageHandInRefused extends EventEnvelope {
+  type: 'stage_hand_in_refused'
+  /** The staging event it was made on. */
+  on: string
+  /** The event that began the staged change. */
+  began: string
+  errors: HandInError[]
+  /** The review with its warnings: a hand-in whose errors Owner all overrules has it. */
+  review: string
+}
+
+/** Since 0.35.0: Owner keeps the sentences of an error, in Owner's own words (round 39, D12). Not a staging event. */
+export interface StageOverruled extends EventEnvelope {
+  type: 'stage_overruled'
+  /** The stage_hand_in_refused event, and the error's number in it. */
+  refusal: string
+  error: number
+  /** The event that began the staged change: the overrule counts for that one. */
+  began: string
+  part_guid: string
+  /** The step or rule, and the sentences as readers saw them; `sentences` as the text stores them. */
+  part: string
+  text: string
+  sentences: string[]
   quote: string
   owner_words?: string
 }
@@ -878,6 +929,8 @@ export type DrillmasterEvent =
   | StageAdvised
   | StageAsked
   | StageAskAnswered
+  | StageHandInRefused
+  | StageOverruled
   | DeprecatedEvent
 
 /** An event Drillmaster stores: every one but `deprecated`, which exists in memory only. */

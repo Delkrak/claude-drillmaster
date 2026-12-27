@@ -2,7 +2,7 @@ import { labelsOf, parseCondition } from './conditions.js'
 import type { DrillmasterEvent, Position } from './events.js'
 import { sameKey } from './issueKey.js'
 import { InvalidReference, parseRef, readable, resolveRef, rulesOfStep, ruleName, stageRef, stepGuidAt, stepName, stepRef, writeNames } from './refs.js'
-import { findVersion, foldState, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
+import { findVersion, foldState, forWritersOf, namedLabelsOf, type ProjectState, type WorkItemState } from './state.js'
 import { type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
 import { firstApplyingPosition, holdingOf, isOpen, ITEM_MOVES, labelValuesOf, queueOf, redoHeadOf, Refused, sessionsLastActive, waitingForLabelsOf, withBuiltInStep, workflowOfWorkItem } from './work.js'
 import { oneLineSummaryOf } from './workItemPage.js'
@@ -310,6 +310,7 @@ function partsOf(workflow: WorkflowDocument) {
     policy: `policy ${writeNames(policy.name)}`,
     rule: rule.rule,
     verified_by: rule.verified_by,
+    ...forWritersOf(rule),
     checked_by: checkedBy(rule.guid),
   })
   const stepPart = (stage: WorkStage, step: WorkStep) => ({
@@ -324,6 +325,7 @@ function partsOf(workflow: WorkflowDocument) {
     report: step.report,
     rules: rulesOfStep(workflow, step).map((rule) => ({ ref: `rule ${rule.ref}`, rule: rule.rule, verified_by: rule.verified_by })),
     labels: labelRefsOf(step.if),
+    ...forWritersOf(step),
   })
   const stagePart = (stage: WorkStage) => ({
     kind: 'stage' as const,
@@ -354,11 +356,11 @@ function partsOf(workflow: WorkflowDocument) {
   const all = [
     ...workflow.stages.flatMap((stage) => [
       { kind: 'stage', guid: stage.guid, texts: [stage.name, stage.purpose], part: stagePart(stage) },
-      ...stage.steps.map((step) => ({ kind: 'step', guid: step.guid, texts: [step.name, step.instruction, ...step.report, step.gate], part: stepPart(stage, step) })),
+      ...stage.steps.map((step) => ({ kind: 'step', guid: step.guid, texts: [step.name, step.instruction, ...step.report, step.gate, step.notes ?? ''], part: stepPart(stage, step) })),
     ]),
     ...workflow.policies.flatMap((policy) => [
       { kind: 'policy', guid: policy.guid, texts: [] as string[], part: policyPart(policy) },
-      ...policy.rules.map((rule) => ({ kind: 'rule', guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.name, policy.name], part: rulePart(policy, rule) })),
+      ...policy.rules.map((rule) => ({ kind: 'rule', guid: rule.guid, texts: [rule.rule, rule.verified_by, rule.name, policy.name, rule.notes ?? ''], part: rulePart(policy, rule) })),
     ]),
     ...workflow.labels.map((label) => ({ kind: 'label', guid: label.guid, texts: [label.name, label.description], part: labelPart(label) })),
     ...workflow.tool_captures.map((capture) => ({ kind: 'capture', guid: capture.guid, texts: [capture.name, capture.command, capture.keep], part: capturePart(capture) })),

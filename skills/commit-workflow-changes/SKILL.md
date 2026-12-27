@@ -29,11 +29,21 @@ matters. Names, references and values stay plain.
 3. **A hand-in waits for Owner's answer:** ask about that same hand-in again (step 5), with the
    review and the note `show` gives for it. Don't hand in anew.
 4. **No hand-in, or Owner sent it back, or an edit withdrew it:** hand it in:
-   `workflow_stage({action: "hand_in"})`. Drillmaster reviews it (what it sees wrong or missing),
-   and reads the note and the current version's
-   scoreboard with it. It names the workflow version the hand-in makes.
-5. **Ask Owner:** show every change, each of the `warnings`, the note, the redo advice, and
-   Drillmaster's review.
+   `workflow_stage({action: "hand_in"})`. Drillmaster reviews it, and reads the note and the current
+   version's scoreboard with it. It names the workflow version the hand-in makes.
+
+   **An error refuses the hand-in** (process in policy, or policy in process), and there is nothing
+   to approve. Show Owner each error: the sentence, why, and a text that fixes it. Ask for each
+   whether to fix it or to keep the sentence.
+   - Fix it: an edit (`patch`), with Owner's yes, as always.
+   - Keep it: Owner says so in Owner's own words ("keep that sentence", "overrule error 2", "overrule
+     all"). Your next `workflow_stage` call reads it. Owner decides, not you.
+
+   Then hand it in again. With nothing changed, it goes through once Owner keeps every sentence that
+   is left. `show` gives the errors that stand as `refused`, also in another session.
+5. **Ask Owner:** show every change, each of the `warnings`, what Owner keeps (`owner_keeps`), the
+   note, the redo advice, and Drillmaster's review with its warnings.
+   - The warnings are for Owner to know. Ask nothing about them: the approval needs no answer to them.
    - The answer lists the changes in short. Open each one that you did not write in this session
      with `workflow_stage({action: "show", n})` before you explain it.
    - Show a full text in chat when Owner asks for it: read it with `workflow_find` or

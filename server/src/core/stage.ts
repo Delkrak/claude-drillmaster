@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { workflowEdits } from './changesPage.js'
 import type { StagedChange } from './events.js'
-import { guidFromSeed, rulesOfStep, stageRef, stepRef } from './refs.js'
+import { guidFromSeed, rulesOfStep, showText, stageRef, stepRef, storeText } from './refs.js'
 import { findVersion, type ProjectState } from './state.js'
-import { applyWorkflowOps, gateChanges, InvalidChange, levelOfChange, whyNotReady, WorkflowOp, type MakeGuid } from './retro.js'
+import { comparable, stillKept } from './sentences.js'
+import { applyWorkflowOps, gateChanges, InvalidChange, judgedParts, requireJudgedPart, setKept, levelOfChange, whyNotReady, WorkflowOp, type MakeGuid } from './retro.js'
 import { canonicalJson, stepUnchanged, withLabelsByGuid } from './updates.js'
 import { bumpVersion, type VersionLevel, type WorkflowDocument } from './workflow.js'
 
@@ -36,20 +37,23 @@ const guidsOf = (change: Pick<StagedChange, 'added_by'>): MakeGuid => {
 
 const stepsOf = (workflow: WorkflowDocument) => workflow.stages.flatMap((stage) => stage.steps.map((step) => step.guid))
 
-/** Everything with a GUID in the workflow, as it reads: what a change touched is what reads differently after it. */
+/**
+ * Everything with a GUID in the workflow, as it reads: what a change touched is what reads differently
+ * after it. Not what Owner keeps, which goes by itself with its sentence (round 39, D12).
+ */
 function partsOf(workflow: WorkflowDocument) {
   const parts = new Map<string, string>()
   for (const stage of workflow.stages) {
     const { steps, n: _n, ...rest } = stage
     parts.set(stage.guid, canonicalJson(rest))
     for (const step of steps) {
-      const { n: _stepN, ...stepRest } = step
+      const { n: _stepN, kept: _kept, ...stepRest } = step
       parts.set(step.guid, canonicalJson(stepRest))
     }
   }
   for (const policy of workflow.policies) {
     parts.set(policy.guid, canonicalJson({ policy: policy.name }))
-    for (const rule of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.guid, ...rule }))
+    for (const { kept: _kept, ...rule } of policy.rules) parts.set(rule.guid, canonicalJson({ policy: policy.guid, ...rule }))
   }
   for (const label of workflow.labels) parts.set(label.guid, canonicalJson(label))
   for (const capture of workflow.tool_captures) parts.set(capture.guid, canonicalJson(capture))
@@ -84,11 +88,71 @@ export interface StagedResult {
   effects: ChangeEffect[]
 }
 
+/** A sentence of a step or a rule that Owner keeps, whatever Drillmaster's review says of it (round 39, D12). */
+export interface KeptSentence {
+  part_guid: string
+  sentence: string
+}
+
+/** What Owner keeps in the staged change: the overrules made on it since it began. */
+export const keptInStaged = (state: ProjectState): KeptSentence[] =>
+  state.stageOverrules.filter((overrule) => overrule.began === state.staged?.began).flatMap(({ part_guid, sentences }) => sentences.map((sentence) => ({ part_guid, sentence })))
+
+/** The workflow with what Owner keeps in it: each sentence that still stands in its step or rule. */
+function withKept(workflow: WorkflowDocument, kept: readonly KeptSentence[]): WorkflowDocument {
+  if (!kept.length) return workflow
+  const after = structuredClone(workflow)
+  for (const { part, text } of judgedParts(after)) {
+    const here = kept.filter((one) => one.part_guid === part.guid).map((one) => one.sentence)
+    if (here.length) setKept(part, stillKept(text, [...(part.kept ?? []), ...here]))
+  }
+  return after
+}
+
+/** What Owner keeps in the staged change and still stands there, by its step or rule, as readers see it. */
+export function ownerKeeps(state: ProjectState, after: WorkflowDocument): { at: string; sentence: string }[] {
+  const kept = keptInStaged(state)
+  return judgedParts(after).flatMap(({ part, ref, text }) => stillKept(text, kept.filter((one) => one.part_guid === part.guid).map((one) => one.sentence)).map((sentence) => ({ at: ref, sentence: showText(after, sentence) })))
+}
+
+/** The same for the staged change as it is now; none when it does not apply. */
+export function ownerKeepsNow(state: ProjectState): { at: string; sentence: string }[] {
+  if (!state.staged || !state.workflow || !keptInStaged(state).length) return []
+  try {
+    return ownerKeeps(state, applyStagedChanges(findVersion(state, state.staged.base_version) ?? state.workflow, state.staged.changes).workflow)
+  } catch {
+    return []
+  }
+}
+
 /**
- * The staged changes applied in order to the workflow they were staged on, each with what it did.
- * Throws InvalidChange naming the change that doesn't apply.
+ * Refuses a release of a sentence that the applied workflow does not keep (round 39, D12): an overrule
+ * of the staged change itself is no part of it yet, and Owner has that sentence fixed instead.
  */
-export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pick<StagedChange, 'change' | 'ops' | 'added_by'>[]): StagedResult {
+export function checkReleases(base: WorkflowDocument, changes: readonly Pick<StagedChange, 'change' | 'ops' | 'added_by'>[], n: number) {
+  const releases = parseOps(changes[n - 1]!.ops).flatMap((op) => (op.op === 'release_sentence' ? [op] : []))
+  if (!releases.length) return
+  const versions = [applyStagedChanges(base, changes.slice(0, n - 1)).workflow, applyStagedChanges(base, changes.slice(0, n)).workflow]
+  for (const { at, sentence } of releases) {
+    const named = versions.map((workflow) => {
+      try {
+        return { workflow, guid: requireJudgedPart(workflow, at).part.guid }
+      } catch {
+        return undefined
+      }
+    }).find((found) => found !== undefined)
+    const kept = judgedParts(base).find(({ part }) => part.guid === named?.guid)?.part.kept ?? []
+    if (!named || !kept.some((one) => comparable(one) === comparable(storeText(named.workflow, sentence)))) {
+      throw new InvalidChange(`Workflow ${base.version} keeps no such sentence at ${at}, so there is none to release: "${sentence}".`)
+    }
+  }
+}
+
+/**
+ * The staged changes applied in order to the workflow they were staged on, each with what it did, and
+ * then what Owner keeps in them. Throws InvalidChange naming the change that doesn't apply.
+ */
+export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pick<StagedChange, 'change' | 'ops' | 'added_by'>[], kept: readonly KeptSentence[] = []): StagedResult {
   let workflow = base
   const effects: ChangeEffect[] = []
   const allOps: WorkflowOp[] = []
@@ -106,7 +170,7 @@ export function applyStagedChanges(base: WorkflowDocument, changes: readonly Pic
     allOps.push(...ops)
   }
   const level = levelOfChange(base, workflow, allOps)
-  return { workflow: { ...workflow, version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects }
+  return { workflow: { ...withKept(workflow, kept), version: allOps.length ? bumpVersion(base.version, level) : base.version }, level, effects }
 }
 
 /**
@@ -197,8 +261,9 @@ export function stagedAskEffect(state: ProjectState): string[] | { error: string
         ? changes.filter((_change, index) => index !== (edit.n ?? 0) - 1)
         : changes.map((change, index) => (index === (edit.n ?? 0) - 1 ? { ...change, ...(edit.ops ? { ops: edit.ops } : {}) } : change))
   try {
-    const before = changes.length ? applyStagedChanges(base, changes).workflow : base
-    const after = applyStagedChanges(base, asked).workflow
+    const kept = keptInStaged(state)
+    const before = changes.length ? applyStagedChanges(base, changes, kept).workflow : base
+    const after = applyStagedChanges(base, asked, kept).workflow
     const gates = gateChanges(before, after).map((change) => change.line)
     const edits = workflowEdits(before, after).map((edited) => `${edited.what} ${edited.ref}${edited.kind !== 'step' && edited.name ? ` "${edited.name}"` : ''}${edited.was ? ` (was ${edited.was})` : ''}`)
     return edits.length || gates.length ? [...edits, ...gates] : ['changes no stage, step or rule (only the objective, labels or captures, or the words about it)']
@@ -217,13 +282,13 @@ function placedParts(workflow: WorkflowDocument) {
     const { steps, n: _n, ...rest } = stage
     parts.set(stage.guid, { ...rest, after: workflow.stages[stageIndex - 1]?.guid ?? null })
     steps.forEach((step, stepIndex) => {
-      const { n: _stepN, ...stepRest } = step
+      const { n: _stepN, kept: _kept, ...stepRest } = step
       parts.set(step.guid, { ...stepRest, rules: rules.get(step.guid)!, in: stage.guid, after: steps[stepIndex - 1]?.guid ?? null })
     })
   })
   for (const policy of workflow.policies) {
     parts.set(policy.guid, { name: policy.name })
-    for (const rule of policy.rules) parts.set(rule.guid, { policy: policy.guid, ...rule })
+    for (const { kept: _kept, ...rule } of policy.rules) parts.set(rule.guid, { policy: policy.guid, ...rule })
   }
   for (const label of workflow.labels) parts.set(label.guid, { ...label })
   for (const capture of workflow.tool_captures) parts.set(capture.guid, { ...capture })
@@ -311,7 +376,7 @@ export function handInVersion(state: ProjectState): string | undefined {
   const base = findVersion(state, staged.base_version) ?? state.workflow
   if (!base) return undefined
   try {
-    return applyStagedChanges(base, staged.changes).workflow.version
+    return applyStagedChanges(base, staged.changes, keptInStaged(state)).workflow.version
   } catch {
     return undefined
   }

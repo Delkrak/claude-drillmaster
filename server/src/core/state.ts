@@ -1,6 +1,7 @@
-import type { Artifact, AskedEdit, ChangeStaged, DeprecatedEvent, DrillmasterEvent, GateType, NotedProposal, RedoStep, StagedChange, StagingEventOf, WorkItemGoto, WorkItemUpdated, WorkTrace } from './events.js'
+import type { Artifact, AskedEdit, ChangeStaged, DeprecatedEvent, DrillmasterEvent, GateType, HandInError, NotedProposal, RedoStep, StagedChange, StageOverruled, StagingEventOf, WorkItemGoto, WorkItemUpdated, WorkTrace } from './events.js'
 import type { UsedQuote } from './ownerWords.js'
 import type { ReadMark } from './transcripts.js'
+import { comparable } from './sentences.js'
 import { positionOfStep, readable, resolveRef, rulesOfStep, stepGuidAt, stepName, stepRef } from './refs.js'
 import { nameOf, namedOf } from './issueKey.js'
 import { placeItem } from './placement.js'
@@ -8,7 +9,7 @@ import { withBuiltInStep } from './work.js'
 import { compareVersions, toSemver, type WorkflowDocument } from './workflow.js'
 
 /** A question of Drillmaster's to Owner by its key, the same each time it is asked, for Owner's words on it. */
-export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string; target_guid: string }>) =>
+export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_id: string; stage: number | null; step: number | null; step_guid: string | null; retro_id: string; proposal: number; plan: number; hand_in: number; edit: string; last_move: string; step_guids: readonly string[]; gate: string; since: string; queued_by: string; target_guid: string; refusal: string; error: number }>) =>
   // An abandon's words are read again once the work item moved (issue #44).
   question.kind === 'item_abandon'
     ? `item_abandon ${question.work_item_id} ${question.last_move}`
@@ -21,6 +22,9 @@ export const questionKeyOf = (question: { kind: string } & Partial<{ work_item_i
     : // A goto by Owner's words (D15): the item, the target step and the event where the window starts.
       question.kind === 'item_goto'
       ? `item_goto ${question.work_item_id} ${question.target_guid} ${question.since}`
+    : // An error of a refused hand-in that Owner can overrule (round 39, D13): the refusal and the error's number.
+      question.kind === 'staged_overrule'
+      ? `staged_overrule ${question.refusal} ${question.error}`
     : question.kind === 'proposal'
     ? `proposal ${question.retro_id} ${question.proposal}`
     : question.kind === 'retro_plan'
@@ -196,12 +200,22 @@ export interface HandIn {
   quote?: string
 }
 
+/** A refused hand-in: what Drillmaster found, and its review (round 39, D9). */
+export interface StageRefusal {
+  event: string
+  at: string
+  errors: HandInError[]
+  review: string
+}
+
 /** The one staged change of the project: the changes so far, in order, and where Owner's approval stands. */
 export interface StagedState {
   changes: StagedChange[]
   /** The workflow version the changes are checked against. */
   base_version: string
   began_at: string
+  /** The event that began it: an overrule counts for the staged change it was made on (round 39, D12). */
+  began: string
   /** The last edit (add, amend, remove or rebase): Owner's words on dropping it count from there. */
   last_edit: { event: string; at: string }
   /** Each change taken out, oldest first, with its number then: the changes after it moved up one (round 37, D2). */
@@ -248,6 +262,10 @@ export interface ProjectState {
   stagingWordsUsed: Record<string, UsedQuote[]>
   /** Agent's question that waits for Owner: an edit Owner had not asked for, which Owner's yes stages. */
   stageAsk: { event: string; at: string; staging: AskedEdit; key: string; ask: string; on_version: string } | null
+  /** The first refused hand-in made on each staging event, by that event: `standingRefusal` tells whether one stands (round 39, D9). */
+  stageRefusals: Record<string, StageRefusal>
+  /** What Owner overruled, on every staged change (round 39, D12). */
+  stageOverrules: Pick<StageOverruled, 'refusal' | 'error' | 'began' | 'part_guid' | 'sentences' | 'quote'>[]
   /** Staging events made on an older staged change, on another machine, and so ignored. */
   ignoredStaging: { event: string; at: string; type: string; why: string }[]
   /** How many hand-ins there have been: the next is numbered one more. */
@@ -350,6 +368,8 @@ function emptyState(): ProjectState {
     stagingWordsSince: null,
     stagingWordsUsed: {},
     stageAsk: null,
+    stageRefusals: {},
+    stageOverrules: [],
     ignoredStaging: [],
     handIns: 0,
     ignoredItemEvents: [],
@@ -423,6 +443,13 @@ function foldEvent(state: ProjectState, event: DrillmasterEvent) {
       break
     case 'stage_asked':
       state.stageAsk = { event: event.id, at: event.at, staging: event.staging, key: event.key, ask: event.ask, on_version: event.on_version }
+      break
+    case 'stage_hand_in_refused':
+      // The first counts: two hand-ins at the same time, on two machines, are reviewed twice.
+      state.stageRefusals[event.on] ??= { event: event.id, at: event.at, errors: event.errors, review: event.review }
+      break
+    case 'stage_overruled':
+      state.stageOverrules.push({ refusal: event.refusal, error: event.error, began: event.began, part_guid: event.part_guid, sentences: event.sentences, quote: event.quote })
       break
     case 'stage_ask_answered':
       if (state.stageAsk?.event === event.ask) state.stageAsk = null
@@ -791,6 +818,19 @@ export function withTrace(state: ProjectState, event: WorkTrace): ProjectState {
   if (item) next.workItems = { ...state.workItems, [item.work_item_id]: { ...item, traces: item.traces + 1 } }
   return next
 }
+/**
+ * The refused hand-in that stands (round 39, D9): made on the latest staging event, so any edit, note,
+ * rebase, hand-in or drop ends it. Told when it is read: with two clocks it can come before that event.
+ */
+export const standingRefusal = (state: ProjectState): StageRefusal | undefined => (state.staged && state.latestStagingEvent ? state.stageRefusals[state.latestStagingEvent] : undefined)
+
+/** The errors of the refused hand-in that stands which Owner has not overruled. */
+export function openErrors(state: ProjectState): HandInError[] {
+  const kept = (error: HandInError) =>
+    error.sentences.every((sentence) => state.stageOverrules.some((overrule) => overrule.began === state.staged!.began && overrule.part_guid === error.part_guid && overrule.sentences.some((one) => comparable(one) === comparable(sentence))))
+  return (standingRefusal(state)?.errors ?? []).filter((error) => !kept(error))
+}
+
 /** A staging event counts only when it was made on the latest one; otherwise it was made on an older staged change. */
 const STAGING_TYPES: ReadonlySet<string> = new Set(['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised'])
 
@@ -840,7 +880,7 @@ function foldStaging(state: ProjectState, event: StagingEventOf) {
   const staged = state.staged
   if (event.type === 'change_staged') {
     const named = event.edit === 'add' ? (event.change ?? '') : (staged?.changes[(event.n ?? 0) - 1]?.change ?? '')
-    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, last_edit: { event: event.id, at: event.at }, hand_in: null }
+    const edited = staged ?? { changes: [], base_version: event.on_version, began_at: event.at, began: event.id, last_edit: { event: event.id, at: event.at }, hand_in: null }
     if (event.edit === 'add') {
       edited.changes.push({ change: event.change ?? '', purpose: event.purpose ?? '', ops: event.ops ?? [], added_by: event.id })
     } else {
@@ -1293,8 +1333,11 @@ export interface StepView {
   instruction: string
   if?: string
   gate: string
-  rules: { ref: string; rule: string; verified_by: string }[]
+  rules: { ref: string; rule: string; verified_by: string; notes?: string; kept?: string[] }[]
   report: string[]
+  /** For those who write the workflow (round 39): notes, and the sentences Owner keeps. */
+  notes?: string
+  kept?: string[]
 }
 
 export interface WorkflowQuery {
@@ -1345,6 +1388,15 @@ export function namedLabelsOf(state: Pick<ProjectState, 'versions' | 'workflow'>
 
 export class WorkflowQueryError extends Error {}
 
+/** What a step or a rule holds for those who write the workflow (round 39): its notes, and the sentences Owner keeps. */
+export const forWritersOf = ({ notes, kept }: { notes?: string; kept?: string[] }) => ({ ...(notes ? { notes } : {}), ...(kept ? { kept } : {}) })
+
+/** The rules of a step, with what each holds for those who write the workflow: never for the step's work or its gate. */
+export function rulesForWriters(workflow: WorkflowDocument, step: WorkflowDocument['stages'][number]['steps'][number]) {
+  const rules = new Map(workflow.policies.flatMap((policy) => policy.rules.map((rule) => [rule.guid, rule] as const)))
+  return rulesOfStep(workflow, step).map((rule) => ({ ...rule, ...forWritersOf(rules.get(rule.guid)!) }))
+}
+
 /** A workflow as workflow_get gives it; workflowAt finds the one a call names. */
 export function viewWorkflow(stored: WorkflowDocument, query: WorkflowQuery): WorkflowView {
   const workflow = readable(stored)
@@ -1363,8 +1415,9 @@ export function viewWorkflow(stored: WorkflowDocument, query: WorkflowQuery): Wo
         instruction: step.instruction,
         ...(step.if ? { if: step.if } : {}),
         gate: step.gate,
-        rules: rulesOfStep(workflow, step).map(({ ref, rule, verified_by }) => ({ ref, rule, verified_by })),
+        rules: rulesForWriters(workflow, step).map(({ guid: _guid, policy: _policy, name: _name, ...rule }) => rule),
         report: step.report,
+        ...forWritersOf(step),
       })),
     }
   }

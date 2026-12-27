@@ -3,8 +3,8 @@ import type { DrillmasterEvent } from './events.js'
 import { marksOf, type Mark, type ShownMeasure } from './marks.js'
 import { policiesInOrder, readable, ruleName, rulesOfStep, stageRef, stepGuidAt, stepName, stepRef, writeNames } from './refs.js'
 import { pendingOwnerQuestions } from './questions.js'
-import { applyStagedChanges, handInVersion, stagedAskEffect } from './stage.js'
-import { findVersion, foldState, type ProjectState } from './state.js'
+import { applyStagedChanges, handInVersion, keptInStaged, stagedAskEffect } from './stage.js'
+import { findVersion, foldState, forWritersOf, openErrors, rulesForWriters, type ProjectState } from './state.js'
 import { movedSteps, stepUnchanged } from './updates.js'
 import { BUILT_IN_STEP, firstApplyingPosition, labelValuesOf, workflowOfWorkItem } from './work.js'
 import { MIGRATION_STAGE_GUID, type ToolCapture, type WorkflowDocument, type WorkStage, type WorkStep } from './workflow.js'
@@ -33,7 +33,10 @@ export interface StepProcess {
   /** The labels its stage's and its own `if` name, which tell whether it applies. */
   labels: { name: string; description: string }[]
   /** Its rules in full. */
-  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string }[]
+  rules: { guid: string; ref: string; policy: string; name: string; rule: string; verified_by: string; notes?: string; kept?: string[] }[]
+  /** For those who write the workflow (round 39): notes, and the sentences Owner keeps. */
+  notes?: string
+  kept?: string[]
 }
 
 export interface WorkflowPageStep {
@@ -160,6 +163,8 @@ export interface WorkflowPagePolicyRule {
   ref: string
   rule: string
   verified_by: string
+  notes?: string
+  kept?: string[]
   steps: { ref: string; step_guid: string; stage_n: number; step_n: number; stage_name: string; step_name: string }[]
 }
 
@@ -215,7 +220,8 @@ function processOf(workflow: WorkflowDocument, stage: WorkStage, step: WorkStep)
     skippable: step.skippable ?? null,
     when: conditionTextInWords(step.if),
     labels: [...new Set([stage.if, step.if].flatMap((condition) => (condition ? labelsOf(parseCondition(condition)) : [])))].map((name) => ({ name, description: workflow.labels.find((label) => label.name === name)?.description ?? '' })),
-    rules: rulesOfStep(workflow, step),
+    rules: rulesForWriters(workflow, step),
+    ...forWritersOf(step),
   }
 }
 
@@ -247,6 +253,7 @@ function policiesOf(workflow: WorkflowDocument): WorkflowPagePolicy[] {
           ref: ruleName(policy, rule),
           rule: rule.rule,
           verified_by: rule.verified_by,
+          ...forWritersOf(rule),
           steps: steps.filter((step) => step.rules.has(rule.guid)).map((step) => step.entry),
         })),
     }))
@@ -348,11 +355,11 @@ function stagedViews(state: ProjectState): Pick<WorkflowPage, 'staged' | 'after'
   let applied: ReturnType<typeof applyStagedChanges> | undefined
   let problem: string | null = null
   try {
-    applied = applyStagedChanges(base, staged.changes)
+    applied = applyStagedChanges(base, staged.changes, keptInStaged(state))
   } catch (error) {
     problem = (error as Error).message
   }
-  const handIn = staged.hand_in
+  const handIn = openErrors(state).length ? null : staged.hand_in
   const waiting = pendingOwnerQuestions(state).some((question) => question.kind === 'staged_change')
   return {
     staged: {

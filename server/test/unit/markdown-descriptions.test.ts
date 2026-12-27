@@ -102,6 +102,6 @@ describe('Every description says which fields are markdown', () => {
   })
 
   it('the workflow operations say which of their fields are markdown', () => {
-    expect(WORKFLOW_OP_REFERENCE).toMatch(/markdown: instruction, purpose, rule, text, verified_by, definition/)
+    expect(WORKFLOW_OP_REFERENCE).toMatch(/markdown: instruction, purpose, rule, text, verified_by, notes, definition/)
   })
 })

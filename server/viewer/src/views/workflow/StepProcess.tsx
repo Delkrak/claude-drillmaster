@@ -6,6 +6,7 @@ import { HighlightText } from '../../ui/HighlightText'
 import { ConditionTags, conditionTokensOf, LabelTag } from '../../ui/LabelTag'
 import { firstSentencePlain, InlineMarkdown, Markdown } from '../../ui/Markdown'
 import { TextDiff } from '../../ui/TextDiff'
+import { sameForWriters, WriterNotes } from '../../ui/WriterNotes'
 import { hashCondition, hashLabel, readsLabelsTip } from '../labelWords'
 
 // One stage as an archival timetable card: a filled stone band on top (its number, name, purpose,
@@ -982,7 +983,7 @@ function ruleEntriesOf(process: StepProcess, before: StepProcess | null): RuleEn
     if (!before) return { kind: 'live', rule, mark: null, was: null }
     const old = beforeByGuid.get(rule.guid) ?? null
     if (!old) return { kind: 'live', rule, mark: 'new', was: null }
-    if (old.name !== rule.name || old.policy !== rule.policy || old.rule !== rule.rule || old.verified_by !== rule.verified_by) {
+    if (old.name !== rule.name || old.policy !== rule.policy || old.rule !== rule.rule || old.verified_by !== rule.verified_by || !sameForWriters(old, rule)) {
       return { kind: 'live', rule, mark: 'changed', was: old }
     }
     return { kind: 'live', rule, mark: null, was: null }
@@ -1142,6 +1143,7 @@ export function StepSpecBody({
           <Markdown text={process.instruction} highlight={highlight} />
         )}
       </div>
+      <WriterNotes part={process} before={before} divided highlight={highlight} />
       <StepReports report={process.report} beforeReport={before?.report ?? null} highlight={highlight} />
       {(!hasEmbeddedPolicyRefs || before !== null) && (
         <Policies process={process} before={before} onlyChanges={hasEmbeddedPolicyRefs && before !== null} highlight={highlight} />
@@ -1170,13 +1172,14 @@ function StepChangesOnly({
   const changedRuleCount = allRuleEntries.filter((entry) => entry.kind === 'removed' || entry.mark !== null).length
   const unchangedRuleCount = allRuleEntries.filter((entry) => entry.kind === 'live' && entry.mark === null).length
 
-  if (metaDiffs.length === 0 && !instructionBefore && !reportsChanged && changedRuleCount === 0) return null
+  const notesChanged = !sameForWriters(before, step.process)
+  if (metaDiffs.length === 0 && !instructionBefore && !reportsChanged && !notesChanged && changedRuleCount === 0) return null
 
   const hasEmbeddedPolicyRefs = /\{\{(?:rule|policy)\s/.test(step.process.instruction)
   const hiddenParts: string[] = []
   if (!instructionBefore) hiddenParts.push('unchanged instruction')
   if (!hasEmbeddedPolicyRefs && unchangedRuleCount > 0) hiddenParts.push(`${unchangedRuleCount} unchanged ${unchangedRuleCount === 1 ? 'rule' : 'rules'}`)
-  const hasTopContent = metaDiffs.length > 0 || Boolean(instructionBefore) || reportsChanged
+  const hasTopContent = metaDiffs.length > 0 || Boolean(instructionBefore) || reportsChanged || notesChanged
 
   return (
     <div {...stylex.props(styles.specBox, styles.specBoxInset)} data-testid="step-changes-summary">
@@ -1189,6 +1192,7 @@ function StepChangesOnly({
           <TextDiff before={instructionBefore} after={step.process.instruction} testId="instruction-diff" highlight={highlight} />
         </div>
       )}
+      {notesChanged && <WriterNotes part={step.process} before={before} divided={Boolean(instructionBefore)} highlight={highlight} />}
       {reportsChanged && <StepReports report={step.process.report} beforeReport={before.report} noHairline highlight={highlight} />}
       {changedRuleCount > 0 && <Policies process={step.process} before={before} onlyChanges noFirstHairline={!hasTopContent} highlight={highlight} />}
       {hiddenParts.length > 0 && (
@@ -1299,6 +1303,7 @@ export function Policies({
                           ✓ <InlineMarkdown text={rule.verified_by} allowLinks highlight={highlight} />
                         </p>
                       )}
+                      <WriterNotes part={rule} before={entry.was} highlight={highlight} />
                     </div>
                   </li>
                 )

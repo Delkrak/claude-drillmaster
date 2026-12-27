@@ -110,8 +110,8 @@ describe('a workflow version\'s scoreboard', () => {
     expect(lines).toContain('- step not recorded: 1 rejections')
     // The objective names owner_friction_per_item, so the workflow defines it as it loads: a judged measure like the others.
     expect(lines).toContain('- owner_friction_per_item: no items yet')
-    const staged = { changes: [], base_version: workflow.version, retro_ids: [], began_at: '', last_edit: { event: 'ev', at: '' }, hand_in: null }
-    expect(buildStageReviewPrompt(foldState(events), events, staged, workflow, [])).toContain('- policy friction: 1, 1 items so far')
+    const staged = { changes: [], base_version: workflow.version, retro_ids: [], began_at: '', began: 'ev', last_edit: { event: 'ev', at: '' }, hand_in: null }
+    expect(buildStageReviewPrompt(foldState(events), events, staged, workflow, [], [])).toContain('- policy friction: 1, 1 items so far')
   })
 
   it('marks the occurrences measures_judged records on the work item, as it marks an old post mortem\'s', () => {

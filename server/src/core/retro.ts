@@ -8,7 +8,8 @@ import { workflowOfWorkItem } from './work.js'
 import { InvalidReference, isGuid, newGuid, parseRef, policiesInOrder, readable, refOfGuid, refsInText, resolveRef, resolveTextRef, ruleName, rulesOfStep, stageRef, stepName, stepRef, storeText, versionsIn, writeNames, type RefKind, type StepRule } from './refs.js'
 import { scoreboardLines, scoreboardOf } from './scoreboards.js'
 import { namedLabelsOf, type ProjectState, type RetroState, type StagedState, type WorkItemState } from './state.js'
-import { bumpVersion, GateKind, JudgedMeasure, MIGRATION_STEP_GUID, Name, PolicyRule, ToolCapture, SkipDecider, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel, type WorkStep } from './workflow.js'
+import { comparable, stillKept } from './sentences.js'
+import { bumpVersion, GateKind, JudgedMeasure, MAX_NOTES_LENGTH, MIGRATION_STEP_GUID, Name, PolicyRule, ToolCapture, SkipDecider, WorkflowDocument, workflowForReading, WorkItemLabel, type VersionLevel, type WorkStep } from './workflow.js'
 import { conditionText, labelsOf, parseCondition, renameLabel } from './conditions.js'
 
 export const STAGE_REVIEW_KIND = 'stage_review'
@@ -16,6 +17,11 @@ export const STAGE_REVIEW_KIND = 'stage_review'
 export const MEASURES_REVIEW_KIND = 'measures'
 const MAX_EVENTS_IN_MEASURES_PROMPT = 200
 const MAX_ANSWER_IN_ERROR = 300
+
+/** Notes to set, or "" to remove them (round 39, D11). */
+const Notes = z.string().superRefine((notes, refinement) => {
+  if (notes.length > MAX_NOTES_LENGTH) refinement.addIssue({ code: 'custom', message: `notes hold at most ${MAX_NOTES_LENGTH} characters, and these have ${notes.length}` })
+})
 
 const StepInput = z
   .object({
@@ -25,9 +31,10 @@ const StepInput = z
     report: z.array(z.string()),
     skippable: SkipDecider.optional(),
     if: z.string().min(1).optional(),
+    notes: Notes.optional(),
   })
   .strict()
-const RuleInput = PolicyRule.omit({ guid: true }).strict()
+const RuleInput = PolicyRule.omit({ guid: true, kept: true }).extend({ notes: Notes.optional() }).strict()
 const NewLabel = WorkItemLabel.omit({ guid: true, from_input: true }).strict()
 const NewToolCapture = ToolCapture.omit({ guid: true }).strict()
 /** An `if` to set, or "" to remove it. */
@@ -50,14 +57,17 @@ export const WorkflowOp = z.discriminatedUnion('op', [
       report: z.array(z.string()).optional(),
       skippable: z.union([SkipDecider, z.literal('no')]).optional(),
       if: ChangedCondition.optional(),
+      notes: Notes.optional(),
     })
     .strict(),
   z.object({ op: z.literal('remove_step'), step: Ref }).strict(),
   z.object({ op: z.literal('add_policy'), name: Name, rules: z.array(RuleInput) }).strict(),
   z.object({ op: z.literal('change_policy'), policy: Ref, name: Name }).strict(),
   z.object({ op: z.literal('add_rule'), policy: z.string().min(1), rule: RuleInput }).strict(),
-  z.object({ op: z.literal('change_rule'), rule: Ref, name: Name.optional(), text: z.string().min(1).optional(), verified_by: z.string().min(1).optional() }).strict(),
+  z.object({ op: z.literal('change_rule'), rule: Ref, name: Name.optional(), text: z.string().min(1).optional(), verified_by: z.string().min(1).optional(), notes: Notes.optional() }).strict(),
   z.object({ op: z.literal('remove_rule'), rule: Ref }).strict(),
+  // Takes back an overrule of Owner's that the applied workflow keeps (round 39, D12).
+  z.object({ op: z.literal('release_sentence'), at: Ref, sentence: z.string().min(1) }).strict(),
   z.object({ op: z.literal('add_label'), label: NewLabel }).strict(),
   z.object({ op: z.literal('change_label'), label: Ref, name: NewLabel.shape.name.optional(), description: z.string().min(1).optional() }).strict(),
   z.object({ op: z.literal('remove_label'), label: Ref }).strict(),
@@ -78,12 +88,20 @@ export class InvalidChange extends Error {}
 
 const LEVEL_RANK: Record<VersionLevel, number> = { patch: 0, minor: 1, major: 2 }
 
+/** Whether an op only changes what is kept for those who write the workflow (round 39, D11, D12). */
+function isForWritersOnly(op: WorkflowOp) {
+  if (op.op === 'release_sentence') return true
+  if ((op.op !== 'change_step' && op.op !== 'change_rule') || op.notes === undefined) return false
+  return Object.entries(op).every(([field, value]) => value === undefined || ['op', 'step', 'rule', 'notes'].includes(field))
+}
+
 /**
  * Major: the path or its checks change, including whether a step can be skipped and when a stage or
  * step applies. Minor: what Agent is told changes. Patch:
  * nothing Agent does.
  */
 export function levelOfOp(op: WorkflowOp): VersionLevel {
+  if (isForWritersOnly(op)) return 'patch'
   switch (op.op) {
     case 'add_stage':
     case 'remove_stage':
@@ -105,8 +123,8 @@ export function levelOfOp(op: WorkflowOp): VersionLevel {
   }
 }
 
-/** Whether the ops change what Agent does: changing what is measured, setting the key pattern or ending an old experiment doesn't. Such a change is at least minor. */
-export const changesWhatAgentDoes = (ops: readonly WorkflowOp[]) => ops.some((op) => !['end_experiment', 'add_measure', 'change_measure', 'remove_measure', 'set_key_pattern'].includes(op.op))
+/** Whether the ops change what Agent does: changing what is measured, setting the key pattern, notes or ending an old experiment doesn't. Such a change is at least minor. */
+export const changesWhatAgentDoes = (ops: readonly WorkflowOp[]) => ops.some((op) => !isForWritersOnly(op) && !['end_experiment', 'add_measure', 'change_measure', 'remove_measure', 'set_key_pattern'].includes(op.op))
 
 /** What the operations made of `before`: major also when a gate checks other rules after them, by whatever text (round 35, D9). */
 export function levelOfChange(before: WorkflowDocument, after: WorkflowDocument, ops: readonly WorkflowOp[]): VersionLevel {
@@ -206,6 +224,52 @@ function setCondition(workflow: WorkflowDocument, component: { if?: string }, co
   else component.if = condition
 }
 
+/** Sets the notes of a step or a rule from a change: "" removes them. */
+function setNotes(part: { notes?: string }, notes: string | undefined) {
+  if (notes === undefined) return
+  if (notes.trim() === '') delete part.notes
+  else part.notes = notes.trim()
+}
+
+/** A kept sentence goes with the words it is about (round 39, D12). */
+function dropGoneSentences(workflow: WorkflowDocument) {
+  for (const { part, text } of judgedParts(workflow)) if (part.kept) setKept(part, stillKept(text, part.kept))
+}
+
+export function setKept(part: { kept?: string[] }, kept: string[]) {
+  if (kept.length) part.kept = kept
+  else delete part.kept
+}
+
+/** What a hand-in can have an error in (round 39): each step with its instruction, and each rule with its text. */
+export function judgedParts(workflow: WorkflowDocument): { part: WorkStep | PolicyRule; kind: 'step' | 'rule'; ref: string; text: string }[] {
+  return [
+    ...workflow.stages.flatMap((stage) => stage.steps.map((step) => ({ part: step, kind: 'step' as const, ref: stepRef(workflow, { stage: stage.n, step: step.n }), text: step.instruction }))),
+    ...workflow.policies.flatMap((policy) => policy.rules.map((rule) => ({ part: rule, kind: 'rule' as const, ref: `rule ${ruleName(policy, rule)}`, text: rule.rule }))),
+  ]
+}
+
+/** The step or rule that a reference names, with its kind or without it: then it can be one of each. */
+export function partGuidsNamed(workflow: WorkflowDocument, at: string): string[] {
+  if (!at) return []
+  return (['step', 'rule'] as const).flatMap((impliedKind) => {
+    try {
+      return resolveRef(workflow, at, { impliedKind }).guid ?? []
+    } catch (error) {
+      if (error instanceof InvalidReference) return []
+      throw error
+    }
+  })
+}
+
+/** The step or rule that `at` names, for release_sentence. */
+export function requireJudgedPart(workflow: WorkflowDocument, at: string) {
+  const guids = partGuidsNamed(workflow, at)
+  const found = judgedParts(workflow).find(({ part }) => guids.includes(part.guid))
+  if (!found) throw new InvalidChange(`"${at}" is no step or rule: only those keep sentences.`)
+  return found
+}
+
 const withoutUndefined = (fields: Record<string, unknown>) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
 
 /** The stages and steps whose `if` names a label. */
@@ -228,11 +292,13 @@ function textsOf(workflow: WorkflowDocument): { where: string; text: string; set
       { where: `the purpose of ${stageRef(stage)}`, text: stage.purpose, set: (text: string) => void (stage.purpose = text) },
       // What the migration step lists can be removed: it is there to be read, and then deleted (D13).
       ...stage.steps.filter((step) => step.guid !== MIGRATION_STEP_GUID).map((step) => ({ where: `the instruction of ${stepRef(workflow, { stage: stage.n, step: step.n })}`, text: step.instruction, set: (text: string) => void (step.instruction = text) })),
+      ...stage.steps.flatMap((step) => (step.notes ? [{ where: `the notes of ${stepRef(workflow, { stage: stage.n, step: step.n })}`, text: step.notes, set: (text: string) => void (step.notes = text) }] : [])),
     ]),
     ...workflow.policies.flatMap((policy) =>
       policy.rules.flatMap((rule) => [
         { where: `the text of rule ${ruleName(policy, rule)}`, text: rule.rule, set: (text: string) => void (rule.rule = text) },
         { where: `verified_by of rule ${ruleName(policy, rule)}`, text: rule.verified_by, set: (text: string) => void (rule.verified_by = text) },
+        ...(rule.notes ? [{ where: `the notes of rule ${ruleName(policy, rule)}`, text: rule.notes, set: (text: string) => void (rule.notes = text) }] : []),
       ]),
     ),
   ]
@@ -287,7 +353,9 @@ export type MakeGuid = (kind: string, name: string) => string
 export function applyWorkflowOps(current: WorkflowDocument, ops: readonly WorkflowOp[], makeGuid: MakeGuid = newGuid): WorkflowDocument {
   let workflow: WorkflowDocument = structuredClone(current)
   const condition = (text: string | undefined) => (text ? { if: text } : {})
-  const newStep = (stageName: string, step: z.infer<typeof StepInput>) => ({ guid: makeGuid('step', writeNames(stageName, step.name)), n: 0, ...step, ...condition(step.if) })
+  const notesOf = (notes: string | undefined) => (notes?.trim() ? { notes: notes.trim() } : {})
+  const newStep = (stageName: string, { notes, ...step }: z.infer<typeof StepInput>) => ({ guid: makeGuid('step', writeNames(stageName, step.name)), n: 0, ...step, ...condition(step.if), ...notesOf(notes) })
+  const newRule = (policyName: string, { notes, ...rule }: z.infer<typeof RuleInput>) => ({ guid: makeGuid('rule', writeNames(policyName, rule.name)), ...rule, ...notesOf(notes) })
   for (const op of ops) {
     switch (op.op) {
       case 'add_stage': {
@@ -331,11 +399,12 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         const { op: _op, step: ref, ...stepChanges } = op
         const { stage, step } = requireStep(workflow, ref)
         if (op.name !== undefined) requireFreeName(`In stage "${stage.name}", step`, stage.steps, op.name, step.guid)
-        const { skippable, if: condition, ...otherChanges } = stepChanges
+        const { skippable, if: condition, notes, ...otherChanges } = stepChanges
         Object.assign(step, withoutUndefined(otherChanges))
         if (skippable === 'no') delete step.skippable
         else if (skippable !== undefined) step.skippable = skippable
         setCondition(workflow, step, condition)
+        setNotes(step, notes)
         break
       }
       case 'remove_step': {
@@ -348,7 +417,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         const rules: PolicyRule[] = []
         for (const rule of op.rules) {
           requireFreeName(`In policy "${op.name}", rule`, rules, rule.name)
-          rules.push({ guid: makeGuid('rule', writeNames(op.name, rule.name)), ...rule })
+          rules.push(newRule(op.name, rule))
         }
         workflow.policies.push({ guid: makeGuid('policy', op.name), name: op.name, rules })
         break
@@ -362,7 +431,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
       case 'add_rule': {
         const policy = requirePolicy(workflow, op.policy)
         requireFreeName(`In policy "${policy.name}", rule`, policy.rules, op.rule.name)
-        policy.rules.push({ guid: makeGuid('rule', writeNames(policy.name, op.rule.name)), ...op.rule })
+        policy.rules.push(newRule(policy.name, op.rule))
         break
       }
       case 'change_rule': {
@@ -370,11 +439,18 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
         const rule = policy.rules[ruleIndex]!
         if (op.name !== undefined) requireFreeName(`In policy "${policy.name}", rule`, policy.rules, op.name, rule.guid)
         policy.rules[ruleIndex] = { ...rule, ...(op.name ? { name: op.name } : {}), ...(op.text ? { rule: op.text } : {}), ...(op.verified_by ? { verified_by: op.verified_by } : {}) }
+        setNotes(policy.rules[ruleIndex]!, op.notes)
         break
       }
       case 'remove_rule': {
         const { policy, ruleIndex } = requireRule(workflow, op.rule)
         policy.rules.splice(ruleIndex, 1)
+        break
+      }
+      case 'release_sentence': {
+        const { part } = requireJudgedPart(workflow, op.at)
+        const released = comparable(storeText(workflow, op.sentence))
+        if (part.kept) setKept(part, part.kept.filter((sentence) => comparable(sentence) !== released))
         break
       }
       case 'add_label': {
@@ -441,6 +517,7 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
     }
     workflow = renumberStagesAndSteps(workflow)
     storeTexts(workflow)
+    dropGoneSentences(workflow)
   }
   // No version opens or keeps a workflow experiment since 0.24 (issue #66): the ones from before end here, and their own version files keep them.
   const parsed = WorkflowDocument.safeParse({ ...workflow, experiments: [], version: bumpVersion(current.version, levelOfChange(current, workflow, ops)) })
@@ -451,23 +528,29 @@ export function applyWorkflowOps(current: WorkflowDocument, ops: readonly Workfl
 /** What a staged version is called: its change, or how many it holds. */
 export const stagedTitle = (changes: readonly { change: string }[]) => (changes.length === 1 ? changes[0]!.change : `${changes.length} changes`)
 
-/** How a step and a policy are written (round 35, D14): Agent reads it before it writes them. */
-export const WRITING_RULES = `Write steps and policies so that each holds one thing:
-- A policy's rule says what must be true, so that a gate can check it: "each public function has a test". It contains no process: no order of work, no "first", "then" or "before", no step or stage.
-- A step's instruction gives the order of work, as an order to Agent, and refers to the rules that the work must meet: "Move the issue to Refinement, following {{rule issue \\"in refinement\\"}}."`
+/** What process and policy are, and what is an error and a warning, in Owner's words (round 39): the tool, the review of a hand-in and the staging skill have it word for word. */
+export const PROCESS_AND_POLICY = `Process names the work to do. It stands in a step.
+Policy sets a requirement that the work or its result must meet. It stands in a rule.
 
-export const WORKFLOW_OP_REFERENCE = `${WRITING_RULES}
+Process in policy is an error.
+Policy in process is an error.
+Sub optimal process or policy is a warning.`
 
-References. Stages, steps, policies and rules go by name. A stage's name is unique in the workflow, a step's in its stage, a rule's in its policy. A field of an operation names a part as <stage>, <stage> <step>, <policy> or <policy> <rule>; a name with spaces goes in quotes: build "write tests" (in quotes, \\" is a quote and \\\\ a backslash). In a text (purpose, instruction, rule, text, verified_by) a reference stands in braces, with its kind: {{stage build}}, {{step build "write tests"}}, {{rule pr naming}}, {{policy pr}}. Drillmaster keeps it right when the part is renamed or moved.
-A rule applies to a step because the step's instruction refers to it: {{rule pr naming}} attaches one rule, {{policy pr}} each rule of the policy, also the ones added later. The step's gate then checks it. A step can have no rule. Each rule must be used by a step before the change is handed in.
+/** What Agent reads before it writes a step or a rule (round 39, D1). */
+export const WRITING_RULES = `Before you write a step or a rule, load /drillmaster:stage-workflow-change: it has examples.
+${PROCESS_AND_POLICY}
+An error refuses the hand-in. A warning informs Owner.`
+
+export const WORKFLOW_OP_REFERENCE = `References. Stages, steps, policies and rules go by name. A stage's name is unique in the workflow, a step's in its stage, a rule's in its policy. A field of an operation names a part as <stage>, <stage> <step>, <policy> or <policy> <rule>; a name with spaces goes in quotes: build "write tests" (in quotes, \\" is a quote and \\\\ a backslash). In a text (purpose, instruction, rule, text, verified_by, notes) a reference stands in braces, with its kind: {{stage build}}, {{step build "write tests"}}, {{rule pr naming}}, {{policy pr}}. Drillmaster keeps it right when the part is renamed or moved.
+A rule applies to a step because the step's instruction refers to it: {{rule pr naming}} attaches one rule, {{policy pr}} each rule of the policy, also the ones added later. The step's gate then checks it. An instruction can stand without a rule: Agent does it, and no gate checks it. Each rule must be used by a step before the change is handed in.
 Two braces that are no reference are written \\{{ ("$\\{{ github.ref }}").
 
-Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. An operation refers to parts as they are after the previous operation.
+Operations. These fields are markdown: instruction, purpose, rule, text, verified_by, notes, definition, and an option's description; start an instruction and a rule with one sentence that sums it up. Names, references, values and conditions are plain. An operation refers to parts as they are after the previous operation.
 {"op":"add_stage","name":"build","purpose":"<what the stage achieves>","after":"plan","steps":[{"name":"write tests","instruction":"<the work to do in this step, as an order to Agent> Follow {{rule test \\"red first\\"}}.","gate":"self","report":["test result"]}]}   (after: the stage it follows, "0" to put it first; omit to append)
 {"op":"change_stage","stage":"build","purpose":"..."}   (any of name, purpose, if ("" removes it))
 {"op":"remove_stage","stage":"build"}
 {"op":"add_step","stage":"build","after":"build \\"write tests\\"","step":{"name":"...","instruction":"...","gate":"self|drillmaster|owner","report":["..."],"skippable":"self|drillmaster|owner","if":"bug"}}   (after: the step it follows, "0" to put it first; omit to append. skippable and if are optional, see below)
-{"op":"change_step","step":"build \\"write tests\\"","gate":"drillmaster"}   (any of name, instruction, gate, report, skippable ("no" makes it unskippable), if ("" removes it). A new instruction replaces the whole text, so keep its references to rules)
+{"op":"change_step","step":"build \\"write tests\\"","gate":"drillmaster"}   (any of name, instruction, notes, gate, report, skippable ("no" makes it unskippable), if ("" removes it). A new instruction replaces the whole text, so keep its references to rules)
 A stage's or step's if makes it apply only to some work items, by their labels: label names joined with and, or, not and parentheses, "bug", "not bug", "bug or chore", "ui and not build". A name is the value Agent reported for the label, true or false; never is always false. Drillmaster skips it, saying why, for a work item it doesn't apply to; while it can't be told because a label is not reported, the work item waits for it. Use it for work only some work items need (a failing test first for a bug, a spec for a feature); use skippable when only the work can tell.
 A step's skippable says who decides that a work item can skip it (for example a step not every kind of work item needs); leave it out for a step every work item must do.
 A step's instruction can require a redo of earlier steps, in plain words: "If Owner asks for a change, redo {{step build \\"write tests\\"}}." or "If the fix changes the API, redo {{stage build}}." Agent then gets the work_item_redo call with the step, and Drillmaster's gate rejects a hand-in when the text required a redo that was not done.
@@ -475,8 +558,10 @@ A step's instruction can require a redo of earlier steps, in plain words: "If Ow
 {"op":"add_policy","name":"pr","rules":[{"name":"says what changes","rule":"the PR says what it changes","verified_by":"reading the PR description"}]}
 {"op":"change_policy","policy":"pr","name":"pull request"}   (a new name; the references follow it)
 {"op":"add_rule","policy":"pr","rule":{"name":"naming","rule":"...","verified_by":"..."}}
-{"op":"change_rule","rule":"pr naming","text":"...","verified_by":"..."}   (any of name, text, verified_by)
+{"op":"change_rule","rule":"pr naming","text":"...","verified_by":"..."}   (any of name, text, verified_by, notes)
 {"op":"remove_rule","rule":"pr naming"}
+A step and a rule can have notes, at most ${MAX_NOTES_LENGTH} characters: how it is written, and why, for those who write the workflow. Agent does not get them with the step's work, and no gate judges by them. "" removes them.
+{"op":"release_sentence","at":"build \\"write tests\\"","sentence":"<a sentence in kept>"}   (kept of a step or rule has the sentences Owner keeps, by overruling an error. This takes one back: the next review judges it again)
 {"op":"add_label","label":{"name":"bug","description":"<when the label is true>"}}   (Agent reports every label, true or false, with the call that moves the work item, and Drillmaster checks it)
 {"op":"change_label","label":"bug","description":"..."}   (any of name, description; a new name is written into every if that names the label)
 {"op":"remove_label","label":"bug"}   (refused while an if names it)
@@ -512,19 +597,24 @@ export interface ToolContract {
  * sees wrong or missing; it does not ask about open work items, which move to the new version at
  * once (round 33, Q1). It plans no experiment (issue #66): each version's scoreboard shows how it does.
  */
-export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[]) {
+export function buildStageReviewPrompt(state: ProjectState, events: readonly DrillmasterEvent[], staged: StagedState, after: WorkflowDocument, tools: readonly ToolContract[], toJudge: readonly string[]) {
   const workflow = state.workflow!
   const scoreboard = scoreboardOf(events, workflow.version)
   const openItems = Object.values(state.workItems).filter((item) => item.status === 'active')
   return [
-    "You are Drillmaster. Owner and Agent staged the changes below to the workflow, in a dialogue, and Agent hands them in for Owner's approval. They apply together as one workflow version.",
-    "Review them before Owner decides. Say plainly what you see wrong or missing: a change that doesn't do what its purpose says, a rule that doesn't say how it is verified, a work gate whose instruction doesn't refer to the rules it should check, a step without an instruction written as an order to Agent, a change that works against another. You only inform: Owner decides, and Agent changes the staged change if Owner wants.",
-    'A policy says what must be true, and the steps give the order of work. When a rule that these changes add or change contains a process (an order of work, or what to do at some step), say which rule, and what to move to a step.',
-    'A gate checks the rules that its step\'s instruction refers to, as {{rule <policy> <rule>}} or {{policy <policy>}}.',
+    "You are Drillmaster. Agent hands in the workflow changes below for Owner's approval.",
+    '',
+    PROCESS_AND_POLICY,
+    '',
+    'Judge the instructions and rules that the changes add or change, each as a whole.',
+    'Skip the sentences that Owner has decided to keep.',
     '',
     'The staged changes, in order:',
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}\n   ${JSON.stringify(change.ops)}`),
     ...(staged.note ? ['', `Owner's note on the version: what Owner expects from it, or what to watch: ${staged.note}`] : []),
+    '',
+    'The steps and rules to judge, each with its whole text as it is after the changes; `kept` has the sentences Owner keeps:',
+    ...(toJudge.length ? toJudge.map((ref) => `- ${ref}`) : ['- none']),
     '',
     "Drillmaster's tools, and what each accepts (the workflow works within these; it can't change them):",
     ...tools.map((tool) => `- ${tool.name}: ${tool.description.replace(/\n/g, ' ')}`),
@@ -542,15 +632,8 @@ export function buildStageReviewPrompt(state: ProjectState, events: readonly Dri
     ...(scoreboard ? scoreboardLines(scoreboard) : ['- no scoreboard']),
     '',
     'Answer with JSON only:',
-    '{"review":"<what you see wrong or missing; \"Nothing to add.\" if nothing>"}',
+    '{"errors":[{"at":"<the step or rule>","quote":"<the sentence, word for word>","why":"...","fix":"<a text that puts it right>"}],"warnings":[{"at":"<the step or rule>","why":"..."}],"review":"<a short summary>"}',
   ].join('\n')
-}
-
-/** Drillmaster's review of a hand-in. */
-export function readStageReviewAnswer(answer: unknown) {
-  const reviewAnswer = (typeof answer === 'string' ? extractFirstJsonObject(answer) : answer) as { review?: unknown } | undefined
-  if (!reviewAnswer || typeof reviewAnswer.review !== 'string') throw new InvalidAnswer(`Drillmaster's review has no review: ${JSON.stringify(answer).slice(0, MAX_ANSWER_IN_ERROR)}`)
-  return { review: reviewAnswer.review.trim() || 'Nothing to add.' }
 }
 
 /**

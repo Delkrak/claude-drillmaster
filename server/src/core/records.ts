@@ -19,7 +19,7 @@ import type { WorkflowDocument } from './workflow.js'
  */
 
 export const ITEM_KINDS = ['item_started', 'item_resumed', 'item_edited', 'item_updated', 'item_update_told', 'redo_queued', 'goto', 'item_stopped', 'item_abandoned', 'item_delivered'] as const
-export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered'] as const
+export const STAGING_KINDS = ['change_staged', 'stage_rebased', 'stage_handed_in', 'stage_decided', 'stage_dropped', 'stage_noted', 'stage_advised', 'stage_asked', 'stage_ask_answered', 'stage_hand_in_refused', 'stage_overruled'] as const
 
 export const RECORD_KINDS = [
   ...ITEM_KINDS,
@@ -255,6 +255,8 @@ export const EVENT_TYPES_OF_KIND: Readonly<Record<string, readonly DrillmasterEv
   stage_advised: ['stage_advised'],
   stage_asked: ['stage_asked'],
   stage_ask_answered: ['stage_ask_answered'],
+  stage_hand_in_refused: ['stage_hand_in_refused'],
+  stage_overruled: ['stage_overruled'],
   session: ['session_registered', 'session_bound'],
   deprecated: ['deprecated'],
 }
@@ -481,6 +483,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
             ...(event.staged?.advice ? { redo_advice: event.staged.advice } : {}),
             staged_changes: (event.staged?.changes ?? []).map((change) => ({ change: change.change, purpose: change.purpose })),
             ...(event.staged ? { hand_in: event.staged.hand_in } : {}),
+            ...(event.staged?.kept?.length ? { owner_keeps: event.staged.kept } : {}),
           },
           { version: event.workflow.version },
         ),
@@ -513,6 +516,10 @@ function project(event: DrillmasterEvent): BaseRecord[] {
       return [head('stage_asked', { ask: event.ask, edit: { action: event.staging.action, ...(event.staging.n !== undefined ? { n: event.staging.n } : {}), ...(event.staging.change !== undefined ? { change: event.staging.change } : {}), ...(event.staging.purpose !== undefined ? { purpose: event.staging.purpose } : {}) }, on_version: event.on_version })]
     case 'stage_ask_answered':
       return [head('stage_ask_answered', { ask: event.ask, quote: event.quote })]
+    case 'stage_hand_in_refused':
+      return [head('stage_hand_in_refused', { errors: event.errors.map(({ n, at, text, why, fix }) => ({ n, at, text, why, fix })), review: event.review })]
+    case 'stage_overruled':
+      return [head('stage_overruled', { refusal: event.refusal, error: event.error, at: event.part, text: event.text, quote: event.quote })]
     case 'session_registered':
       return [head('session', { what: 'registered', source: event.source })]
     case 'session_bound':

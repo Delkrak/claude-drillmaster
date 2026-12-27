@@ -1,8 +1,8 @@
-import type { AskedEdit, GateType, NewEvent } from './events.js'
+import type { AskedEdit, GateType, HandInError, NewEvent } from './events.js'
 import { namesInKey, readable, refOfGuid, resolveRef, rulesOfStep, stepGuidAt, stepName } from './refs.js'
 import type { WordsWindow } from './ownerWords.js'
-import { handInName, handInVersion } from './stage.js'
-import { questionKeyOf, type ProjectState, type WorkItemState } from './state.js'
+import { handInName, handInVersion, ownerKeepsNow } from './stage.js'
+import { openErrors, questionKeyOf, standingRefusal, type ProjectState, type WorkItemState } from './state.js'
 import { atStep, decideSkip, forStepField, DELIVER_LINE, describeMove, moveOn, nextPosition, queueOf, redoHeadOf, redoneSince, redoStepsOf, Refused, resumeLine, stepAt, whereItemIs, workflowOfWorkItem, type PlannedGoto, type PlannedRedo, type PostMortemArgs } from './work.js'
 import type { WorkflowDocument } from './workflow.js'
 
@@ -34,6 +34,8 @@ export type OwnerQuestion = {
   | { kind: 'redo_remove'; work_item_id: string; step_guid: string; queued_by: string; stage: number; step: number; why: string }
   | { kind: 'staged_change'; hand_in: number }
   | { kind: 'staged_drop'; edit: string }
+  /** Whether Owner overrules an error of the refused hand-in that stands (round 39, D13): read first in every workflow_stage call. */
+  | { kind: 'staged_overrule'; refusal: string; error: number }
   /**
    * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
    * work_item_abandon, since the item's last move. It carries the call's checked reason and post
@@ -254,6 +256,8 @@ function stepSkipQuestion(state: ProjectState, item: WorkItemState): OwnerQuesti
  * workflow version it makes, or its number (issue #64).
  */
 function stagedChangeQuestion(state: ProjectState): OwnerQuestion | undefined {
+  // Handed in again with nothing changed, and refused: there is nothing to approve (round 39, D9).
+  if (openErrors(state).length) return undefined
   const handIn = state.staged?.hand_in
   if (!state.staged || !handIn || handIn.decided) return undefined
   const version = handInVersion(state)
@@ -263,7 +267,7 @@ function stagedChangeQuestion(state: ProjectState): OwnerQuestion | undefined {
     hand_in: handIn.n,
     question: `Hand-in ${handIn.n} of the staged change${version ? `, which makes workflow ${version}` : ''}: ${state.staged.changes.length} change${state.staged.changes.length === 1 ? '' : 's'} to the workflow, applied together as one version. Does Owner approve ${handInName(state)}? Owner's yes counts only when it names ${names}; a no or a change request sends it back.`,
     header: version ? `Workflow ${version}` : `Hand-in ${handIn.n}`,
-    decides_on: stagedPreview(state.staged, handIn, version),
+    decides_on: stagedPreview(state.staged, handIn, version, ownerKeepsNow(state)),
   }
 }
 
@@ -278,6 +282,23 @@ export function stagedDropQuestion(state: ProjectState): OwnerQuestion | undefin
     decides_on: stagedPreview(state.staged, null),
   }
 }
+
+/** One question for each error of a refused hand-in that Owner has not overruled (round 39, D13). */
+export function overruleQuestions(state: ProjectState): OwnerQuestion[] {
+  const refusal = standingRefusal(state)
+  if (!refusal) return []
+  return openErrors(state).map((error) => ({
+    kind: 'staged_overrule' as const,
+    refusal: refusal.event,
+    error: error.n,
+    question: `Did Owner overrule error ${error.n} of Drillmaster's review, so this sentence stays as it is? Accepted when Owner said that the sentence stays, is no error, or is overruled ("overrule all" counts for each error). A bare yes counts only as the answer to Agent's question whether to keep this sentence. A wish to fix or change the sentence is rejected. Never weigh whether Owner is right.`,
+    header: `Error ${error.n}`,
+    decides_on: [`Error ${error.n} of ${refusal.errors.length}, ${errorName(error)}, in ${error.at}: "${error.text}"`, `Why: ${error.why}`, ...(error.fix ? [`Drillmaster's fix: ${error.fix}`] : [])].join('\n'),
+  }))
+}
+
+/** What an error is, in Owner's words (round 39, Q10). */
+export const errorName = (error: Pick<HandInError, 'kind'>) => (error.kind === 'step' ? 'policy in process' : 'process in policy')
 
 /**
  * Whether Owner said to abandon the work item (issue #44): read only when Agent calls
@@ -341,13 +362,15 @@ export function itemGotoQuestion(state: ProjectState, args: { work_item_id: stri
 }
 
 /** What Owner approves in a hand-in: each change, Owner's note, and Drillmaster's review. */
-export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string) {
+export function stagedPreview(staged: NonNullable<ProjectState['staged']>, handIn: NonNullable<NonNullable<ProjectState['staged']>['hand_in']> | null, version?: string, keeps: readonly { at: string; sentence: string }[] = []) {
   return [
     `## The changes (${staged.changes.length})${version ? `, making workflow ${version}` : ''}`,
     ...staged.changes.map((change, index) => `${index + 1}. ${change.change}: ${change.purpose || 'no purpose given'}`),
     ...(staged.note ? ['', '## Your note', staged.note] : []),
     // Owner sees the redo advice before Owner approves (round 33, D7).
     ...(staged.advice ? ['', '## Redo advice for open work items', staged.advice] : []),
+    // What Owner overruled is part of what Owner approves (round 39, D12).
+    ...(keeps.length ? ['', '## Owner keeps', ...keeps.map(({ at, sentence }) => `- ${at}: "${sentence}"`)] : []),
     ...(handIn ? ['', "## Drillmaster's review", handIn.review || 'Nothing to add.'] : []),
   ].join('\n')
 }
@@ -513,6 +536,15 @@ export function decideOwnerQuestion(state: ProjectState, question: OwnerQuestion
         lines: [`Owner had work item ${item.issue} go ${question.goto.direction} to step ${to}${inChat(chat)}.`],
       }
     }
+    case 'staged_overrule': {
+      const error = standingRefusal(state)?.errors.find((candidate) => candidate.n === question.error)
+      if (!error) return { events: [], lines: [] }
+      if (!accepted) return { events: [], lines: [`Owner did not overrule error ${error.n}, in ${error.at}: "${quote(chat.quote)}".`] }
+      return {
+        events: [{ type: 'stage_overruled', refusal: question.refusal, error: error.n, began: state.staged!.began, part_guid: error.part_guid, part: error.at, text: error.text, sentences: error.sentences, quote: chat.quote, owner_words: chat.owner_words }],
+        lines: [`Owner keeps "${error.text}" in ${error.at}${inChat(chat)}.`],
+      }
+    }
     case 'staged_drop':
       return accepted
         ? { events: [{ type: 'stage_dropped', base: state.latestStagingEvent, quote: chat.quote, owner_words: chat.owner_words }], lines: [`Owner had the staged change dropped${inChat(chat)}. Nothing is staged now.`] }
@@ -610,6 +642,7 @@ export function wordsWindowOf(state: ProjectState, question: OwnerQuestion): Wor
   if (question.kind === 'item_goto') return { since: 'event', event: question.since, item: question.work_item_id }
   if (question.kind === 'staged_change') return { since: 'event', event: state.staged!.hand_in!.event }
   if (question.kind === 'staged_drop') return { since: 'event', event: question.edit }
+  if (question.kind === 'staged_overrule') return { since: 'event', event: question.refusal }
   if (question.kind === 'staged_edit') return { since: 'event', event: state.stagingWordsSince, used: state.stagingWordsUsed }
   if (question.stage === null || question.step === null) return { since: 'start', work_item_id: question.work_item_id }
   const workflow = workflowOfWorkItem(state, state.workItems[question.work_item_id]!)

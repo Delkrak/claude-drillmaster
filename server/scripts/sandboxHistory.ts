@@ -68,7 +68,7 @@ async function oneLife(seed: DrillmasterEvent[], traces: number) {
     await json('work_item_status', { token })
   }
   const { policies } = (await app.state(dir)).workflow!
-  const accepted = (policy: string) => policies.find(({ name }) => name === policy)!.rules.map(({ name }) => ({ rule: `${policy} "${name}"`, accepted: true, evidence: 'checked' }))
+  const accepted = (policy: string, ...only: string[]) => policies.find(({ name }) => name === policy)!.rules.filter(({ name }) => !only.length || only.includes(name)).map(({ name }) => ({ rule: `${policy} "${name}"`, accepted: true, evidence: 'checked' }))
 
   await app.hook(dir, 'SessionStart', { session_id: SESSION, source: 'startup' })
   await app.hook(dir, 'UserPromptSubmit', { session_id: SESSION, prompt: `work on ${LIFE_KEY}` })
@@ -84,11 +84,11 @@ async function oneLife(seed: DrillmasterEvent[], traces: number) {
   await app.hook(dir, 'PostToolUse', { session_id: SESSION, tool_name: 'mcp__drillmaster__work_item_start', tool_input: { key: LIFE_KEY }, tool_response: { work_item_id: id } })
   const pairs = Math.max(1, Math.round(traces / 2))
   await traceSome(Math.floor(pairs / 2))
-  await json('work_item_gate', { token, step: 'plan "restate the issue"', text: 'The issue, restated.' })
+  await json('work_item_gate', { token, step: 'plan "restate the issue"', text: 'The issue, restated.', self_check_report: accepted('plan', 'restates the issue') })
   await json('work_item_gate', { token, step: 'plan "agree the plan"', text: 'The plan.' })
   await ownerApproves(id, token)
   await traceSome(Math.ceil(pairs / 2))
-  await json('work_item_gate', { token, step: 'build "write the code"', text: 'The commits.' })
+  await json('work_item_gate', { token, step: 'build "write the code"', text: 'The commits.', self_check_report: accepted('code') })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })
   await json('work_item_gate', { token, step: 'build "run the tests"', text: 'All green.', self_check_report: accepted('tests') })
   reviewer.enqueue('gate', { accepted: true, rule: null, why: 'Approved.' })

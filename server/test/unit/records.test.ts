@@ -36,7 +36,7 @@ describe('records of the full log', () => {
   it('every record kind of D4 is made from the fixture, each with its head', () => {
     const records = all()
     // A redo and a goto (round 33) are not in the fixture: test/api/redo.test.ts and test/api/goto.test.ts query their records.
-    const notInFixture = new Set(['stage_rebased', 'stage_dropped', 'stage_asked', 'stage_ask_answered', 'redo_queued', 'goto'])
+    const notInFixture = new Set(['stage_rebased', 'stage_dropped', 'stage_asked', 'stage_ask_answered', 'stage_hand_in_refused', 'stage_overruled', 'redo_queued', 'goto'])
     for (const kind of RECORD_KINDS.filter((kind) => !notInFixture.has(kind))) {
       expect(records.some((record) => record.kind === kind), kind).toBe(true)
     }

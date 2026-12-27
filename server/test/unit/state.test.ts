@@ -35,6 +35,8 @@ describe('folding events', () => {
       stagingWordsSince: null,
       stagingWordsUsed: {},
       stageAsk: null,
+      stageRefusals: {},
+      stageOverrules: [],
       latestStagingEvent: null,
       ignoredStaging: [],
       ignoredItemEvents: [],

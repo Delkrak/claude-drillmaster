@@ -64,8 +64,14 @@ what matters. Names, references and values stay plain.
      renamed or moved. Write `\{{` for braces that are no reference.
    - **A step's text decides which rules its gate checks:** the rules it references, and each rule
      of a policy it references with `{{policy pr}}`. There is no separate list of rules.
-   - **A policy says what must be true, and contains no process.** The step gives the order of work
-     and references the rules. When Owner's idea mixes them, propose a rule and a step.
+   - **Process goes in a step, policy in a rule:** see *Process or policy* below. When Owner's idea
+     mixes them, propose a rule and a step. An instruction can stand without a rule: Agent does it,
+     and no gate checks it.
+   - **Show the final text before you ask.** Owner sees the text you stage, with its rules, in a
+     message of its own or in the question itself: the question can cover the text above it.
+   - **`notes`** (optional, on a step or a rule, at most 500 characters): how it is written, and why,
+     for those who write the workflow. Agent does not see them with the step's work, and no gate
+     judges by them: what the work needs goes in the instruction or in a rule.
    - A reference can name a part that a later change adds. The hand-in is refused while a reference
      names nothing or a removed part, or while no step uses a rule. `show` lists what is left to fix.
 
@@ -109,6 +115,48 @@ what matters. Names, references and values stay plain.
      withdraws a hand-in too.
 5. **When Owner is happy with it**, or says to hand it in or commit it, load
    `/drillmaster:commit-workflow-changes`. Don't call `hand_in` or `apply` from here.
+
+## Process or policy
+
+Process names the work to do. It stands in a step.
+Policy sets a requirement that the work or its result must meet. It stands in a rule.
+
+Process in policy is an error.
+Policy in process is an error.
+Sub optimal process or policy is a warning.
+
+Drillmaster refuses a hand-in with an error. A warning is for Owner to know.
+
+To put an error right:
+
+1. Is there a requirement in the sentence, or behind it? Write it as a rule, and refer to it from
+   the step.
+2. If there is none, it is only about what to do or when: it goes in a step.
+
+Errors:
+
+| Wrong | Why | Right |
+|---|---|---|
+| Rule: "If a test is wrong, fix it in its own commit." | Process in policy | Rule: "Failing tests are fixed in their own commit." |
+| Rule: "Owner must approve the objective before the specification is written." | Process in policy: an order of work | Rule: "An objective has Owner's approval." The steps have the order. |
+| Rule: "The maximum is three reviews. Then Owner decides." | Process in policy: when to stop, and what to do next | Step: "Repeat the review until it finds nothing, at most three times. Then ask Owner." |
+| Step: "Write the specification. It must have a mock." | Policy in process | Step: "Write the specification, following `{{rule spec "has a mock"}}`." Rule: "A specification has a mock." |
+| Step: "Write the specification with a mock." | Policy in process: the mock is a requirement | The same step and rule as above. |
+| Step: "Make sure that all tests pass." | Policy in process | Step: "Run the tests and fix the cause of each failure, following `{{rule tests pass}}`." Rule: "All tests pass." |
+| Step: "Ask Owner to review the PR. Do not merge." | Policy in process: the second sentence | Step: "Ask Owner to review the PR, and wait for the answer, following `{{rule pr "merged with approval"}}`." Rule: "A PR is merged only with Owner's approval." |
+| Step: "Leave the mock out only when Owner says that it is not necessary." | Policy in process: when a requirement does not hold | Rule: "A specification has a mock, unless Owner says that it is not necessary." |
+
+Warnings:
+
+| Sub optimal | Better |
+|---|---|
+| Step *write a draft* refers to the rule "A specification has Owner's approval." Its gate rejects each correct draft. | The step where Owner approves refers to it. |
+| Step: "Correct each failure. Then go back to line 1." It never ends. | Step: "Repeat until a review finds no failure, at most three times. Then ask Owner." |
+
+**A sentence that Owner keeps.** Owner can overrule an error, and the sentence then stands in `kept`
+on its step or rule for as long as it has the same words. Only Owner's own words put it there. To
+take one back in the applied workflow, stage `release_sentence {at, sentence}` with Owner's yes. In a
+change that is not applied yet, have the sentence fixed instead.
 
 ## Dropping it
 

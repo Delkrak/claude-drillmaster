@@ -86,6 +86,8 @@ const TYPES: Readonly<Record<DrillmasterEvent['type'], true>> = {
   stage_advised: true,
   stage_asked: true,
   stage_ask_answered: true,
+  stage_hand_in_refused: true,
+  stage_overruled: true,
   deprecated: true,
 }
 

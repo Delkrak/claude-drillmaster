@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { averageMeasure, measureBaseline, measureDeliveredItems, TOKEN_MEASURES, TOKENS_LEFT_OUT } from '../../src/core/measures.js'
-import { applyWorkflowOps, InvalidChange, levelOfOp, readStageReviewAnswer, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
+import { applyWorkflowOps, InvalidChange, levelOfOp, WORKFLOW_OP_REFERENCE, WorkflowOp } from '../../src/core/retro.js'
 import { applyStagedChanges } from '../../src/core/stage.js'
 import type { WorkflowDocument } from '../../src/core/workflow.js'
 import { workflowZero, WorkflowDocument as WorkflowSchema } from '../../src/core/workflow.js'
@@ -136,11 +136,6 @@ describe('applying a plan', () => {
 })
 
 describe("reading Drillmaster's review of a staged change", () => {
-  it('reads the review alone: no experiment any more (issue #66)', () => {
-    expect(readStageReviewAnswer({ review: 'Fine.', experiment: { measure: 'gate_rejections_per_item', purpose: 'p' } })).toEqual({ review: 'Fine.' })
-    expect(readStageReviewAnswer('Looks good: {"review": "Fine."}')).toEqual({ review: 'Fine.' })
-  })
-
   it('sets the version level from what changes', () => {
     expect(levelOfOp({ op: 'add_step', stage: 'build', step: { ...testStep } })).toBe('major')
     expect(levelOfOp({ op: 'change_step', step: 'build "run the tests"', instruction: 'Run it twice.' })).toBe('minor')

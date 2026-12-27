@@ -1,3 +1,4 @@
+import { writersMatch } from '../ui/WriterNotes'
 import * as stylex from '@stylexjs/stylex'
 import type { RemovedStep } from '../types'
 import { RefLinks, refHrefOf } from '../ui/refs'
@@ -185,6 +186,7 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
             if (!needle) return false
             if (candidate.process.instruction.toLowerCase().includes(needle)) return true
             if (candidate.was?.instruction.toLowerCase().includes(needle)) return true
+            if (writersMatch(candidate.process, needle)) return true
             if (candidate.process.report.some((item) => item.toLowerCase().includes(needle))) return true
             if (candidate.was?.report.some((item) => item.toLowerCase().includes(needle))) return true
             return candidate.process.rules.some(
@@ -192,7 +194,8 @@ export function ProcessPage({ projectId, at, step = null }: { projectId: string;
                 rule.policy.toLowerCase().includes(needle) ||
                 rule.name.toLowerCase().includes(needle) ||
                 rule.rule.toLowerCase().includes(needle) ||
-                rule.verified_by.toLowerCase().includes(needle),
+                rule.verified_by.toLowerCase().includes(needle) ||
+                writersMatch(rule, needle),
             )
           }
           const stepMatches = (candidate: ShownStep) => {

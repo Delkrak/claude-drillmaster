@@ -15,6 +15,7 @@ import { Loading } from '../ui/Loading'
 import { Markdown } from '../ui/Markdown'
 import { Shell } from '../ui/Shell'
 import { TextDiff } from '../ui/TextDiff'
+import { sameForWriters, WriterNotes, writersMatch } from '../ui/WriterNotes'
 import { ProjectNav, stagedIndicatorOf } from './ProjectNav'
 import { StagedBand } from './workflow/StagedBand'
 import { StepHistoryModal } from './workflow/StepHistoryModal'
@@ -406,7 +407,7 @@ function diffPolicies(base: readonly WorkflowPagePolicy[], after: readonly Workf
     const rules: ShownPolicyRule[] = p.rules.map((rule) => {
       const oldRule = baseRulesByGuid.get(rule.guid) ?? null
       if (!oldRule) return { rule, mark: 'new', was: null }
-      const changed = oldRule.name !== rule.name || oldRule.rule !== rule.rule || oldRule.verified_by !== rule.verified_by
+      const changed = oldRule.name !== rule.name || oldRule.rule !== rule.rule || oldRule.verified_by !== rule.verified_by || !sameForWriters(oldRule, rule)
       return { rule, mark: changed ? 'changed' : null, was: changed ? oldRule : null }
     })
     if (oldPolicy) {
@@ -556,6 +557,7 @@ function PoliciesContent({
             r.name.toLowerCase().includes(needle) ||
             r.rule.toLowerCase().includes(needle) ||
             r.verified_by.toLowerCase().includes(needle) ||
+            writersMatch(r, needle) ||
             r.steps.some((s) => s.ref.toLowerCase().includes(needle)) ||
             Boolean(was && (was.name.toLowerCase().includes(needle) || was.rule.toLowerCase().includes(needle) || was.verified_by.toLowerCase().includes(needle))),
         )
@@ -568,11 +570,12 @@ function PoliciesContent({
     const set = new Set<string>()
     for (const p of visiblePolicies) {
       for (const { rule: r, was } of p.rules) {
-        const verifiedChanged = Boolean(was && was.verified_by !== r.verified_by)
+        const verifiedChanged = Boolean(was && (was.verified_by !== r.verified_by || !sameForWriters(was, r)))
         const searchInDetail = Boolean(
           needle &&
             !searchClosedRules.has(r.ref) &&
             (r.verified_by.toLowerCase().includes(needle) ||
+              writersMatch(r, needle) ||
               r.steps.some((s) => s.ref.toLowerCase().includes(needle)) ||
               Boolean(was && was.verified_by.toLowerCase().includes(needle))),
         )
@@ -880,6 +883,8 @@ function PoliciesContent({
                               <p {...stylex.props(styles.muted)}>No verification method specified.</p>
                             )}
                           </div>
+
+                          <WriterNotes part={r} before={entry.was} divided highlight={needle} />
 
                           <div {...stylex.props(styles.block, styles.blockDivider)}>
                             <p {...stylex.props(styles.blockLabel)}>Checked at</p>
