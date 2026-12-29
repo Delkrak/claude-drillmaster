@@ -1,6 +1,6 @@
 import { deliveryCounts, firstClosingOf } from './closing.js'
 import { complaintsByTool } from './drillmasterPage.js'
-import type { Artifact, DrillmasterEvent, MeasureJudgement, WorkTrace } from './events.js'
+import type { Artifact, DrillmasterEvent, MeasureJudgement, MeasuresJudged, WorkTrace } from './events.js'
 import type { Feedback } from './feedback.js'
 import { ownerInputsOf } from './ownerInputs.js'
 import { BUILT_IN_STEP_NAME, refInVersions, stepGuidAt, stepGuidOfCall } from './refs.js'
@@ -424,7 +424,7 @@ function project(event: DrillmasterEvent): BaseRecord[] {
     case 'post_mortem_written':
       return [head('post_mortem', { keep: feedbackOf(event.keep), change: feedbackOf(event.change) })]
     case 'measures_judged':
-      return [head('measures_judged', { ...measuredFields(event.measured ?? [], event.judged_through), ...(event.error ? { error: event.error } : {}) })]
+      return [head('measures_judged', { ...measuredFields(event.measured ?? [], event.judged_through), ...howRecorded(event), ...(event.error ? { error: event.error } : {}) })]
     case 'work_trace':
       return traceRecords(event, head)
     case 'owner_asked':
@@ -565,6 +565,13 @@ function measuredFields(measured: readonly MeasureJudgement[], through: string |
   }
 }
 
+/** How a judgement of the measures was made (round 41, D10 and D13). */
+const howRecorded = (event: MeasuresJudged) => ({
+  ...(event.last_events ? { judged_from_last_events: true } : {}),
+  ...(event.tool_chars === undefined ? {} : { tool_chars: event.tool_chars }),
+  ...(event.texts_cut ? { texts_cut: event.texts_cut } : {}),
+})
+
 /** A trace's records: a finished tool call, Agent's end-of-turn message. Owner's words and Agent's questions are derived (D8). */
 function traceRecords(event: WorkTrace, head: (kind: RecordKind, fields: Record<string, unknown>, more?: Partial<BaseRecord>) => BaseRecord): BaseRecord[] {
   if (event.hook === 'Stop' && event.agent_message !== undefined) {
@@ -590,7 +597,7 @@ function traceRecords(event: WorkTrace, head: (kind: RecordKind, fields: Record<
 }
 
 /** A gate call is traced after the item moved on: it is placed at the step its input names, as the item page does. */
-function gateCallStep(event: WorkTrace): StepPlace | undefined {
+export function gateCallStep(event: WorkTrace): StepPlace | undefined {
   if (!GATE_TOOL_NAME.test(event.tool ?? '') || !event.input) return undefined
   try {
     const named = (JSON.parse(event.input) as { step?: unknown }).step

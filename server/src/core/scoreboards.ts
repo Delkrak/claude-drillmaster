@@ -1,5 +1,5 @@
 import type { DrillmasterEvent } from './events.js'
-import { averageMeasure, COUNTED_MEASURE_NAMES, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './measures.js'
+import { averageMeasure, COUNTED_MEASURE_NAMES, isCountedMeasure, itemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED, whyNotComparable, type ItemMeasures } from './measures.js'
 import { refOfGuid, stepName } from './refs.js'
 import { foldState } from './state.js'
 import { compareVersions, type WorkflowDocument } from './workflow.js'
@@ -20,6 +20,8 @@ export interface ScoreboardMeasure {
   before: { version: string; average: number; items: number } | null
   /** A judged measure whose definition differs on the version before. */
   definition_changed: boolean
+  /** Why a judged measure's averages, here and on the version before, can't be compared (round 41). */
+  not_comparable?: string
   /** Of a token measure: the items delivered on the version it has no value for, by why (issue #69). */
   left_out: Record<string, number>
 }
@@ -84,11 +86,13 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
       const counted = itemsWithMeasure(items, name)
       let before: ScoreboardMeasure['before'] = null
       let beforeWorkflow: WorkflowDocument | undefined
+      let beforeItems: ItemMeasures[] = []
       for (const earlier of versions.slice(0, index).reverse()) {
         const earlierItems = itemsWithMeasure(itemsOf(earlier.version), name)
         if (earlierItems.length === 0) continue
         before = { version: earlier.version, average: averageMeasure(earlierItems, name)!, items: earlierItems.length }
         beforeWorkflow = earlier
+        beforeItems = earlierItems
         break
       }
       const judged = !isCountedMeasure(name)
@@ -97,6 +101,7 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
         const why = item.left_out?.[name]
         if (why) leftOut[why] = (leftOut[why] ?? 0) + 1
       }
+      const notComparable = whyNotComparable(name, [{ items: counted }, ...(before ? [{ items: beforeItems, of: `${beforeItems.length} on ${before.version}` }] : [])])
       return {
         name,
         kind: judged ? 'judged' : 'counted',
@@ -104,6 +109,7 @@ export function scoreboardsOf(events: readonly DrillmasterEvent[], at?: string):
         items: counted.length,
         before,
         definition_changed: judged && before !== null && definitionOf(beforeWorkflow, name) !== definitionOf(workflow, name),
+        ...(notComparable ? { not_comparable: notComparable } : {}),
         left_out: leftOut,
       }
     })
@@ -142,14 +148,14 @@ export const scoreboardOf = (events: readonly DrillmasterEvent[], version: strin
 
 /** A scoreboard in a few lines, for Agent and Drillmaster to read. */
 export function scoreboardLines(scoreboard: Scoreboard): string[] {
-  const leftOut = (measure: ScoreboardMeasure) => {
+  const remarks = (measure: ScoreboardMeasure) => {
     const reasons = Object.entries(measure.left_out ?? {})
-    return reasons.length ? `; left out: ${reasons.map(([why, count]) => `${count} ${why}`).join(', ')}` : ''
+    return `${measure.not_comparable ? `; ${measure.not_comparable}` : ''}${reasons.length ? `; left out: ${reasons.map(([why, count]) => `${count} ${why}`).join(', ')}` : ''}`
   }
   const measureLine = (measure: ScoreboardMeasure) => {
-    if (measure.average === null) return `  - ${measure.name}: no items yet${measure.before ? ` (${measure.before.version}: ${measure.before.average}, ${measure.before.items} items)` : ''}${leftOut(measure)}`
+    if (measure.average === null) return `  - ${measure.name}: no items yet${measure.before ? ` (${measure.before.version}: ${measure.before.average}, ${measure.before.items} items)` : ''}${remarks(measure)}`
     const before = measure.before ? `; ${measure.before.version}: ${measure.before.average}, ${measure.before.items} items${measure.definition_changed ? ', definition changed' : ''}` : '; no version before to compare'
-    return `  - ${measure.name}: ${measure.average}, ${measure.items} items so far${before}${leftOut(measure)}`
+    return `  - ${measure.name}: ${measure.average}, ${measure.items} items so far${before}${remarks(measure)}`
   }
   return [
     `- workflow ${scoreboard.version}: ${scoreboard.delivered.length} items delivered${scoreboard.abandoned ? `, ${scoreboard.abandoned} abandoned` : ''}${scoreboard.note ? `; note: ${scoreboard.note}` : ''}`,

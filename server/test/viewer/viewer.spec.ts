@@ -141,6 +141,10 @@ test('opens a work item on its route: lit where it went, faded where it skipped,
   await expect(page.getByTestId('key')).not.toContainText('sent back')
   // Measures card shows canonical working time and opens the cost/tokens breakdown modal on click.
   await expect(page.getByTestId('item-measures')).toBeVisible()
+  const oldWay = page.getByTestId('item-measure-not-comparable').first()
+  await expect(oldWay).toHaveText('not comparable: judged in the old way, from the last 200 events')
+  // It can be read in full: the tile is narrow, and cut it off before "not comparable".
+  expect(await oldWay.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true)
   await expect(page.getByTestId('item-measure-minutes')).toContainText(/\d+[smh]/)
   // A recorded run from before Drillmaster counted tokens (issue #69): the modal says why it has none.
   await page.getByTestId('item-measure-cost').click()
@@ -244,7 +248,7 @@ test('lists the changes to the workflow, numbers first, and opens one to why it 
   // Each version's scoreboard headline, before and after, and how many items it rests on: no experiment verdict (issue #66).
   await expect(changes.getByTestId('measure')).toHaveText(['0→0', '1→0', '1→–'])
   await expect(changes.getByTestId('verdict')).toHaveText(['2 items so far', '2 items so far', 'no items yet'])
-  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'owner_friction_per_item: 0 over 2 items · 1 on 1.0.0, over 2 items')
+  await expect(changes.nth(1).getByTestId('verdict')).toHaveAttribute('data-tip', 'owner_friction_per_item: 0 over 2 items · 1 on 1.0.0, over 2 items · 2 of 2 and 2 of 2 on 1.0.0 judged in the old way, from the last 200 events: not comparable')
   await changes.nth(1).getByRole('button').click()
   const detail = page.getByTestId('change-detail')
   await expect(detail).toContainText('quote the failing test output')
@@ -614,6 +618,8 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   await expect(page.getByTestId('project-objective')).toContainText('fix bugs')
   await expect(page.getByTestId('measure-cards')).toBeVisible()
   await expect(page.getByTestId('measure-trends')).toBeVisible()
+  // This run was judged before 0.37.0, from the last events only: its numbers say so (round 41).
+  await expect(page.getByTestId('measure-not-comparable').first()).toContainText('judged in the old way, from the last 200 events: not comparable')
   await page.getByTestId('stage-row').first().click()
   await page.getByTestId('walk-step').filter({ hasText: 'write down what is wrong or wanted' }).click()
   await expect(page.getByTestId('step-popup')).toBeVisible()
@@ -658,6 +664,7 @@ test('overhaul: objective, measure cards, trends, unified step & stage modals, r
   await page.getByTestId('change').nth(1).getByRole('button').click()
   await expect(page.getByTestId('change-detail')).not.toContainText('hypothesis')
   await expect(page.getByTestId('change-detail').getByTestId('scoreboard-measure').first()).toBeVisible()
+  await expect(page.getByTestId('change-detail').getByTestId('scoreboard-measure').filter({ hasText: 'not comparable' }).first()).toContainText('judged in the old way')
   await page.getByTestId('changes-tabs').getByRole('tab', { name: /retrospectives/ }).click()
   await expect(page.getByText('No retrospectives have been run yet.')).toBeVisible()
   await expect(page.getByTestId('retro-card')).toHaveCount(0)

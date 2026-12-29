@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { workflowEdits } from './changesPage.js'
 import { REPORT_KINDS, type DrillmasterEvent } from './events.js'
 import { sameKey } from './issueKey.js'
-import { FIRST_VERSION_COUNTING_TOKENS, measureDeliveredItems, STEP_NOT_RECORDED, type ItemMeasures } from './measures.js'
+import { FIRST_VERSION_COUNTING_TOKENS, howJudgedOf, measureDeliveredItems, STEP_NOT_RECORDED, type ItemMeasures } from './measures.js'
 import type { OwnerInputRole } from './ownerInputs.js'
 import {
   DERIVED_KINDS,
@@ -877,5 +877,6 @@ function measureRow(row: ItemMeasures, context: ReturnType<typeof contextOf>, ex
     ...(row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName(guid), parts.map((part) => ({ step: stepName(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {}),
     rejections_by_rule: byName(row.rejections_by_rule, context.ruleLabel),
     ...(row.left_out ? { left_out: row.left_out } : {}),
+    ...howJudgedOf(row),
   }
 }

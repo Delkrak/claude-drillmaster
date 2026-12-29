@@ -115,6 +115,13 @@ const styles = stylex.create({
     overflow: 'hidden',
     textOverflow: 'ellipsis',
   },
+  tileNote: {
+    fontSize: font.sizeXs,
+    fontWeight: font.weightMedium,
+    lineHeight: 1.4,
+    color: colors.dim,
+    overflowWrap: 'anywhere',
+  },
   pill: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -350,6 +357,11 @@ export function ItemMeasuresCard({ page }: { page: WorkItemPage }) {
                   {judged ? count : '—'}
                 </span>
                 <span {...stylex.props(styles.tileSub)}>{judged ? (count === 1 ? '1 occurrence' : `${count} occurrences`) : 'not judged yet'}</span>
+                {judged && page.judged_from_last_events && (
+                  <span data-testid="item-measure-not-comparable" {...stylex.props(styles.tileNote)}>
+                    not comparable: judged in the old way, from the last 200 events
+                  </span>
+                )}
               </div>
             )
           })}

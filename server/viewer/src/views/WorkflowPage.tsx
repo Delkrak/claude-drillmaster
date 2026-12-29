@@ -95,13 +95,13 @@ export function WorkflowPage({ projectId, at }: { projectId: string; at: string 
             ...(!at && projectData
               ? projectData.measures.map((measure) => {
                   const measured = measure.per_item.filter((item) => item.value !== null).length
-                  const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
+                  const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all && !measure.not_comparable
                   const label = measure.name.replace(/_/g, ' ')
                   return {
                     label,
                     value: fmt(measure.last_5 ?? measure.all),
                     unit: measure.last_5 !== null ? 'last 5' : undefined,
-                    note: measured === 0 ? 'no measured items yet' : undefined,
+                    note: measured === 0 ? 'no measured items yet' : measure.not_comparable,
                     tip: definitions.get(measure.name),
                     helped: improved,
                   }

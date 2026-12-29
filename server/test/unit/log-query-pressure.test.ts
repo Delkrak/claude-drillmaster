@@ -41,14 +41,19 @@ const trace = (id: string, more: Record<string, unknown>) => (at: string) =>
   ({ id, at, type: 'work_trace', session_id: 'sX', work_item_id: null, stage: null, step: null, hook: 'PostToolUse', tool: 'Bash', ...more }) as unknown as DrillmasterEvent
 
 describe("D25: Owner's questions name their work item", () => {
+  /** The first reading of Owner's words on a question whose key starts so, with that question alone. */
+  const readingOf = (questionStart: string) => log.events.find((event) => event.type === 'owner_words_judged' && event.judged.length === 1 && event.judged[0]!.question.startsWith(questionStart))!.id
+  const gateReading = () => readingOf(`owner_gate ${log.items.skipped.id}`)
+  const stagingReading = () => readingOf('staged')
+
   it('a reading of one Owner gate is found by its item and by its step, by its reference and by its name alone', () => {
     const byItem = run({ kinds: ['owner_question'], items: [log.items.skipped.key] }).records
-    expect(byItem.map((record) => record.id)).toContain('ev_139')
-    const reading = byItem.find((record) => record.id === 'ev_139')!
+    expect(byItem.map((record) => record.id)).toContain(gateReading())
+    const reading = byItem.find((record) => record.id === gateReading())!
     expect(reading.items).toEqual([`${log.items.skipped.key} (${log.items.skipped.id})`])
     expect(reading.step).toBe('review "Owner approves"')
-    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['review "Owner approves"'] }).records.map((record) => record.id)).toContain('ev_139')
-    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['Owner approves'] }).records.map((record) => record.id)).toContain('ev_139')
+    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['review "Owner approves"'] }).records.map((record) => record.id)).toContain(gateReading())
+    expect(run({ kinds: ['owner_question'], items: [log.items.skipped.key], steps: ['Owner approves'] }).records.map((record) => record.id)).toContain(gateReading())
   })
 
   it('an abandon reading names the abandoned item; a reading over two items names both and no step', () => {
@@ -61,14 +66,14 @@ describe("D25: Owner's questions name their work item", () => {
   })
 
   it('a staging key, a key of an unknown item and a legacy owner_asked name no item; item_less no longer lists item readings', () => {
-    const [staging] = run({ kinds: ['owner_question'], ids: ['ev_196'] }).records
+    const [staging] = run({ kinds: ['owner_question'], ids: [stagingReading()] }).records
     expect(staging!.items).toEqual([])
     const unknown = withEvents((at) => ({ id: 'judged_unknown', at, type: 'owner_words_judged', judged: [{ question: 'owner_gate wi_404 1.1', last_words: null }] }) as unknown as DrillmasterEvent)
     expect(run({ kinds: ['owner_question'], ids: ['judged_unknown'] }, unknown, foldState(unknown)).records[0]!.items).toEqual([])
     expect(run({ kinds: ['owner_question'], ids: [log.marks.ownerAsked!] }).records[0]!.items).toEqual([])
     const itemLess = run({ kinds: ['owner_question'], item_less: true }).records.map((record) => record.id)
-    expect(itemLess).toContain('ev_196')
-    expect(itemLess).not.toContain('ev_139')
+    expect(itemLess).toContain(stagingReading())
+    expect(itemLess).not.toContain(gateReading())
   })
 
   it('a reading made before an update renumbered its item is named by its step then', () => {

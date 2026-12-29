@@ -40,7 +40,9 @@ paths, commands and names, and **bold** for what matters. Names, references and 
    - **process friction** (PC, rose): Owner overruled an earlier decision, or the delivery was not what Owner
      wanted. Back-and-forth while refining the work doesn't count.
 
-   Use Owner's own words for the definition.
+   Use Owner's own words for the definition. Drillmaster judges it from what Owner said or sent back
+   on the work item, so a definition counts what Owner had to say. Something Agent did that Owner did
+   not mention is not counted, unless Owner sets `DRILLMASTER_MEASURE_USE_TOOL_CALLS` (see the README).
 
 3. **Ask Owner for the Drillmaster repository:** a separate, private git repository (a URL or a
    path) that keeps everything of Drillmaster for this project: the workflow and its history, the

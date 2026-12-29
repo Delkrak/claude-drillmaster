@@ -3,7 +3,6 @@ import { Drillmaster } from '../../src/app.js'
 import { UnavailableReviewer } from '../../src/adapters/reviewers.js'
 import type { ReviewRequest } from '../../src/ports.js'
 import { pendingOwnerQuestions, shownKeyOf } from '../../src/core/questions.js'
-import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { recordsOfNoItem } from '../../src/core/review.js'
 import { tokensByItem } from '../../src/core/tokenBooking.js'
 import { workItemPageView } from '../../src/core/workItemPage.js'
@@ -394,12 +393,6 @@ describe("Drillmaster's check of Agent's labels", () => {
     const booked = tokensByItem(events)
     expect(booked.get(workItemId)!.drillmasterCalls).toBe(used.length - 1)
     expect([...booked.keys()]).toEqual([workItemId])
-
-    // Drillmaster's measures call reads the item's records, its start's joined in, and not a start no item joins (issue #66).
-    const postMortem = buildMeasuresPrompt(await item(), REFINE_FIRST, events)
-    expect(postMortem).toContain('"type":"labels_needed","key":"#1"')
-    expect(postMortem).toContain('It asks for a new export: a feature.')
-    expect(postMortem).not.toContain('Nothing in it is broken.')
 
     expect(workItemPageView(events, workItemId)!.label_records).toEqual([
       { type: 'labels_needed', at: expect.any(String), at_start: true, step: 'refine "write the spec"', labels: [{ name: 'feature' }], needed_by: { kind: 'stage', name: 'refine' } },

@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.36.0";
+var VERSION = "0.37.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -23293,6 +23293,34 @@ var writtenBeforeMeasuresWereJudged = (drillmasterVersion) => drillmasterVersion
 var isTokenRecord = (event) => event.type === "tokens_used" || event.type === "reviewer_used" || event.type === "session_transcript";
 var eventsOfWorkItem = (events, workItemId) => events.filter((event) => "work_item_id" in event && event.work_item_id === workItemId && !isTokenRecord(event));
 var measureJudgementEventsOf = (events) => events.filter((event) => event.type === "measures_judged" && event.measured !== void 0);
+function howJudged(events) {
+  const byItemId = /* @__PURE__ */ new Map();
+  for (const event of measureJudgementEventsOf(events)) {
+    if (event.measured.length) byItemId.set(event.work_item_id, event.last_events ? { judged_from_last_events: true } : { tool_chars: event.tool_chars ?? 0 });
+  }
+  return byItemId;
+}
+var howJudgedOf = (item) => ({
+  ...item.judged_from_last_events ? { judged_from_last_events: true } : {},
+  ...item.tool_chars === void 0 ? {} : { tool_chars: item.tool_chars }
+});
+var LAST_EVENTS_IN_WORDS = "judged in the old way, from the last 200 events";
+function whyNotComparable(measure, groups) {
+  if (isCountedMeasure(measure)) return void 0;
+  const old = groups.flatMap(({ items, of }) => {
+    const count = items.filter((item) => item.judged_from_last_events).length;
+    return count ? [`${count} of ${of ?? items.length}`] : [];
+  });
+  const settings = new Set(groups.flatMap(({ items }) => items.flatMap((item) => item.tool_chars ?? [])));
+  const reasons = [...old.length ? [`${old.join(" and ")} ${LAST_EVENTS_IN_WORDS}`] : [], ...settings.size > 1 ? ["judged with different tool call settings"] : []];
+  return reasons.length ? `${reasons.join("; ")}: not comparable` : void 0;
+}
+function comparabilityOfTrend(items, measure) {
+  const last = lastItemsWithMeasure(items, measure);
+  const all = itemsWithMeasure(items, measure);
+  const why = whyNotComparable(measure, all.length > last.length ? [{ items: last, of: `the last ${last.length}` }, { items: all, of: `all ${all.length}` }] : [{ items: all }]);
+  return why ? { not_comparable: why } : {};
+}
 function judgedMeasuresOf(events) {
   const judgementsByItemId = /* @__PURE__ */ new Map();
   for (const event of measureJudgementEventsOf(events)) judgementsByItemId.set(event.work_item_id, event.measured);
@@ -23356,6 +23384,7 @@ function measureDeliveredItems(events) {
     }
   }
   const judgedByItemId = judgedMeasuresOf(events);
+  const howJudgedByItemId = howJudged(events);
   const tokens = tokensByItem(events);
   return [...items.entries()].filter(([, item]) => item.deliveredAt).map(([workItemId, item]) => {
     const measured = tokenMeasuresOf(tokens.get(workItemId), item.startedBy);
@@ -23374,7 +23403,8 @@ function measureDeliveredItems(events) {
       rejections_by_rule: item.rejectionsByRule,
       rejections_by_step: item.rejectionsByStep,
       ...Object.keys(item.redoParts).length ? { redo_parts: item.redoParts } : {},
-      ...Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {}
+      ...Object.keys(measured.leftOut).length ? { left_out: measured.leftOut } : {},
+      ...howJudgedByItemId.get(workItemId)
     };
   }).sort((a, b) => a.delivered_at.localeCompare(b.delivered_at));
 }
@@ -23687,6 +23717,14 @@ function keepLocalPin(projectsRoot, projectKey2, version2) {
 import { mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync6, renameSync as renameSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import path6 from "node:path";
 
+// src/core/typedWords.ts
+var PROGRAM_PROMPTS = ["<task-notification>", "<agent-message ", "[SYSTEM NOTIFICATION - NOT USER INPUT]", "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]", "Another Claude session sent a message"];
+var LEADING_REMINDERS = /^(\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
+function ownersWordsIn(prompt) {
+  const words = prompt.replace(LEADING_REMINDERS, "").trim();
+  return words === "" || PROGRAM_PROMPTS.some((start) => words.startsWith(start)) ? void 0 : words;
+}
+
 // src/pins.ts
 var UPGRADE_SKILL = "/drillmaster:upgrade";
 var majorOf = (version2) => version2.split(".")[0];
@@ -23717,12 +23755,6 @@ var FORMAT = 1;
 var UPGRADE_CALL = /(^|__)drillmaster_upgrade$/;
 var SESSION_ID = /^[\w-]{1,100}$/;
 var folderOf = (projectsRoot, projectKey2) => path6.join(projectsRoot, projectKey2, "upgrade-commands");
-var PROGRAM_PROMPTS = ["<task-notification>", "<agent-message ", "[SYSTEM NOTIFICATION - NOT USER INPUT]", "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]", "Another Claude session sent a message"];
-var LEADING_REMINDERS = /^(\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
-function ownersWordsIn(prompt) {
-  const words = prompt.replace(LEADING_REMINDERS, "").trim();
-  return words === "" || PROGRAM_PROMPTS.some((start) => words.startsWith(start)) ? void 0 : words;
-}
 function writeNote(file2, note) {
   mkdirSync3(path6.dirname(file2), { recursive: true });
   const unfinished = `${file2}.${process.pid}.tmp`;
@@ -23961,6 +23993,8 @@ export {
   newGuid,
   guidFromSeed,
   MAX_QUOTE_LENGTH,
+  wordsOfTrace,
+  agentWordsOfTrace,
   ownerWordsIn,
   CONDITION_KEYWORDS,
   LABEL_NAME,
@@ -24121,6 +24155,9 @@ export {
   isTokenRecord,
   eventsOfWorkItem,
   measureJudgementEventsOf,
+  howJudgedOf,
+  whyNotComparable,
+  comparabilityOfTrend,
   judgedMeasuresOf,
   measureDeliveredItems,
   tokenMeasuresOf,
@@ -24141,6 +24178,7 @@ export {
   isUpgradeCommand,
   redactSecretText,
   redactTokens,
+  ownersWordsIn,
   localPin,
   keepLocalPin,
   keepHookWaiting,

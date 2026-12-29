@@ -41,13 +41,15 @@ describe('the git runner', () => {
       starter.kill()
       await exit
     }
+    const leftBehind = () =>
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='git.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToUniversalTime().ToString('o'))" }`], { encoding: 'utf8' })
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => line.split(' ') as [string, string, string])
+        .filter(([, parent, created]) => killed.includes(Number(parent)) && new Date(created) >= since)
+    // A git that was only slow to end, on a busy machine, is gone soon; one left suspended stays for good.
     await new Promise((resolve) => setTimeout(resolve, 3_000))
-    const listed = execFileSync('powershell.exe', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "Name='git.exe'" | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.ToUniversalTime().ToString('o'))" }`], { encoding: 'utf8' })
-    const leftBehind = listed
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => line.split(' ') as [string, string, string])
-      .filter(([, parent, created]) => killed.includes(Number(parent)) && new Date(created) >= since)
-    expect(leftBehind).toEqual([])
+    for (let wait = 0; wait < 10 && leftBehind().length; wait++) await new Promise((resolve) => setTimeout(resolve, 2_000))
+    expect(leftBehind()).toEqual([])
   }, 120_000)
 })

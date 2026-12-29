@@ -313,7 +313,8 @@ export async function fullLog(): Promise<FullLog> {
   await mark('ownerGateApproved', (event) => event.type === 'gate_verdict' && event.by === 'owner' && event.accepted, since)
   await mark('skipApproved', (event) => event.type === 'step_skip_decided' && event.by === 'owner' && event.accepted, since)
 
-  ports.reviewer.enqueue('measures', { measured: [{ measure: OWNER_CORRECTIONS.name, occurrences: [{ step: 'review "Owner approves"', events: [marks.ownerRejectionWords], why: 'Owner sent the PR back for its test output.' }] }] })
+  // One call for each stage where Owner spoke: build, with nothing to count, then review.
+  ports.reviewer.enqueue('measures', { measured: [] }, { measured: [{ measure: OWNER_CORRECTIONS.name, occurrences: [{ step: 'review "Owner approves"', events: [marks.ownerRejectionWords], why: 'Owner sent the PR back for its test output.' }] }] })
   await ok('sA', 'work_item_deliver', {
     token: gated.token,
     post_mortem: { keep: [{ refs: ['step build "say what the PR changes"'], text: "Drillmaster's review caught the PR text" }], change: [{ refs: ['tool work_item_gate'], text: 'work_item_gate should say which label it needs before I hand in' }] },

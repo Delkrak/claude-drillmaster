@@ -199,7 +199,7 @@ export function MeasureTrends({
       </header>
       <div {...stylex.props(styles.grid)}>
         {measures.map((measure) => {
-          const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all
+          const improved = measure.last_5 !== null && measure.all !== null && measure.last_5 < measure.all && !measure.not_comparable
           const numericValues = measure.per_item.map((item) => item.value ?? 0)
           const max = Math.max(...numericValues, 1)
           const splits = measure.by_label.filter((group) => group.options.some((opt) => opt.items > 0))
@@ -216,6 +216,11 @@ export function MeasureTrends({
                   </span>
                 </div>
               </div>
+              {measure.not_comparable && (
+                <p data-testid="measure-not-comparable" {...stylex.props(styles.hint)}>
+                  {measure.not_comparable}
+                </p>
+              )}
 
               {measure.per_item.length > 0 && (
                 <div {...stylex.props(styles.spark)} role="group" aria-label={`${readableName(measure.name)} per work item`}>

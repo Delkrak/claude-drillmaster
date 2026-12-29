@@ -9,6 +9,7 @@ import { compareVersions, toSemver } from '../versions.js'
 import type { WorkflowDocument } from '../workflow.js'
 import { before029 } from './before029.js'
 import { before031 } from './before031.js'
+import { before037 } from './before037.js'
 
 /** The workflow versions of the log around one conversion: as they were before it, and after it. */
 export interface ConvertedVersions {
@@ -38,7 +39,7 @@ export interface Conversion {
 }
 
 /** The conversions, oldest release first. */
-export const CONVERSIONS: readonly Conversion[] = [before029, before031]
+export const CONVERSIONS: readonly Conversion[] = [before029, before031, before037]
 
 /** Every event type there is now: an event of any other type becomes deprecated. */
 const TYPES: Readonly<Record<DrillmasterEvent['type'], true>> = {

@@ -9,7 +9,7 @@ import { defaultFolderOf, projectKey, readArtifactsAllowed } from './adapters/pr
 import { PinnedToAnotherVersion, RepositoryConflict, RepositoryPublisher, type KeyedEvent } from './adapters/repositoryPublisher.js'
 import { strictlyIncreasing } from './core/eventOrder.js'
 import { gitBlobId, isPublishMoment } from './core/repositoryLayout.js'
-import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
+import { REPORT_KINDS, type DrillmasterEvent, type GateSubmitted, type MeasureJudgement, type MeasuresJudged, type ReportedLabel, type NewEvent, type StepSkipRequested } from './core/events.js'
 import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR } from './core/find.js'
 import { ANSWER_LIMIT, COUNT_BY, DECIDERS, MAX_LIMIT as MAX_QUERY_LIMIT, OWNER_WORD_ROLES, queryLog, QueryRefused, type LogQuery } from './core/logQuery.js'
 import { COUNT_BY_KINDS, FILTER_KINDS, NAMED_ONLY_KINDS, RECORD_GROUPS, RECORD_KINDS, SUM_KINDS } from './core/records.js'
@@ -18,15 +18,14 @@ import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, upgradeLineVersion, wit
 import { needsUpgradeNotice, NotToldOfUpgrade, refuseUntilTold, renderUpgradeNotice, updateToldEvent, upgradeNoticeOf, type RefusedBeforeTold } from './core/upgradeNotice.js'
 import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
 import { readSessionTranscripts, sessionsToSweep, type TranscriptReaderHost } from './transcriptReading.js'
-import { itemsWaitingForMeasures } from './core/judgedMeasures.js'
-import { averageMeasure, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, lastItemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './core/measures.js'
+import { COUNTS_WHAT_OWNER_SAID, itemsWaitingForMeasures } from './core/judgedMeasures.js'
+import { buildMeasuresPrompt, countedIn, joinJudgements, measuresCallsOf, MEASURES_REVIEW_KIND, readMeasuresAnswer } from './core/measuresPrompt.js'
+import { eventsUpToDelivery } from './core/ownerMoments.js'
+import { averageMeasure, comparabilityOfTrend, COUNTED_MEASURES, currentMeasureName, eventsOfWorkItem, howJudgedOf, lastItemsWithMeasure, judgedMeasuresOf, measureDeliveredItems, STEP_NOT_RECORDED } from './core/measures.js'
 import {
-  buildMeasuresPrompt,
   buildStageReviewPrompt,
   deliveredSinceLastRetro,
   InvalidChange,
-  MEASURES_REVIEW_KIND,
-  readMeasuresAnswer,
   retrospectiveDue,
   STAGE_REVIEW_KIND,
   stagedTitle,
@@ -68,7 +67,6 @@ import {
 } from './core/review.js'
 import { InvalidKey, nameOf, parseTitle, sameKey, withoutWorkItemId } from './core/issueKey.js'
 import { isOldToolName, OLD_TOOL_NAMES } from './core/toolNames.js'
-import { ownerKeyCandidatesOf } from './core/ownerInputs.js'
 import { UnavailableReviewer } from './adapters/reviewers.js'
 import {
   findVersion,
@@ -104,7 +102,7 @@ import { ReviewerFailure, type DrillmasterRepositoryPlace, type Ports, type Proj
 import { LogNotLoaded, ProjectLog, stateDifference, type LogSource } from './projectLog.js'
 import { VERSION } from './version.js'
 
-/** Drillmaster's one call on a delivered work item, which judges its measures (issue #66). */
+/** Drillmaster's call on a stage of a delivered work item, which judges its measures (round 41). */
 const MEASURES_TIMEOUT_MS = 180_000
 /** How many delivered work items one background job judges the measures of, at most. */
 const MAX_JUDGED_AT_ONCE = 5
@@ -160,6 +158,8 @@ export interface DrillmasterOptions {
   mayTrim?: () => boolean
   /** How long a session start waits for the read of the project's pin. Default: 5 s (tests make it short). */
   pinReadAtSessionStartMs?: number
+  /** How many characters of each tool call the judge of the measures gets; 0, the default, for no tool calls (round 41, D13). */
+  measureToolCharacters?: number
   /** The conversions of old data, for the tests of a conversion to come. Default: this release's. */
   conversions?: readonly Conversion[]
 }
@@ -492,7 +492,7 @@ export const TOOLS: ToolDefinition[] = [
               name: { type: 'string', description: 'In plain words, e.g. "policy friction".' },
               short: { type: 'string', description: 'What its ring on the viewer says before the count: 1 to 3 capital letters, e.g. "PF".' },
               color: { type: 'string', enum: [...MEASURE_COLORS], description: 'The colour the viewer draws it in.' },
-              definition: { type: 'string', description: `What counts as one occurrence, in Owner's words. ${MARKDOWN}` },
+              definition: { type: 'string', description: `What counts as one occurrence, in Owner's words: something Owner had to say or send back. ${COUNTS_WHAT_OWNER_SAID} ${MARKDOWN}` },
               show: { type: 'boolean', description: "Whether the viewer's pages show where it happened." },
             },
             required: ['name', 'short', 'color', 'definition', 'show'],
@@ -1926,7 +1926,7 @@ export class Drillmaster {
     const measures = Object.fromEntries(
       view.objective.measures.map((measure) => [
         measure,
-        { last_5: averageMeasure(lastItemsWithMeasure(deliveredItems, measure), measure), all: averageMeasure(deliveredItems, measure), delivered: deliveredItems.length },
+        { last_5: averageMeasure(lastItemsWithMeasure(deliveredItems, measure), measure), all: averageMeasure(deliveredItems, measure), delivered: deliveredItems.length, ...comparabilityOfTrend(deliveredItems, measure) },
       ]),
     )
     // Nothing ran on a staged workflow, though another version can have its number.
@@ -2702,7 +2702,7 @@ export class Drillmaster {
 
   /**
    * Judges the measures of the delivered work items still waiting for it, oldest first, at most
-   * MAX_JUDGED_AT_ONCE at a time (issue #66): one small call each, never two for the same item at once.
+   * MAX_JUDGED_AT_ONCE at a time (issue #66): never two for the same item at once.
    */
   private async judgeWaitingMeasures(projectDir: string) {
     // A log that couldn't read the repository judges nothing: its state is partial (issue #68).
@@ -2727,9 +2727,10 @@ export class Drillmaster {
   }
 
   /**
-   * Drillmaster's one small call on a delivered work item (issue #66): it judges the workflow's
-   * measures, and writes no post mortem. With no measures in its workflow there is nothing to ask. A
-   * failure is recorded, and the item is tried once more.
+   * Drillmaster's judgement of the workflow's measures on a delivered work item (issue #66): one call
+   * for each stage where Owner spoke, each told what the calls before it counted (round 41). It writes
+   * no post mortem. With nothing to judge nothing is asked. When a call fails, the judgement fails as a
+   * whole, so no half number is shown; the item is tried once more.
    */
   private async judgeMeasures(projectDir: string, workItemId: string) {
     const events = await this.events(projectDir)
@@ -2737,17 +2738,20 @@ export class Drillmaster {
     const item = state.workItems[workItemId]
     if (!item) return
     const workflow = work.workflowOfWorkItem(state, item)
-    const itemEvents = eventsOfWorkItem(events, workItemId)
-    const judgedThrough = itemEvents.at(-1)?.id
-    let judged: { measured: MeasureJudgement[]; judged_through?: string } | { error: string }
+    const judgedThrough = eventsOfWorkItem(eventsUpToDelivery(events, workItemId), workItemId).at(-1)?.id
+    let judged: Partial<Pick<MeasuresJudged, 'measured' | 'judged_through' | 'tool_chars' | 'texts_cut' | 'error'>>
     if (workflow.measures.length === 0) judged = { measured: [], ...(judgedThrough ? { judged_through: judgedThrough } : {}) }
     else {
       try {
-        const { answer } = await this.review(this.projectOf(projectDir), { kind: MEASURES_REVIEW_KIND, prompt: buildMeasuresPrompt(item, workflow, events), minTimeoutMs: MEASURES_TIMEOUT_MS }, { work_item_ids: [workItemId], step_guid: null })
-        // Owner's words that gave the key, which the prompt quotes, are occurrences of the work item too.
-        const keyCandidates = ownerKeyCandidatesOf(events, workItemId).map((candidate) => candidate.event.id)
-        const measured = readMeasuresAnswer(answer, workflow, new Set([...itemEvents.map((event) => event.id), ...keyCandidates]))
-        judged = { measured, ...(judgedThrough ? { judged_through: judgedThrough } : {}) }
+        const toolCharacters = this.options.measureToolCharacters ?? 0
+        const { calls, texts_cut } = measuresCallsOf(events, workItemId, workflow, { toolCharacters })
+        const judgements: MeasureJudgement[][] = []
+        for (const call of calls) {
+          const prompt = buildMeasuresPrompt(item, workflow, call, countedIn(judgements.flat(), events, workflow), { toolCharacters })
+          const { answer } = await this.review(this.projectOf(projectDir), { kind: MEASURES_REVIEW_KIND, prompt, minTimeoutMs: MEASURES_TIMEOUT_MS }, { work_item_ids: [workItemId], step_guid: null })
+          judgements.push(readMeasuresAnswer(answer, workflow, call.event_ids))
+        }
+        judged = { measured: joinJudgements(workflow, judgements), ...(judgedThrough ? { judged_through: judgedThrough } : {}), tool_chars: toolCharacters, ...(texts_cut ? { texts_cut } : {}) }
       } catch (error) {
         judged = { error: error instanceof Error ? error.message : String(error) }
       }
@@ -3483,6 +3487,7 @@ function itemHistoryOf(events: readonly DrillmasterEvent[], state: ProjectState,
       ...(row.redo_parts ? { redo_parts: Object.fromEntries(Object.entries(row.redo_parts).map(([guid, parts]) => [stepName(guid), parts.map((part) => ({ step: stepName(part.step_guid), hand_ins: part.hand_ins, rejections: part.rejections }))])) } : {}),
       rejections_by_rule: Object.fromEntries(Object.entries(row.rejections_by_rule).map(([rule, count]) => [ruleNamesOf(versionsNewestFirst, rule), count])),
       ...(row.left_out ? { left_out: row.left_out } : {}),
+      ...howJudgedOf(row),
       occurrences: Object.fromEntries(judged.map((judgement) => [judgement.measure, judgement.occurrences.map((occurrence) => ({ step: stepName(occurrence.step_guid), why: occurrence.why, events: occurrence.events }))])),
     }
   }

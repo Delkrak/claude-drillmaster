@@ -87,8 +87,8 @@ as one or more measures. Drillmaster counts some from the work traces (gate reje
 rounds, minutes, tool calls), and four from the tokens spent on each work item: Agent's tokens and
 their cost up to the delivery, read from Claude Code's transcripts, and Drillmaster's tokens and
 their cost, from its reviewer calls. Tokens spent outside work items count nowhere. The workflow
-defines the others in words, and Drillmaster judges them on each delivered work item, at the work
-step that should have caught each occurrence.
+defines the others in words, and Drillmaster judges them on each delivered work item from what Owner
+said or sent back, at the work step that should have caught each occurrence.
 
 > *Example:* the objective "ship features without Owner stepping in" might be measured by
 > *policy friction* (Owner caught what a rule should have caught) and *process friction* (Owner
@@ -220,8 +220,8 @@ three lines:
 - *What to keep*
 - *What to change*
 
-Drillmaster writes none. It makes one small call per delivered work item, which judges the
-measures the workflow defines on it, each occurrence at the step that should have caught it.
+Drillmaster writes none. After a delivery it judges the measures the workflow defines on the
+work item, with one call for each stage where Owner spoke, each occurrence at the step that should have caught it.
 
 ### 4. Workflow retrospective
 

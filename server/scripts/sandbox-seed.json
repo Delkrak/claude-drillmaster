@@ -115,6 +115,16 @@
         ]
       },
       {
+        "op": "add_measure",
+        "measure": {
+          "name": "policy friction",
+          "short": "PF",
+          "color": "orange",
+          "definition": "Owner had to correct Agent on something a rule or a step should have caught.",
+          "show": true
+        }
+      },
+      {
         "op": "add_label",
         "label": {
           "name": "bug",

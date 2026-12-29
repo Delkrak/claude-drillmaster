@@ -226,10 +226,10 @@ The intended workflow, step by step. Who acts is in **bold**; the tool or hook i
    where needed. Owner's inputs are recorded, and the workflow grows from them.
 8. **Agent** calls `work_item_deliver` once every gate has passed, with its own post mortem, two or
    three lines: what to keep and what to change. The work item is closed, and its summary is
-   Agent's last accepted gate hand-in that is not a redo. **Drillmaster** writes no post mortem: in one small call in
+   Agent's last accepted gate hand-in that is not a redo. **Drillmaster** writes no post mortem: in
    the background it judges each measure the workflow defines, at the step that should have caught
-   each occurrence. A call that fails is tried once more, when the next work item starts or is
-   delivered.
+   each occurrence, with one call for each stage where Owner spoke. When a call fails, the judgement
+   is tried once more, when the next work item starts or is delivered.
    **Agent** calls `work_item_abandon` instead when **Owner** says to end the work item early, with
    a reason and its post mortem: **Drillmaster** reads only whether Owner said it, and the work item
    is closed where it stopped. It keeps its key and counts in no measure.
@@ -485,10 +485,29 @@ last 7 days.
 The workflow defines the others in words, at setup or in a workflow change (`add_measure`,
 `change_measure`, `remove_measure`): a name, a definition of what counts as one occurrence, a short
 name and a colour for the viewer, and whether the viewer shows it. For example *policy friction*
-(PF): Owner caught what a rule should have caught. Drillmaster judges each one in one small call on
+(PF): Owner caught what a rule should have caught. Drillmaster judges each one on
 every work item delivered from then on, placing each occurrence at the step that should have caught
-it, or at none. A measure is never judged on work items delivered before it was defined, so history
+it, or at none. It reads everything Owner said or sent back on the work item, one call for each stage
+where Owner spoke, each time with what Agent said just before. So a measure counts what Owner had to
+say or send back: something Agent did that Owner did not mention is not counted. A measure is never judged on work items delivered before it was defined, so history
 stays as it was.
+
+To judge measures of what Agent did too, let Drillmaster read Agent's tool calls. It then has a call
+for each stage where Agent worked, and costs more. Two environment variables set it:
+
+| Variable | Value |
+|---|---|
+| `DRILLMASTER_MEASURE_USE_TOOL_CALLS` | `true` or `false` (the default) |
+| `DRILLMASTER_MEASURE_TOOL_CALL_CHARACTERS` | how many characters of each tool call's input it reads: 200 by default, 2,000 at most |
+
+A wrong value gives the default. Each judgement records what it used, and the scoreboard says when
+work items were judged with different settings. The project's Drillmaster server keeps the values it
+started with, also after the session ends. For a change to count, set the variables where Claude Code
+starts, end the server (the process whose `pid` is in `~/.drillmaster/projects/<project>/daemon.json`),
+and start a new session.
+
+**Upgrading to 0.37.** Before 0.37, Drillmaster judged a work item from its last 200 events only, so a
+long one got too low a number. Those numbers stay, marked as not comparable.
 
 **Scoreboards.** Every workflow version keeps a scoreboard: each measure's mean over the work items
 delivered on it, beside the nearest earlier version that has it (and whether a judged measure's
@@ -580,8 +599,8 @@ which Agent calls `work_item_start` or `work_item_resume` starts or resumes that
 after which Agent calls `workflow_setup`, `workflow_retrospective` or `workflow_stage` belongs to the
 dialogue about the workflow, and any other to the work item
 the session is on. One that Drillmaster read as Owner accepting a question is a decision, not
-friction. The measures the workflow defines are judged from them, with the rest of the
-work item's trace.
+friction. The measures the workflow defines are judged from what Owner said on the work
+item, whatever Agent did next.
 
 A workflow that names `owner_friction_per_item` keeps it as a measure it defines, judged like any
 other. Complaints about Drillmaster's own tools, from Agent's post mortems and impediments, show

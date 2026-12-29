@@ -8,7 +8,6 @@ import { CONVERSIONS, convertLog, LogConverter, type Conversion } from '../../sr
 import { migrateWorkflow } from '../../src/core/deprecated/workflow.js'
 import type { DrillmasterEvent } from '../../src/core/events.js'
 import { queryLog } from '../../src/core/logQuery.js'
-import { buildMeasuresPrompt } from '../../src/core/retro.js'
 import { foldState, replay } from '../../src/core/state.js'
 import { workItemView } from '../../src/core/views.js'
 import { workflowOfWorkItem } from '../../src/core/work.js'
@@ -346,9 +345,8 @@ describe('a deprecated event is not shown (T11)', () => {
   const log = convertLog([init(), started, old('dep', 20, { type: 'input_set', work_item_id: 'wi_1', session_id: 's1', name: 'audience', value: 'internal', token_hash: 'secret-hash', writer: 'w_secret' })])
   const state = foldState(log)
 
-  it('in the timeline, the measures prompt or the working time', () => {
+  it('in the timeline or the working time', () => {
     expect(workItemView(log, 'wi_1')!.timeline.map((event) => event.id)).not.toContain('dep')
-    expect(buildMeasuresPrompt(state.workItems.wi_1!, state.workflow!, log)).not.toContain('audience')
     expect(workingSecondsOf(log, 'wi_1', state)).toBe(0)
   })
 

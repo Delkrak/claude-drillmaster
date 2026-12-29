@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { Drillmaster } from '../app.js'
-import { portsFromEnv, repositoryOptionsFromEnv } from '../env.js'
+import { measureToolCharactersFromEnv, portsFromEnv, repositoryOptionsFromEnv } from '../env.js'
 import { projectServerInfoFile, runningProjectServer, type DaemonInfo } from '../projectLocator.js'
 import { claimInfoFile, removeInfoFileOf, watchClaim } from './claim.js'
 import { nodeClaimPorts, nodeWatchPorts } from './claimPorts.js'
@@ -26,7 +26,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   // Pushed events leave this machine only while this server holds the project (issue #68): a
   // stopping server, or one another has replaced, never rewrites the buffer the new one writes.
   let holdsClaim = false
-  const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === '1', repositories: repositoryOptionsFromEnv(env), mayTrim: () => holdsClaim })
+  const app = new Drillmaster(portsFromEnv(env), { recordRawHookPayloads: env.DRILLMASTER_RECORD === '1', repositories: repositoryOptionsFromEnv(env), mayTrim: () => holdsClaim, measureToolCharacters: measureToolCharactersFromEnv(env) })
   // A stop request must carry this token, which only daemon.json shows (owner-only): no web page or
   // other user's process can stop the server. One that comes before the stop is set up (the claim not
   // won yet) is kept, and runs once it is.

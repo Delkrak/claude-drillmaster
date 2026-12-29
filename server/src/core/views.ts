@@ -1,7 +1,7 @@
 import type { DrillmasterEvent } from './events.js'
 import { feedbackOnDrillmaster } from './feedback.js'
 import { readable, refOfGuid, withNames } from './refs.js'
-import { averageMeasure, isTokenRecord, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
+import { averageMeasure, comparabilityOfTrend, isTokenRecord, lastItemsWithMeasure, measureDeliveredItems, splitMeasureByLabel, type ItemMeasures } from './measures.js'
 import { findVersion, foldState, type ProjectState } from './state.js'
 
 export interface ProjectSummary {
@@ -90,6 +90,7 @@ export function projectView(projectId: string, events: readonly DrillmasterEvent
       name: measure,
       last_5: averageMeasure(lastItemsWithMeasure(deliveredItems, measure), measure),
       all: averageMeasure(deliveredItems, measure),
+      ...comparabilityOfTrend(deliveredItems, measure),
       per_item: deliveredItems.map((item) => ({ work_item_id: item.work_item_id, issue: item.issue, value: item.values[measure] })),
       by_label: workflow.labels.map((label) => ({ label: label.name, options: splitMeasureByLabel(deliveredItems, measure, label) })),
     })),

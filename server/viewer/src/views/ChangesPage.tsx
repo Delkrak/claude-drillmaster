@@ -80,8 +80,9 @@ const verdictWord = (change: ChangeRow) => (change.counted > 0 ? `${change.count
 
 function verdictTip(change: ChangeRow) {
   if (change.measure === null || change.after === null) return 'no work item delivered on it yet'
-  const before = change.scoreboard?.measures.find((measure) => measure.name === change.measure)?.before
-  return `${change.measure}: ${formatNumber(change.after)} over ${change.counted} item${change.counted === 1 ? '' : 's'}${before ? ` · ${formatNumber(before.average)} on ${before.version}, over ${before.items} item${before.items === 1 ? '' : 's'}` : ' · no version before to compare'}`
+  const headline = change.scoreboard?.measures.find((measure) => measure.name === change.measure)
+  const before = headline?.before
+  return `${change.measure}: ${formatNumber(change.after)} over ${change.counted} item${change.counted === 1 ? '' : 's'}${before ? ` · ${formatNumber(before.average)} on ${before.version}, over ${before.items} item${before.items === 1 ? '' : 's'}` : ' · no version before to compare'}${headline?.not_comparable ? ` · ${headline.not_comparable}` : ''}`
 }
 
 function measureHeader(changes: readonly ChangeRow[]) {
@@ -100,6 +101,7 @@ function ScoreboardLines({ scoreboard }: { scoreboard: Scoreboard }) {
         <li key={measure.name} data-testid="scoreboard-measure">
           {MEASURE_IN_WORDS[measure.name] ?? measure.name}: {measure.average === null ? 'no items yet' : `${measureValueInWords(measure.name, measure.average)} over ${measure.items}`}
           {measure.before ? ` (v${measure.before.version}: ${measureValueInWords(measure.name, measure.before.average)} over ${measure.before.items}${measure.definition_changed ? ', defined differently' : ''})` : ''}
+          {measure.not_comparable && `; ${measure.not_comparable}`}
           {Object.entries(measure.left_out ?? {}).length > 0 && `; left out: ${Object.entries(measure.left_out ?? {}).map(([why, count]) => `${count} ${why}`).join(', ')}`}
         </li>
       ))}

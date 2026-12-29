@@ -37,7 +37,9 @@ describe("the measures, judged in Drillmaster's one call on a delivered work ite
     await app.idle()
     const prompt = ports.reviewer.requests.find((request) => request.kind === 'measures')!.prompt
     expect(prompt).toContain('- "policy friction": Owner caught what a rule should have caught.')
-    expect(prompt).toContain(`- ${separatorInput} UserPromptSubmit Owner: "use ; as the separator"`)
+    expect(prompt).toContain(`- ${separatorInput} | `)
+    expect(prompt).toContain('Owner: "use ; as the separator"')
+    expect(prompt).not.toContain('src/csv.js')
     const events = await app.events(DIR)
     expect(events.find((event) => event.type === 'measures_judged')).toMatchObject({
       measured: [
@@ -57,7 +59,8 @@ describe("the measures, judged in Drillmaster's one call on a delivered work ite
     await app.callTool(DIR, 'work_item_deliver', { token, post_mortem: EMPTY_POST_MORTEM })
     await app.idle()
     const prompt = ports.reviewer.requests.find((request) => request.kind === 'measures')!.prompt
-    expect(prompt).toContain(`- ${beforeStart}, right before the work item's start: Owner said in chat: "do issue #1". No message of Agent before it was traced.`)
+    expect(prompt).toMatch(new RegExp(`- ${beforeStart} \\| .* \\| this took up the work item \\(start\\)\\n  No message of Agent was recorded since Owner's last words\\.\\n  Owner: "do issue #1"`))
+    expect(prompt).toContain('A key that Owner gave in the words that took up the work item counts')
     expect((await measuresJudged(app))[0]).toMatchObject({ measured: expect.arrayContaining([{ measure: 'process friction', occurrences: [{ step_guid: null, events: [beforeStart], why: 'Agent asked Owner for the key.' }] }]) })
   })
 

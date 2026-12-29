@@ -1,7 +1,8 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { noteOwnerCommand, ownerCommandOf, ownersWordsIn } from '../../src/ownerCommand.js'
+import { ownersWordsIn } from '../../src/core/typedWords.js'
+import { noteOwnerCommand, ownerCommandOf } from '../../src/ownerCommand.js'
 import { tempDir } from '../helpers.js'
 
 // Owner's upgrade command counts in the session it was typed in, once, and with no server (round 36, D5).

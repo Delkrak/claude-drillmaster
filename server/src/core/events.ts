@@ -827,6 +827,12 @@ export interface MeasuresJudged extends EventEnvelope {
   measured?: MeasureJudgement[]
   /** The last event of the work item the judgement read. */
   judged_through?: string
+  /** Since 0.37.0 (round 41): the characters shown of each tool call; 0 when no tool calls were shown. */
+  tool_chars?: number
+  /** Since 0.37.0: how many texts were too long for the judge, and were cut in the middle. */
+  texts_cut?: number
+  /** Of a judgement from before 0.37.0: it read only this many of the last events. Its conversion sets it. */
+  last_events?: number
   error?: string
 }
 
