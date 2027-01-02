@@ -30,6 +30,8 @@ export interface SessionPresence {
   turn: 'working' | 'ended'
   turn_since: string
   last_heard: string
+  /** Its id in Claude's desktop app, which opens it there; none for a session in a terminal. */
+  app_session?: string
   calls: OpenCall[]
   /** Each subagent heard, with the main agent's Agent calls that were open then: one of them may have started it. */
   agents: Record<string, { agent_calls: string[] }>
@@ -46,6 +48,9 @@ export type AgentState = 'needs_you' | 'background' | 'ended' | 'unknown' | 'wor
 
 /** A working agent not heard for this long may have died: what it does is not known. */
 export const UNKNOWN_AFTER_MS = 10 * 60_000
+
+/** As the desktop app names its sessions. */
+export const APP_SESSION = /^local_[0-9a-f-]{8,64}$/
 
 const QUESTION_TOOLS: Readonly<Record<string, Wait['for']>> = { AskUserQuestion: 'question', ExitPlanMode: 'plan' }
 /** The tool that starts a subagent, under its name now and before. */
@@ -87,6 +92,9 @@ export function presenceAfter(presence: Presence, hookEvent: string, payload: Re
   if (!known && hookEvent === 'SessionEnd') return presence
   const session: SessionPresence = structuredClone(known && !known.gone ? known : newSession(at))
   if (at > session.last_heard) session.last_heard = at
+  // It ends up in a command that opens it, so nothing else is kept.
+  const appSession = textOf(payload.app_session)
+  if (appSession && APP_SESSION.test(appSession)) session.app_session = appSession
   const agent = textOf(payload.agent_id) ?? null
   if (agent && !session.agents[agent]) {
     session.agents[agent] = { agent_calls: session.calls.filter((call) => call.agent === null && AGENT_TOOLS.has(call.tool)).map((call) => call.id) }
@@ -190,9 +198,9 @@ export function presenceAfterRan(presence: Presence, sessionId: string, toolUseI
 }
 
 const WAITS_FOR: Readonly<Record<Wait['for'], (tool: string) => string>> = {
-  question: () => 'a question',
-  plan: () => 'a plan to approve',
-  permission: (tool) => `a permission for ${readableTool(tool)}`,
+  question: () => 'asks a question',
+  plan: () => 'has a plan for you to approve',
+  permission: (tool) => `wants permission for ${readableTool(tool)}`,
 }
 
 /** `mcp__server__tool` as people say it. */

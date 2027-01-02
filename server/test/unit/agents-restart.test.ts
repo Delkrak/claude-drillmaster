@@ -56,7 +56,7 @@ describe('a server that stops', () => {
     const { events } = (await (await fetch(`${url}/state?project=${encodeURIComponent(work)}`)).json()) as { events: never[] }
     expect(Object.values(foldState(events).workItems).map((item) => item.held_by)).toEqual(['s1'])
     await hook(url, 'PreToolUse', { tool_name: 'AskUserQuestion', tool_input: {}, tool_use_id: 'q1' })
-    expect(await listOf(url)).toMatchObject({ need_you: 1, agents: [{ key: 'ABC-1', why: 'a question' }] })
+    expect(await listOf(url)).toMatchObject({ need_you: 1, agents: [{ key: 'ABC-1', why: 'asks a question' }] })
 
     const answer = heldRequest(url, '/hooks/PostToolUse', { project: work, payload: { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: {}, tool_response: {}, tool_use_id: 'q1' } })
     // It reaches the server before the stop does.

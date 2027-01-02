@@ -1,6 +1,8 @@
 /** One agent that holds a work item, as Drillmaster's server lists it. */
 export type AgentRow = {
   session_id: string
+  /** Its id in Claude's desktop app, which can open it; null for a session in a terminal. */
+  app_session: string | null
   key: string | null
   title: string
   step: string | null

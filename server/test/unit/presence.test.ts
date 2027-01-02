@@ -22,14 +22,14 @@ const asks = (command: string, more: Record<string, unknown> = {}): Step => ['Pe
 const batch = (...ids: string[]): Step => ['PostToolBatch', { tool_calls: ids.map((id) => ({ tool_use_id: id })) }]
 const stop = (...background: string[]): Step => ['Stop', { background_tasks: background.map((id) => ({ id, type: 'subagent', status: 'running' })) }]
 const sub = { agent_id: 'a1' }
-const PERMISSION = 'needs_you: a permission for Bash'
+const PERMISSION = 'needs_you: wants permission for Bash'
 
 describe('what a session does', () => {
   it.each<[string, Step[], string]>([
     ['works after a prompt', [prompt], 'working'],
     ['works during a call', [prompt, pre('t1')], 'working'],
-    ['needs Owner while a question is open', [prompt, pre('q', 'AskUserQuestion')], 'needs_you: a question'],
-    ['needs Owner while a plan waits', [prompt, pre('q', 'ExitPlanMode')], 'needs_you: a plan to approve'],
+    ['needs Owner while a question is open', [prompt, pre('q', 'AskUserQuestion')], 'needs_you: asks a question'],
+    ['needs Owner while a plan waits', [prompt, pre('q', 'ExitPlanMode')], 'needs_you: has a plan for you to approve'],
     ['needs Owner while a permission prompt is open', [prompt, pre('t1'), asks('t1')], PERMISSION],
     ['works once the question is answered', [prompt, pre('q', 'AskUserQuestion'), post('q')], 'working'],
     ['ended its turn', [prompt, stop()], 'ended'],
@@ -37,15 +37,15 @@ describe('what a session does', () => {
     ['ended its turn by an interrupt', [prompt, pre('t1'), asks('t1'), ['Interrupt', { reason: 'permission_denied' }]], 'ended'],
     ['ended its turn by a failure', [prompt, pre('t1'), ['StopFailure']], 'ended'],
     ['ended its turn when it starts', [['SessionStart', { source: 'startup' }]], 'ended'],
-    ['says a question, not a permission, for the prompt of a question', [prompt, pre('q', 'AskUserQuestion'), ['PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: { command: 'q' } }]], 'needs_you: a question'],
-    ['names a tool of an MCP server as people do', [prompt, pre('m', 'mcp__files__write'), ['PermissionRequest', { tool_name: 'mcp__files__write', tool_input: { command: 'm' } }]], 'needs_you: a permission for write (files)'],
+    ['says a question, not a permission, for the prompt of a question', [prompt, pre('q', 'AskUserQuestion'), ['PermissionRequest', { tool_name: 'AskUserQuestion', tool_input: { command: 'q' } }]], 'needs_you: asks a question'],
+    ['names a tool of an MCP server as people do', [prompt, pre('m', 'mcp__files__write'), ['PermissionRequest', { tool_name: 'mcp__files__write', tool_input: { command: 'm' } }]], 'needs_you: wants permission for write (files)'],
   ])('%s', (_what, steps, expected) => expect(nowOf(...steps)).toBe(expected))
 
   it('is unknown when a working agent is not heard for 10 minutes, but a waiting one still waits', () => {
     expect(shown(after(prompt), { second: 599 })).toBe('working')
     expect(shown(after(prompt), { second: 600 })).toBe('unknown')
     expect(shown(after(prompt, stop()), { second: 6000 })).toBe('ended')
-    expect(shown(after(prompt, pre('q', 'AskUserQuestion')), { second: 6000 })).toBe('needs_you: a question')
+    expect(shown(after(prompt, pre('q', 'AskUserQuestion')), { second: 6000 })).toBe('needs_you: asks a question')
   })
 
   it('counts a decision only once the turn has ended, also with background work and its events', () => {
@@ -180,7 +180,7 @@ describe('the recorded payloads', () => {
 
   it('of a question, a refused permission and a failed turn', () => {
     const question = recorded('pretooluse-askuserquestion')
-    expect(nowOf(prompt, question, recorded('permissionrequest-askuserquestion'))).toBe('needs_you: a question')
+    expect(nowOf(prompt, question, recorded('permissionrequest-askuserquestion'))).toBe('needs_you: asks a question')
     const request = recorded('permissionrequest-bash')
     const refused = recorded('posttoolbatch-refused')
     const [{ tool_use_id, tool_input }] = refused[1].tool_calls as [{ tool_use_id: string; tool_input: unknown }]

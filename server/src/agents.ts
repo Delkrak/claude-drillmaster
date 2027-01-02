@@ -11,11 +11,14 @@ export const AGENTS_FORMAT = 1
 
 export interface AgentRow {
   session_id: string
+  /** Its id in Claude's desktop app; null for a session in a terminal. */
+  app_session: string | null
   key: string | null
   title: string
+  /** Null too in a project whose workflow has no stages: the built-in step says nothing. */
   step: string | null
   state: AgentState
-  /** What needs Owner; null when nothing does. */
+  /** What it needs Owner for, as what the agent does, such as "asks a question"; null when it needs nothing. */
   why: string | null
   since: string
   last_heard: string
@@ -226,14 +229,14 @@ export class Agents {
     const now = new Date()
     const decisions = new Map<string, string>()
     for (const question of pendingOwnerQuestions(state)) {
-      if (question.kind === 'owner_gate') decisions.set(question.work_item_id, 'Owner gate')
-      if (question.kind === 'step_skip') decisions.set(question.work_item_id, 'a skip to decide')
+      if (question.kind === 'owner_gate') decisions.set(question.work_item_id, 'waits at an Owner gate')
+      if (question.kind === 'step_skip') decisions.set(question.work_item_id, 'waits for you to decide a skip')
     }
     const agents = Object.entries(project.sessions).flatMap(([sessionId, session]): AgentRow[] => {
       const item = heldItemOf(state, sessionId)
       if (!item || !this.lives(project, sessionId, now.getTime())) return []
-      const step = item.stage === null || item.step === null ? null : stepName(workflowOfWorkItem(state, item), item.stage, item.step)
-      return [{ session_id: sessionId, key: item.key, title: item.title, step, ...stateNow(session, decisions.get(item.work_item_id) ?? null, now.toISOString()), last_heard: session.last_heard }]
+      const step = !item.stage || item.step === null ? null : stepName(workflowOfWorkItem(state, item), item.stage, item.step)
+      return [{ session_id: sessionId, app_session: session.app_session ?? null, key: item.key, title: item.title, step, ...stateNow(session, decisions.get(item.work_item_id) ?? null, now.toISOString()), last_heard: session.last_heard }]
     })
     const needsYou = (row: AgentRow) => row.state === 'needs_you'
     agents.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || (a.since < b.since ? -1 : a.since > b.since ? 1 : 0))

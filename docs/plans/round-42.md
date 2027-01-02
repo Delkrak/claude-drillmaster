@@ -143,7 +143,7 @@ events. It is removed again. The payloads are fixtures in `server/test/hooks/fix
   server stops. One that opens while the server stops ends at once. It sends the list at once, and again
   when it changes:
   `{format: 1, need_you, agents: [{session_id, key, title, step, state, why, since, last_heard}]}`.
-  `why` is "a question", "a permission for Bash", "Owner gate" and the like.
+  `why` is "asks a question", "wants permission for Bash", "waits at an Owner gate" and the like.
 - 🟩 **2.2** Only sessions that hold an open work item (`heldItemOf`, `core/state.ts`). Decisions come from
   the Owner gate and skip questions in `pendingOwnerQuestions` (`core/questions.ts`). A staged
   workflow change belongs to no work item and is not shown.
@@ -194,10 +194,32 @@ events. It is removed again. The payloads are fixtures in `server/test/hooks/fix
 - 🟩 **3.7** The mod never reads Claude's own state (`$.session.info().state`, `session.state`). `tool.run`
   (1.7) is not that state: it is one event of one call, and Drillmaster decides what it means.
 
+## Step 4: the look, and Open (after Owner's first test)
+
+Owner tested 1 to 3 in the desktop app: the counting is right and quick, and the panel is right but
+plain, with nothing to click. Owner asked for this.
+
+- 🟩 **4.1** The panel has two groups, each with its number: "2 need you" and "4 others". Each agent that
+  needs you gets a card with a border in the warning colour: its name and the time on top, then what it
+  waits for and Open. The others get one quiet line each: name, state, time, Open.
+- 🟩 **4.2** The step is shown only when the workflow has one: not the built-in step of a project without
+  stages.
+- 🟩 **4.3** Above the prompt: the number with Show, and a line with Open for each of the three that have
+  waited longest, when there is room for them. The rest are in the panel.
+- 🟩 **4.4** Open shows the agent's session in the desktop app. A mod has no function for that, and the app
+  follows only `https` links, so the script `scripts/open-session.mjs` has the system open
+  `claude://claude.ai/epitaxy/<id>` (tried: the app switched to the session). The id is the app's own
+  (`CLAUDE_CODE_HOST_SESSION_ID`), which the hook script sends beside the payload, only from a session
+  of the app. It is checked against one pattern before it is kept and again before it is opened, as it
+  ends up in a command. A session in a terminal has none, and the session you are in needs none: no
+  Open there.
+- 🟩 **4.5** Tests: the two groups, the lines above the prompt and their limits, no Open without an id or
+  for this session, and an id that is not one is dropped.
+
 ## Left out on purpose
 
 - Other projects, sessions without a work item, and questions in plain text.
-- Opening a session from the panel, and Windows notifications.
+- Windows notifications.
 - Questions from MCP servers (`Elicitation`): rare, and easy to add later.
 
 ## Verification

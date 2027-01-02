@@ -7,7 +7,7 @@ const BAND = { plugin: 'drillmaster', component: 'AbovePrompt', requestId: 'abov
 const PANE = { plugin: 'drillmaster', component: 'Pane', requestId: 'drillmaster-agents', props: { title: 'Agents', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} } } as const
 
 const T0 = Date.parse('2027-01-02T10:00:00Z')
-const row = (key: string, state: string, why: string | null) => ({ session_id: key, key, title: 'a title', step: 'build "test"', state, why, since: '2027-01-02T09:56:00Z', last_heard: '2027-01-02T09:56:00Z' })
+const row = (key: string, state: string, why: string | null) => ({ session_id: key, app_session: key === 'ABC-2' ? 'local_4d433c8d-52b1-450c-96e8-07abde19360a' : null, key, title: 'a title', step: 'build "test"', state, why, since: '2027-01-02T09:56:00Z', last_heard: '2027-01-02T09:56:00Z' })
 const message = (need_you: number, agents: object[] = []) => `event: agents\ndata: ${JSON.stringify({ format: 1, need_you, agents })}\n\n`
 
 /** Starts the mod in a project whose server answers `text`. */
@@ -15,6 +15,7 @@ const begin = async ($: any, on: any, { text = '', status = 200, server = true, 
   const clock = mock.clock(on, { now: T0 })
   const posts: any[] = []
   const opened: string[] = []
+  const ran: string[] = []
   let connections = 0
   on('command.register', () => ({ value: { command: 'drillmaster-agents' } }))
   on('ui.open', (_: unknown, e: any) => {
@@ -25,7 +26,10 @@ const begin = async ($: any, on: any, { text = '', status = 200, server = true, 
   on('session.id', () => ({ value: 's1' }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PROJECT_DIR: '/work' } }))
   on('fs.exists', () => ({ value: project }))
-  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ key: 'p', ...(server ? { url: 'http://127.0.0.1:1' } : {}) }), stderr: '' } }))
+  on('process.run', (_: unknown, e: any) => {
+    if (e.argv[1].endsWith('open-session.mjs')) ran.push(e.argv[2])
+    return { value: { exitCode: 0, stdout: JSON.stringify({ key: 'p', ...(server ? { url: 'http://127.0.0.1:1' } : {}) }), stderr: '' } }
+  })
   on('http.fetch', async (_: unknown, e: any) => {
     if (e.init?.method === 'POST') {
       posts.push([e.url, JSON.parse(e.init.body)])
@@ -38,21 +42,30 @@ const begin = async ($: any, on: any, { text = '', status = 200, server = true, 
   on('tool.run', () => ({ result: 'ran' }))
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
   await clock.settle()
-  return { clock, posts, opened }
+  return { clock, posts, opened, ran }
 }
 
 for (const surface of ['terminal', 'desktop'] as const) {
   test(`the row counts who needs Owner, and its button opens the panel, on ${surface}`, async ($, on) => {
-    const { opened } = await begin($, on, { text: message(2, [row('ABC-1', 'needs_you', 'a question'), row('ABC-2', 'needs_you', 'Owner gate'), row('ABC-3', 'working', null)]) })
+    const { opened, ran } = await begin($, on, { text: message(2, [row('ABC-1', 'needs_you', 'asks a question'), row('ABC-2', 'needs_you', 'waits at an Owner gate'), row('ABC-3', 'working', null)]) })
     const band = await $.ui.mount({ ...BAND, surface })
-    expect((await band.find({ type: 'Text', text: /need/ }))?.text).toBe('2 agents need you')
+    expect((await band.find({ type: 'Text', text: /agents need/ }))?.text).toBe('2 agents need you')
     await band.press({ key: 'show' })
     expect(opened).toEqual(['drillmaster-agents'])
+    expect(await band.find({ type: 'Text', text: /^ABC-1  a title asks a question, 4 min$/ })).toBeDefined()
+    expect(await band.find({ key: 'open-ABC-1' })).toBeUndefined()
+    await band.press({ key: 'open-ABC-2' })
+    expect(ran).toEqual(['local_4d433c8d-52b1-450c-96e8-07abde19360a'])
     await band.unmount()
     const pane = await $.ui.mount({ ...PANE, surface })
-    expect(await pane.find({ type: 'Text', text: /ABC-1 a title/ })).toBeDefined()
-    expect(await pane.find({ type: 'Text', text: /^needs you: a question, 4 min$/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^ABC-1  a title$/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^Asks a question$/ })).toBeDefined()
     expect(await pane.find({ type: 'Text', text: /^works, 4 min$/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^2 need you$/ })).toBeDefined()
+    expect(await pane.find({ type: 'Text', text: /^1 other$/ })).toBeDefined()
+    await pane.press({ key: 'open-ABC-2' })
+    expect(ran).toHaveLength(2)
+    expect(await pane.find({ key: 'open-ABC-1' })).toBeUndefined()
     await pane.unmount()
   })
 

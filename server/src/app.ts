@@ -1704,7 +1704,8 @@ export class Drillmaster {
     return { workflow, project }
   }
 
-  async hook(projectDir: string, hookEvent: string, payload: unknown) {
+  /** `appSession`: the session's id in Claude's desktop app, when it runs there. */
+  async hook(projectDir: string, hookEvent: string, payload: unknown, appSession?: unknown) {
     const isForPresence = (PRESENCE_HOOK_EVENTS as readonly string[]).includes(hookEvent)
     if (!isForPresence && !(HOOK_EVENTS as readonly string[]).includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404)
     if (typeof payload !== 'object' || payload === null) throw new UserError('The hook payload must be a JSON object')
@@ -1713,7 +1714,7 @@ export class Drillmaster {
     if (!resolved) return { stored: 0, output: undefined }
     // Before the first wait, so events count in the order they came (round 42, 1.9). It never changes the hook's answer.
     try {
-      this.agents.heard(resolved.key, hookEvent, payload as HookPayload)
+      this.agents.heard(resolved.key, hookEvent, { ...payload, app_session: appSession })
     } catch (error) {
       console.error('Drillmaster could not note what the agent does:', error)
     }

@@ -375,8 +375,10 @@ Drillmaster is built on it.
 ## Which agents need you
 
 When you run several agents at once, a row above the prompt says how many of them wait for you:
-"2 agents need you". **Show**, or `/drillmaster-agents`, opens a panel with each agent of this project:
-its work item and step, what it waits for, and for how long. The row is hidden when nobody needs you.
+"2 agents need you", with a line for each of the three that have waited longest. **Show**, or
+`/drillmaster-agents`, opens a panel with each agent of this project: its work item and step, what it
+waits for, and for how long. **Open** takes you to that agent's session, when it runs in Claude's desktop
+app. The row is hidden when nobody needs you.
 
 - **Counted:** an open question, a plan to approve, or a permission prompt, also of a subagent; and an
   Owner gate or a skip you decide, once the agent's turn has ended.

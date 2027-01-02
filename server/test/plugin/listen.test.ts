@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentsView } from '../../../types/index.js'
-import { doesText, durationText, messageReader, nameOf, rowText } from '../../../hooks/agents.js'
+import { canOpen, durationText, groupsOf, linesAbovePrompt, messageReader, nameOf, rowText, sinceText, stateText, whyText } from '../../../hooks/agents.js'
 import { listening, type Server, type World } from '../../../hooks/listen.js'
 
 // How the mod finds the server, listens to it, and what it shows (round 42, 3.2 to 3.6).
-const agent = { session_id: 's1', key: 'ABC-1', title: 'a title', step: null, state: 'needs_you' as const, why: 'a question', since: '2027-01-02T10:00:00.000Z', last_heard: '2027-01-02T10:00:00.000Z' }
+const agent = { session_id: 's1', app_session: null, key: 'ABC-1', title: 'a title', step: null, state: 'needs_you' as const, why: 'asks a question', since: '2027-01-02T10:00:00.000Z', last_heard: '2027-01-02T10:00:00.000Z' }
 const list = (need_you: number | null, more: object = {}) => `event: agents\ndata: ${JSON.stringify({ format: 1, need_you, agents: [], ...more })}\n\n`
 
 describe('a message', () => {
@@ -28,10 +28,28 @@ describe('what is shown', () => {
   })
 
   it('of an agent', () => {
-    expect(nameOf(agent)).toBe('ABC-1 a title')
+    expect(nameOf(agent)).toBe('ABC-1  a title')
     expect(nameOf({ ...agent, key: null })).toBe('a title')
-    expect(doesText(agent, Date.parse(agent.since) + 4 * 60_000)).toBe('needs you: a question, 4 min')
-    expect([0, 59_999, 60_000, 90 * 60_000, 50 * 60 * 60_000].map(durationText)).toEqual(['less than a minute', 'less than a minute', '1 min', '1 h 30 min', '2 d 2 h'])
+    expect([whyText(agent), sinceText(agent, Date.parse(agent.since) + 4 * 60_000)]).toEqual(['Asks a question', '4 min'])
+    expect((['background', 'ended', 'unknown', 'working'] as const).map((state) => stateText({ ...agent, state }))).toEqual(['in background', 'ended', 'silent', 'works'])
+    expect([0, 59_999, 60_000, 90 * 60_000, 50 * 60 * 60_000].map(durationText)).toEqual(['< 1 min', '< 1 min', '1 min', '1 h 30 min', '2 d 2 h'])
+  })
+
+  it('above the prompt: the three that wait longest, as far as there is room', () => {
+    const agents = [1, 2, 3, 4].map((n) => ({ ...agent, session_id: `s${n}` })).concat({ ...agent, session_id: 's5', state: 'working' as never })
+    const view: AgentsView = { kind: 'agents', need_you: 4, agents }
+    const shown = (rows: number) => { const { shown, more } = linesAbovePrompt(view, rows); return [shown.map((one) => one.session_id).join(), more] }
+    expect([10, 3, 1, 0].map(shown)).toEqual([['s1,s2,s3', 1], ['s1,s2', 2], ['', 4], ['', 4]])
+    expect(linesAbovePrompt({ kind: 'no answer' }, 10)).toEqual({ shown: [], more: 0 })
+    expect(groupsOf(agents)).toMatchObject({ waiting: agents.slice(0, 4), others: agents.slice(4) })
+  })
+
+  it('has Open for a session of the app that is not this one, and for nothing else', () => {
+    const app_session = 'local_4d433c8d-52b1-450c-96e8-07abde19360a'
+    expect(canOpen({ ...agent, app_session }, 'other')).toBe(app_session)
+    expect(canOpen({ ...agent, app_session }, 's1')).toBeUndefined()
+    expect(canOpen(agent, 'other')).toBeUndefined()
+    expect(canOpen({ ...agent, app_session: 'local_1234abcd" & calc' }, 'other')).toBeUndefined()
   })
 })
 

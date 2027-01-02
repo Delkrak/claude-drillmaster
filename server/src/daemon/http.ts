@@ -165,7 +165,7 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
       const hookMatch = HOOK_ROUTE.exec(route)
       if (hookMatch) {
         const body = await readJsonBody(request)
-        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1]!, body.payload))
+        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1]!, body.payload, body.app_session))
       }
       const artifactMatch = ARTIFACT_ROUTE.exec(route)
       if (artifactMatch) {

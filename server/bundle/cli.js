@@ -34,7 +34,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-3MA7Y2JP.js";
+} from "./chunk-ARZ4KK5E.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -306,7 +306,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-UVTJUGS5.js";
+} from "./chunk-PQSMMB5H.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -11812,14 +11812,14 @@ var Agents = class {
     const now = /* @__PURE__ */ new Date();
     const decisions = /* @__PURE__ */ new Map();
     for (const question of pendingOwnerQuestions(state)) {
-      if (question.kind === "owner_gate") decisions.set(question.work_item_id, "Owner gate");
-      if (question.kind === "step_skip") decisions.set(question.work_item_id, "a skip to decide");
+      if (question.kind === "owner_gate") decisions.set(question.work_item_id, "waits at an Owner gate");
+      if (question.kind === "step_skip") decisions.set(question.work_item_id, "waits for you to decide a skip");
     }
     const agents = Object.entries(project2.sessions).flatMap(([sessionId, session]) => {
       const item = heldItemOf(state, sessionId);
       if (!item || !this.lives(project2, sessionId, now.getTime())) return [];
-      const step = item.stage === null || item.step === null ? null : stepName(workflowOfWorkItem(state, item), item.stage, item.step);
-      return [{ session_id: sessionId, key: item.key, title: item.title, step, ...stateNow(session, decisions.get(item.work_item_id) ?? null, now.toISOString()), last_heard: session.last_heard }];
+      const step = !item.stage || item.step === null ? null : stepName(workflowOfWorkItem(state, item), item.stage, item.step);
+      return [{ session_id: sessionId, app_session: session.app_session ?? null, key: item.key, title: item.title, step, ...stateNow(session, decisions.get(item.work_item_id) ?? null, now.toISOString()), last_heard: session.last_heard }];
     });
     const needsYou = (row) => row.state === "needs_you";
     agents.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || (a.since < b.since ? -1 : a.since > b.since ? 1 : 0));
@@ -15461,14 +15461,15 @@ var Drillmaster = class {
     await this.withProjectLock(projectDir, () => this.appendEvent(project2, { type: "project_initialized", dir: path2.resolve(projectDir), workflow }));
     return { workflow, project: project2 };
   }
-  async hook(projectDir, hookEvent, payload) {
+  /** `appSession`: the session's id in Claude's desktop app, when it runs there. */
+  async hook(projectDir, hookEvent, payload, appSession) {
     const isForPresence = PRESENCE_HOOK_EVENTS.includes(hookEvent);
     if (!isForPresence && !HOOK_EVENTS.includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404);
     if (typeof payload !== "object" || payload === null) throw new UserError("The hook payload must be a JSON object");
     const resolved = this.resolve(projectDir);
     if (!resolved) return { stored: 0, output: void 0 };
     try {
-      this.agents.heard(resolved.key, hookEvent, payload);
+      this.agents.heard(resolved.key, hookEvent, { ...payload, app_session: appSession });
     } catch (error) {
       console.error("Drillmaster could not note what the agent does:", error);
     }
@@ -17427,7 +17428,7 @@ function createRequestHandler(app, servedProject, streams = { all: /* @__PURE__ 
       const hookMatch = HOOK_ROUTE.exec(route);
       if (hookMatch) {
         const body = await readJsonBody(request);
-        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1], body.payload));
+        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1], body.payload, body.app_session));
       }
       const artifactMatch = ARTIFACT_ROUTE.exec(route);
       if (artifactMatch) {

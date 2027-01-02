@@ -94,12 +94,12 @@ describe('hook.mjs', () => {
   })
 
   it('sends of a batch of calls their ids alone, and does no harm to a server that does not know it', async () => {
-    const posted: { url: string; body: { payload: unknown } }[] = []
+    const posted: { url: string; body: { payload: unknown; app_session?: string } }[] = []
     const old = createServer((request, response) => {
       let body = ''
       request.on('data', (chunk) => (body += chunk))
       request.on('end', () => {
-        posted.push({ url: request.url!, body: JSON.parse(body) as { payload: unknown } })
+        posted.push({ url: request.url!, body: JSON.parse(body) as { payload: unknown; app_session?: string } })
         response.writeHead(404).end('{}')
       })
     })
@@ -109,9 +109,12 @@ describe('hook.mjs', () => {
     await mkdir(folder, { recursive: true })
     await writeFile(path.join(folder, 'daemon.json'), JSON.stringify({ url: `http://127.0.0.1:${(old.address() as { port: number }).port}`, pid: process.pid, version: '0.37.0' }))
     const { payload } = JSON.parse(readFileSync(path.join(FIXTURES, 'recorded-posttoolbatch-refused.json'), 'utf8')) as { payload: { session_id: string; cwd: string; tool_calls: { tool_use_id: string }[] } }
-    expect(await runHook('PostToolBatch', payload, { DRILLMASTER_HOME: oldHome })).toMatchObject({ code: 0, stdout: '' })
+    const app = { CLAUDE_CODE_HOST_SESSION_ID: 'local_1234abcd' }
+    expect(await runHook('PostToolBatch', payload, { DRILLMASTER_HOME: oldHome, ...app, CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' })).toMatchObject({ code: 0, stdout: '' })
+    await runHook('PostToolBatch', payload, { DRILLMASTER_HOME: oldHome, ...app, CLAUDE_CODE_ENTRYPOINT: 'cli' })
     await new Promise((resolve) => old.close(resolve))
-    expect(posted).toHaveLength(1)
+    // Only a session of the app says which one it is.
+    expect(posted.map(({ body }) => body.app_session)).toEqual(['local_1234abcd', undefined])
     expect(posted[0]!.url).toBe('/hooks/PostToolBatch')
     expect(posted[0]!.body.payload).toEqual({ session_id: payload.session_id, tool_calls: [{ tool_use_id: payload.tool_calls[0]!.tool_use_id }] })
     expect(readdirSync(folder)).toEqual(['daemon.json'])

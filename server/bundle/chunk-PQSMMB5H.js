@@ -308,6 +308,7 @@ function readWaitingHook(file2) {
 import { createHash as createHash2 } from "node:crypto";
 var PRESENCE_HOOK_EVENTS = ["PermissionRequest", "PostToolBatch", "StopFailure", "Interrupt"];
 var UNKNOWN_AFTER_MS = 10 * 6e4;
+var APP_SESSION = /^local_[0-9a-f-]{8,64}$/;
 var QUESTION_TOOLS = { AskUserQuestion: "question", ExitPlanMode: "plan" };
 var AGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
 var REVIVING = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "PreToolUse"]);
@@ -336,6 +337,8 @@ function presenceAfter(presence, hookEvent, payload, at) {
   if (!known && hookEvent === "SessionEnd") return presence;
   const session = structuredClone(known && !known.gone ? known : newSession(at));
   if (at > session.last_heard) session.last_heard = at;
+  const appSession = textOf(payload.app_session);
+  if (appSession && APP_SESSION.test(appSession)) session.app_session = appSession;
   const agent = textOf(payload.agent_id) ?? null;
   if (agent && !session.agents[agent]) {
     session.agents[agent] = { agent_calls: session.calls.filter((call) => call.agent === null && AGENT_TOOLS.has(call.tool)).map((call) => call.id) };
@@ -425,9 +428,9 @@ function presenceAfterRan(presence, sessionId, toolUseId) {
   return { ...presence, [sessionId]: { ...session, calls } };
 }
 var WAITS_FOR = {
-  question: () => "a question",
-  plan: () => "a plan to approve",
-  permission: (tool) => `a permission for ${readableTool(tool)}`
+  question: () => "asks a question",
+  plan: () => "has a plan for you to approve",
+  permission: (tool) => `wants permission for ${readableTool(tool)}`
 };
 var readableTool = (tool) => {
   const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];

@@ -38,16 +38,38 @@ export const rowText = (view: AgentsView): string | undefined => {
   return view.need_you === 1 ? '1 agent needs you' : `${view.need_you} agents need you`
 }
 
-export const nameOf = (agent: AgentRow) => (agent.key ? `${agent.key} ${agent.title}` : agent.title)
+/** The agents in the two groups of the panel; the server sends them in order, the longest wait first. */
+export const groupsOf = (agents: readonly AgentRow[]) => ({ waiting: agents.filter(needsYou), others: agents.filter((agent) => !needsYou(agent)) })
+const needsYou = (agent: AgentRow) => agent.state === 'needs_you'
 
-const DOES: Record<AgentRow['state'], string> = { needs_you: 'needs you', background: 'waits for background work', ended: 'ended its turn', unknown: 'not heard from', working: 'works' }
+/** At most this many have a line of their own above the prompt. */
+const MOST_LINES = 3
 
-/** What an agent does, and for how long, such as "needs you: a question, 4 min". */
-export const doesText = (agent: AgentRow, now: number) => `${DOES[agent.state]}${agent.why ? `: ${agent.why}` : ''}, ${durationText(now - Date.parse(agent.since))}`
+/** Who has a line above the prompt, where `rows` lines fit, and how many more wait. */
+export const linesAbovePrompt = (view: AgentsView, rows: number) => {
+  if (view.kind !== 'agents') return { shown: [], more: 0 }
+  const { waiting } = groupsOf(view.agents)
+  const shown = waiting.slice(0, Math.max(0, Math.min(MOST_LINES, rows - 1)))
+  return { shown, more: waiting.length - shown.length }
+}
+
+/** The app's id of the session to open: none for a session in a terminal, nor for the one Owner is in. */
+export const canOpen = (agent: AgentRow, here: string) => (agent.session_id !== here && /^local_[0-9a-f-]{8,64}$/.test(agent.app_session ?? '') ? agent.app_session! : undefined)
+
+export const nameOf = (agent: AgentRow) => (agent.key ? `${agent.key}  ${agent.title}` : agent.title)
+
+/** What an agent waits for, as a sentence. */
+export const whyText = (agent: AgentRow) => (agent.why ? agent.why[0]!.toUpperCase() + agent.why.slice(1) : 'Needs you')
+
+const STATES: Record<AgentRow['state'], string> = { needs_you: 'needs you', background: 'in background', ended: 'ended', unknown: 'silent', working: 'works' }
+export const stateText = (agent: AgentRow) => STATES[agent.state]
+
+/** How long it has been so. */
+export const sinceText = (agent: AgentRow, now: number) => durationText(now - Date.parse(agent.since))
 
 export const durationText = (ms: number) => {
   const minutes = Math.floor(ms / 60_000)
-  if (minutes < 1) return 'less than a minute'
+  if (minutes < 1) return '< 1 min'
   if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
   return hours < 24 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`

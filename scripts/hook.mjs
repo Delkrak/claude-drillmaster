@@ -62,7 +62,9 @@ const forwardHook = async () => {
   if (!project) return
   const isForPresence = PRESENCE_HOOK_EVENTS.includes(hookEvent)
   const payload = isForPresence ? presencePayload(heard) : heard
-  const body = { project: projectDir, payload }
+  // Which session of the desktop app this is, so that Owner can open it from another one (round 42, 4.4).
+  const appSession = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? process.env.CLAUDE_CODE_HOST_SESSION_ID : undefined
+  const body = { project: projectDir, payload, ...(appSession ? { app_session: appSession } : {}) }
   // An event that reached no server waits for the next one (round 36, D8). After a timeout it may have been stored.
   const projectsRoot = path.join(drillmasterHome(), 'projects')
   const keepIfNotSent = (error) => {

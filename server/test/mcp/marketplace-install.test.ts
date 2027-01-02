@@ -75,7 +75,7 @@ describe('the plugin installed from the marketplace', () => {
 
   it('ships the mod, and its script finds the project and its server (round 42)', async () => {
     const { modules } = JSON.parse(await readFile(path.join(pluginRoot(), 'hooks', 'hooks.json'), 'utf8')) as { modules: string[] }
-    for (const file of [...modules.map((module) => path.join('hooks', module)), 'hooks/agents.ts', 'hooks/listen.ts', 'types/index.d.ts']) expect(existsSync(path.join(pluginRoot(), file)), file).toBe(true)
+    for (const file of [...modules.map((module) => path.join('hooks', module)), 'hooks/agents.ts', 'hooks/listen.ts', 'scripts/open-session.mjs', 'types/index.d.ts']) expect(existsSync(path.join(pluginRoot(), file)), file).toBe(true)
     const printed = (projectDir: string) => execFileSync(process.execPath, [path.join(pluginRoot(), 'scripts', 'agents-server.mjs')], { env: { ...environment(), CLAUDE_PROJECT_DIR: projectDir }, encoding: 'utf8' })
     expect(printed(home.dir)).toBe('')
     const linked = await tempDir('installed-linked')

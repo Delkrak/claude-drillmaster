@@ -7,7 +7,7 @@ import { keepHookWaiting, NodeWaitingHooks, WAITING_PRESENCE_FOLDER, waitingHook
 import { Agents, RECONNECT_AFTER_START_MS, RECONNECT_MS, SILENT_WITHOUT_MOD_MS, type AgentList } from '../../src/agents.js'
 import { Drillmaster } from '../../src/app.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
-import { ownerDecides, seedWorkflow, tempDir, testPorts, WORKFLOW_2 } from '../helpers.js'
+import { OBJECTIVE, ownerDecides, seedWorkflow, TEST_REPOSITORY, tempDir, testPorts, WORKFLOW_2 } from '../helpers.js'
 
 // Which agents need Owner (round 42, issue #120): what the server tells the mod of each session.
 const TOOL = (name: string) => `mcp__plugin_drillmaster_drillmaster__${name}`
@@ -95,6 +95,28 @@ describe('the list', () => {
     expect(await mod.rows()).toEqual([])
   })
 
+  it('has the id the desktop app knows a session by, when it is one', async () => {
+    const mod = listenAs()
+    await start('s1', 'ABC-1')
+    const appSession = async () => (await mod.now())!.agents[0]!.app_session
+    expect(await appSession()).toBeNull()
+    for (const wrong of ['local_1234abcd" & calc', 'https://example.com', 7]) await app.hook(project, 'PreToolUse', { session_id: 's1', app_session: 'local_11111111' }, wrong)
+    expect(await appSession()).toBeNull()
+    await app.hook(project, 'PreToolUse', { session_id: 's1' }, 'local_4d433c8d-52b1-450c-96e8-07abde19360a')
+    await hook('s1', 'Stop')
+    expect(await appSession()).toBe('local_4d433c8d-52b1-450c-96e8-07abde19360a')
+  })
+
+  it('names no step in a project whose workflow has none', async () => {
+    ports.store = testPorts().store
+    app = newServer()
+    await app.init(project, OBJECTIVE, { url: TEST_REPOSITORY })
+    key = app.projectKeyOf(project)!
+    const mod = listenAs()
+    await start('s1', 'ABC-1')
+    expect((await mod.now())!.agents).toMatchObject([{ key: 'ABC-1', step: null }])
+  })
+
   it('counts a question until it is answered, the longest wait first', async () => {
     const mod = listenAs()
     for (const [session, name] of [['s1', 'ABC-1'], ['s2', 'ABC-2'], ['s3', 'ABC-3']] as const) await start(session, name)
@@ -102,7 +124,7 @@ describe('the list', () => {
     await asks('s3')
     vi.setSystemTime(T0 + 2000)
     await asks('s2')
-    expect(await mod.rows()).toEqual(['ABC-3 needs_you: a question', 'ABC-2 needs_you: a question', 'ABC-1 working'])
+    expect(await mod.rows()).toEqual(['ABC-3 needs_you: asks a question', 'ABC-2 needs_you: asks a question', 'ABC-1 working'])
     expect((await mod.now())!.need_you).toBe(2)
     await answered('s3')
     expect((await mod.now())!.need_you).toBe(1)
@@ -115,7 +137,7 @@ describe('the list', () => {
     await call('s1', 'work_item_gate', { token, step: 'build "say what the pull request changes"', text: 'PR #1' })
     expect(await mod.rows()).toEqual(['ABC-1 working'])
     await hook('s1', 'Stop', { background_tasks: [] })
-    expect(await mod.rows()).toEqual(['ABC-1 needs_you: Owner gate'])
+    expect(await mod.rows()).toEqual(['ABC-1 needs_you: waits at an Owner gate'])
     await ownerDecides(app, project, () => 'Approve')
     await hook('s1', 'Stop', { background_tasks: [] })
     expect(await mod.rows()).toEqual(['ABC-1 ended'])
@@ -142,7 +164,7 @@ describe('the list', () => {
     await settle()
     // The hook waits for the lock; what the agent does is known at once.
     const waiting = asks('s1')
-    expect(await mod.rows()).toEqual(['ABC-1 needs_you: a question'])
+    expect(await mod.rows()).toEqual(['ABC-1 needs_you: asks a question'])
     free()
     await held
     await waiting
@@ -210,7 +232,7 @@ describe('a connection', () => {
     vi.setSystemTime(Date.now() + 5000)
     await asks('s1')
     await pass(RECONNECT_MS * 2)
-    expect(await mod.rows()).toEqual(['ABC-1 needs_you: a question'])
+    expect(await mod.rows()).toEqual(['ABC-1 needs_you: asks a question'])
     await pass(SILENT_WITHOUT_MOD_MS)
     expect(await mod.rows()).toEqual([])
   })
@@ -241,7 +263,7 @@ describe('after a restart', () => {
     await asks('s2', 'q2')
     await restart()
     keepHookWaiting(root.dir, key, 'PostToolUse', { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: {}, tool_response: {}, tool_use_id: 'q1' })
-    expect(await listenAs().rows()).toEqual(['ABC-2 needs_you: a question', 'ABC-1 working'])
+    expect(await listenAs().rows()).toEqual(['ABC-2 needs_you: asks a question', 'ABC-1 working'])
   })
 
   it('an answer kept in a file counts also when the first visitor is a tool call, which removes the file', async () => {
@@ -259,7 +281,7 @@ describe('after a restart', () => {
     await restart()
     keepHookWaiting(root.dir, key, 'PreToolUse', { session_id: 's1', tool_name: 'AskUserQuestion', tool_input: {}, tool_use_id: 'q1' })
     const mod = listenAs()
-    expect(await mod.rows()).toEqual(['ABC-1 needs_you: a question'])
+    expect(await mod.rows()).toEqual(['ABC-1 needs_you: asks a question'])
     await answered('s1')
     expect(await mod.rows()).toEqual(['ABC-1 working'])
   })
@@ -285,7 +307,7 @@ describe('after a restart', () => {
     const keep = (event: string, payload: object) => keepHookWaiting(root.dir, key, event, payload, new Date(), WAITING_PRESENCE_FOLDER)
     keep('PermissionRequest', { session_id: 's1', tool_name: 'Bash', tool_input: { command: 'x' } })
     keep('Interrupt', { session_id: 's2', reason: 'permission_denied' })
-    expect(await listenAs().rows()).toEqual(['ABC-1 needs_you: a permission for Bash', 'ABC-2 ended'])
+    expect(await listenAs().rows()).toEqual(['ABC-1 needs_you: wants permission for Bash', 'ABC-2 ended'])
     await app.saveAgents(key)
     expect(readdirSync(waitingHooksFolder(root.dir, key, WAITING_PRESENCE_FOLDER))).toEqual([])
   })
@@ -317,7 +339,7 @@ describe('after a restart', () => {
     app.takeUpAgents(key)
     await app.saveAgents(key)
     listenAs('s1')
-    expect(await listenAs().rows()).toEqual(['ABC-1 needs_you: a question'])
+    expect(await listenAs().rows()).toEqual(['ABC-1 needs_you: asks a question'])
   })
 
   it('what is heard before the server holds the project waits, and comes after what was saved', async () => {
@@ -404,7 +426,7 @@ describe('over HTTP', () => {
     expect(text).toContain('event: agents\ndata: {"format":1,')
     await hook('s1', 'PreToolUse', { tool_name: 'Bash', tool_input: { command: 'x' }, tool_use_id: 't1' })
     await hook('s1', 'PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'x' } })
-    await until('"why":"a permission for Bash"')
+    await until('"why":"wants permission for Bash"')
     text = ''
     expect((await ran({ session: 's1', tool_use_id: 't1' })).status).toBe(200)
     await until('"need_you":0')
