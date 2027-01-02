@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -71,6 +71,17 @@ describe('the plugin installed from the marketplace', () => {
   it('ships no build and no dependencies of its own to run from', () => {
     expect(existsSync(path.join(pluginRoot(), 'server', 'node_modules'))).toBe(false)
     expect(existsSync(path.join(pluginRoot(), 'server', 'dist'))).toBe(false)
+  })
+
+  it('ships the mod, and its script finds the project and its server (round 42)', async () => {
+    const { modules } = JSON.parse(await readFile(path.join(pluginRoot(), 'hooks', 'hooks.json'), 'utf8')) as { modules: string[] }
+    for (const file of [...modules.map((module) => path.join('hooks', module)), 'hooks/agents.ts', 'hooks/listen.ts', 'types/index.d.ts']) expect(existsSync(path.join(pluginRoot(), file)), file).toBe(true)
+    const printed = (projectDir: string) => execFileSync(process.execPath, [path.join(pluginRoot(), 'scripts', 'agents-server.mjs')], { env: { ...environment(), CLAUDE_PROJECT_DIR: projectDir }, encoding: 'utf8' })
+    expect(printed(home.dir)).toBe('')
+    const linked = await tempDir('installed-linked')
+    await writeFile(path.join(linked.dir, '.drillmaster'), JSON.stringify({ drillmaster_repository: drillmasterRepository, folder: 'never-served' }))
+    expect(JSON.parse(printed(linked.dir))).toEqual({ key: projectKey({ url: drillmasterRepository, folder: 'never-served' }) })
+    await linked.remove()
   })
 
   it("starts its MCP server from the plugin's files alone", async () => {

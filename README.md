@@ -372,6 +372,23 @@ sequenceDiagram
 The concept lives in [`skills/concept/SKILL.md`](skills/concept/SKILL.md). Everything else in
 Drillmaster is built on it.
 
+## Which agents need you
+
+When you run several agents at once, a row above the prompt says how many of them wait for you:
+"2 agents need you". **Show**, or `/drillmaster-agents`, opens a panel with each agent of this project:
+its work item and step, what it waits for, and for how long. The row is hidden when nobody needs you.
+
+- **Counted:** an open question, a plan to approve, or a permission prompt, also of a subagent; and an
+  Owner gate or a skip you decide, once the agent's turn has ended.
+- **Listed, not counted:** an agent that works, that ended its turn, that waits for background work, or
+  that was not heard from for 10 minutes. A question in plain text does not count.
+- **Not listed:** a session without a work item, and a work item no session works on.
+- What each agent does comes from Drillmaster's own hooks, never from the state Claude shows. When the
+  server does not answer for a minute, the row says so, and shows no number.
+- A permission you refuse counts until the calls that ran beside it are done.
+- The row and the panel need Claude Code 2.1.335 or newer. Drillmaster itself needs 2.1.257: an older
+  one refuses the plugin's whole hooks file.
+
 ## The Drillmaster server
 
 `server/` is the npm package `drillmaster`. It is the only thing that stores anything:
@@ -412,6 +429,12 @@ on different versions run side by side and know nothing of each other.
   bridge holds its calls, while the mark is there.
 - A hook event that finds no server waits in `projects/<project>/waiting-hooks/`, with secrets
   redacted, and the server stores it, with its own time, before its next work.
+- **What each session does (0.38)** is kept apart from the log: it says how things are, not what
+  happened. Four hook events are heard for it alone (`PermissionRequest`, `PostToolBatch`, `StopFailure`,
+  `Interrupt`; without a server they wait in `projects/<project>/waiting-presence/`). It is saved in
+  `projects/<project>/presence.json`, without a word of what was asked, and never published. The
+  plugin's mod (`hooks/register.tsx`) listens to `GET /api/projects/<project>/agents/stream`, and tells
+  the server when an allowed call starts to run (`POST .../agents/ran`), which no hook says.
 - **Where events live (0.25).** The Drillmaster repository is the only lasting store. The server
   keeps each project's events in memory, loaded from its clone of the repository
   (`projects/<project>/repository.git`, one per project on each machine) and its buffer,
