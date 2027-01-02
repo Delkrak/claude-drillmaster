@@ -313,7 +313,12 @@ export class Agents {
   /** A session not heard for so long is shown no more, and one that left is not kept. */
   private forgetOld(project: ProjectAgents) {
     const now = Date.now()
-    const kept = Object.entries(project.sessions).filter(([id, session]) => project.open.has(id) || now - Date.parse(session.last_heard) < SILENT_WITHOUT_MOD_MS)
+    // One whose mod is connected, or may yet come back, can have waited for days without a word.
+    const mayLive = (id: string) => {
+      const parting = project.connected.get(id)
+      return parting === null || (parting !== undefined && parting.until > now)
+    }
+    const kept = Object.entries(project.sessions).filter(([id, session]) => mayLive(id) || now - Date.parse(session.last_heard) < SILENT_WITHOUT_MOD_MS)
     if (kept.length < Object.keys(project.sessions).length) project.sessions = Object.fromEntries(kept)
     for (const [id, parting] of project.connected) if (!project.sessions[id] && parting && parting.until < now) project.connected.delete(id)
   }

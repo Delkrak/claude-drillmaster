@@ -57,6 +57,17 @@ const textOf = (value: unknown) => (typeof value === 'string' && value ? value :
 const listOf = (value: unknown) => (Array.isArray(value) ? (value as unknown[]) : [])
 const idOf = (value: unknown, field: string) => (value && typeof value === 'object' ? textOf((value as Record<string, unknown>)[field]) : undefined)
 
+/**
+ * What a hook event heard only for presence is sent and kept as: who, which tool and which calls, and of
+ * the input its hash. What was asked and answered stays where it is.
+ */
+export const presencePayload = ({ session_id, agent_id, tool_name, tool_input, tool_calls }: Readonly<Record<string, unknown>>) => ({
+  session_id,
+  ...(agent_id === undefined ? {} : { agent_id }),
+  ...(tool_name === undefined ? {} : { tool_name, tool_input_hash: inputHash(tool_input) }),
+  ...(tool_calls === undefined ? {} : { tool_calls: listOf(tool_calls).map((call) => ({ tool_use_id: idOf(call, 'tool_use_id') })) }),
+})
+
 /** The same for the same input, whatever the order of its fields. */
 const inputHash = (input: unknown) => {
   const ordered = JSON.stringify(input ?? null, (_key, value: unknown) =>
@@ -127,7 +138,7 @@ function change(session: SessionPresence, hookEvent: string, payload: Readonly<R
       return closeCalls((call) => done.has(call.id))
     }
     case 'PermissionRequest': {
-      const call = askedCall(session, agent, textOf(payload.tool_name), inputHash(payload.tool_input))
+      const call = askedCall(session, agent, textOf(payload.tool_name), textOf(payload.tool_input_hash) ?? inputHash(payload.tool_input))
       if (call && !call.waits) call.waits = { for: 'permission', since: at }
       return
     }

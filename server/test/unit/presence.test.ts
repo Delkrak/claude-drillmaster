@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { presenceAfter, presenceAfterRan, stateNow, type Presence } from '../../src/core/presence.js'
+import { presenceAfter, presenceAfterRan, presencePayload, stateNow, type Presence } from '../../src/core/presence.js'
 
 // What a session does, from its hook events alone (round 42, issue #120).
 const at = (second: number) => new Date(Date.parse('2027-01-02T10:00:00Z') + second * 1000).toISOString()
@@ -189,6 +189,17 @@ describe('the recorded payloads', () => {
     expect(nowOf(prompt, call, request, refused)).toBe('working')
     expect(nowOf(prompt, call, request, recorded('interrupt-permission'))).toBe('ended')
     expect(nowOf(prompt, recorded('stopfailure'))).toBe('ended')
+  })
+
+  it('are sent and kept without what was asked and answered, and mean the same', () => {
+    for (const name of ['permissionrequest-bash', 'permissionrequest-subagent', 'posttoolbatch-refused', 'interrupt-permission', 'stopfailure']) {
+      const [event, payload] = recorded(name)
+      const sent = presencePayload(payload)
+      expect(JSON.stringify(sent)).not.toMatch(/TRIAL|echo|trial|home/)
+      const call: Step = ['PreToolUse', { ...(payload.agent_id ? { agent_id: payload.agent_id } : {}), tool_use_id: 't1', tool_name: 'Bash', tool_input: payload.tool_input ?? {} }]
+      const other: Step = ['PreToolUse', { ...(payload.agent_id ? { agent_id: payload.agent_id } : {}), tool_use_id: 't2', tool_name: 'Bash', tool_input: {} }]
+      expect(after(prompt, call, other, [event, sent])).toEqual(after(prompt, call, other, [event, payload]))
+    }
   })
 
   it('hold nothing of their input in what presence keeps', () => {

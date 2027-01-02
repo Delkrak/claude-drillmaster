@@ -39,7 +39,7 @@ describe('what is shown', () => {
 type Connection = { pieces?: [afterMs: number, text: string][]; status?: number; fails?: true }
 
 /** A world with a clock that jumps to what is waited for next, so an hour passes at once. */
-function worldWith({ servers, connections, isProject = () => true, session = () => 's1' }: { servers: (Server | undefined)[]; connections: Connection[]; isProject?: (at: number) => boolean; session?: (at: number) => string }) {
+function worldWith({ servers, connections, isProject = () => true, session = () => 's1' }: { servers: (Server | undefined | 'fails')[]; connections: Connection[]; isProject?: (at: number) => boolean; session?: (at: number) => string }) {
   let at = 0
   const shown: [at: number, view: string][] = []
   const urls: [at: number, url: string][] = []
@@ -62,7 +62,9 @@ function worldWith({ servers, connections, isProject = () => true, session = () 
     isProject: async () => isProject(at),
     async findServer() {
       looks.push(at)
-      return servers.length > 1 ? servers.shift() : servers[0]
+      const found = servers.length > 1 ? servers.shift() : servers[0]
+      if (found === 'fails') throw new Error('no node')
+      return found
     },
     async *stream(url) {
       urls.push([at, url])
@@ -147,6 +149,15 @@ describe('listening', () => {
     const world = worldWith({ servers: [SERVER], session: (at) => (at < 5000 ? 's1' : 's2'), connections: [{ pieces: [[0, list(0)], [6000, ': still here\n\n'], [99_000, '']] }, { pieces: [[4000, list(0)]] }] })
     await world.until(10_000)
     expect(world.urls.map(([at, url]) => [at, url.split('session=')[1]])).toEqual([[0, 's1'], [6000, 's2']])
+  })
+
+  it('shows nothing where .drillmaster names no project, and that nobody answers where the script fails', async () => {
+    const none = worldWith({ servers: [undefined], connections: [] })
+    await none.until(120_000)
+    expect(new Set(none.shown.map(([, view]) => view))).toEqual(new Set(['nothing']))
+    const broken = worldWith({ servers: ['fails'], connections: [] })
+    await broken.until(120_000)
+    expect(new Set(broken.shown.map(([, view]) => view))).toEqual(new Set(['no answer']))
   })
 
   it('starts no program in a folder that is no project, and sees when it becomes one', async () => {

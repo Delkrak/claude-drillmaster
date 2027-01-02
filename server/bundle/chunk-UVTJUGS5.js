@@ -314,6 +314,12 @@ var REVIVING = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "Pre
 var textOf = (value) => typeof value === "string" && value ? value : void 0;
 var listOf = (value) => Array.isArray(value) ? value : [];
 var idOf = (value, field) => value && typeof value === "object" ? textOf(value[field]) : void 0;
+var presencePayload = ({ session_id, agent_id, tool_name, tool_input, tool_calls }) => ({
+  session_id,
+  ...agent_id === void 0 ? {} : { agent_id },
+  ...tool_name === void 0 ? {} : { tool_name, tool_input_hash: inputHash(tool_input) },
+  ...tool_calls === void 0 ? {} : { tool_calls: listOf(tool_calls).map((call) => ({ tool_use_id: idOf(call, "tool_use_id") })) }
+});
 var inputHash = (input2) => {
   const ordered = JSON.stringify(
     input2 ?? null,
@@ -377,7 +383,7 @@ function change(session, hookEvent, payload, agent, at) {
       return closeCalls((call) => done.has(call.id));
     }
     case "PermissionRequest": {
-      const call = askedCall(session, agent, textOf(payload.tool_name), inputHash(payload.tool_input));
+      const call = askedCall(session, agent, textOf(payload.tool_name), textOf(payload.tool_input_hash) ?? inputHash(payload.tool_input));
       if (call && !call.waits) call.waits = { for: "permission", since: at };
       return;
     }
@@ -24314,6 +24320,7 @@ export {
   pinNotice,
   isUpgradeCommand,
   PRESENCE_HOOK_EVENTS,
+  presencePayload,
   presenceAfter,
   presenceAfterRan,
   stateNow,

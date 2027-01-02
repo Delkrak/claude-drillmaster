@@ -67,8 +67,9 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   stopServer = async (ownFileToRemove: boolean) => {
     if (stopping) return
     stopping = true
-    // What each session does is saved before the next server can read it, and again once the last request is answered.
-    await app.saveAgents(projectKeyOfServer)
+    // What each session does is saved before the next server can read it, and again once the last request is
+    // answered. When another server holds the project already, what is saved is that one's.
+    if (ownFileToRemove) await app.saveAgents(projectKeyOfServer)
     holdsClaim = false
     noteForTest('stop')
     stopSyncing()

@@ -11,13 +11,14 @@ import {
   noteOwnerCommand,
   oldPluginRuns,
   ownBuild,
+  presencePayload,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,
   runningProjectServer,
   runningProjectServerOf,
   upgradeEnded
-} from "./chunk-2OR7AP63.js";
+} from "./chunk-UVTJUGS5.js";
 export {
   PRESENCE_HOOK_EVENTS,
   VERSION,
@@ -30,6 +31,7 @@ export {
   noteOwnerCommand,
   oldPluginRuns,
   ownBuild,
+  presencePayload,
   projectServerInfoFile,
   projectToServe,
   readProjectServerInfo,

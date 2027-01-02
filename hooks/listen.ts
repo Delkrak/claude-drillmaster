@@ -11,7 +11,7 @@ export type World = {
   session(): Promise<string>
   /** Whether the session's folder has a `.drillmaster`. */
   isProject(): Promise<boolean>
-  /** Runs the script that finds the server; undefined when the folder is no project. */
+  /** Runs the script that finds the server; undefined when it finds that the folder is no project. Fails when it can't run. */
   findServer(): Promise<Server | undefined>
   /** A stream's text, piece by piece, then its status. */
   stream(url: string): AsyncGenerator<string, number>
@@ -87,7 +87,13 @@ export const listening = (world: World) => {
         return NO_PROJECT_LOOK_MS
       }
       trueAt ??= await world.now()
-      server = await world.findServer().catch(() => undefined)
+      const found = await world.findServer().catch(() => 'not run' as const)
+      // A `.drillmaster` that names no repository, such as the folder of before 0.5.
+      if (!found) {
+        await nothing()
+        return NO_PROJECT_LOOK_MS
+      }
+      server = found === 'not run' ? undefined : found
       isFresh = true
       if (!server?.url) return nextLook()
       toldTo = `${server.url}/api/projects/${server.key}/agents/ran`

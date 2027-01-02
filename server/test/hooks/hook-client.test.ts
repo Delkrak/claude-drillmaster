@@ -113,7 +113,7 @@ describe('hook.mjs', () => {
     await new Promise((resolve) => old.close(resolve))
     expect(posted).toHaveLength(1)
     expect(posted[0]!.url).toBe('/hooks/PostToolBatch')
-    expect(posted[0]!.body.payload).toEqual({ session_id: payload.session_id, cwd: payload.cwd, tool_calls: [{ tool_use_id: payload.tool_calls[0]!.tool_use_id }] })
+    expect(posted[0]!.body.payload).toEqual({ session_id: payload.session_id, tool_calls: [{ tool_use_id: payload.tool_calls[0]!.tool_use_id }] })
     expect(readdirSync(folder)).toEqual(['daemon.json'])
   })
 

@@ -93,13 +93,15 @@ events. It is removed again. The payloads are fixtures in `server/test/hooks/fix
     and that ends the Agent call. A known limit: with a foreground and a background Agent call side by
     side this can be wrong.
   - A subagent's calls close on their own events, on `SubagentStop`, or when a `Stop` no longer lists
-    that subagent (0.4: the ids match).
+    that subagent (0.4: the ids match). A known limit: a no without a comment to a background subagent
+    sends nothing at all, so it counts until the main agent's next `Stop`, which follows once that agent
+    has heard of it (tried in real Claude Code).
   - `SessionStart`, except `compact`, and `SessionEnd` close all calls and clear the background work: a
     session that crashed with a question open, and is resumed, does not ask it any more.
 - 🟩 **1.6** A call that is refused, by a person or by a hook, sends neither `PostToolUse` nor
   `PostToolUseFailure` (0.3). Only `PostToolBatch` names it, once every call of the same batch is done.
   So `PostToolBatch` is heard too, and closes each call it lists. The hook script sends only the ids of
-  the calls, never their inputs or results. A known limit: a refused call counts until the calls that
+  the calls, never their inputs or results, and of a `PermissionRequest` the input's hash. A known limit: a refused call counts until the calls that
   ran beside it are done.
 - 🟩 **1.7** A call that Owner allowed no longer waits, but no hook says so: an allowed command of 8
   minutes would count for 8 minutes. The mod API has the event `tool.run`, which comes when a call is

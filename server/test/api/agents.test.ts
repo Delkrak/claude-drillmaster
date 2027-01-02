@@ -302,6 +302,22 @@ describe('after a restart', () => {
     expect(await mod.rows()).toEqual([])
   })
 
+  it('an agent that has waited for a day is still there, while its mod comes back', async () => {
+    const own = listenAs('s1')
+    await start('s1', 'ABC-1')
+    await asks('s1')
+    await pass(24 * 60 * 60_000)
+    await app.saveAgents(key)
+    own.stop()
+    // The stop ends every stream, then saves once more.
+    await app.saveAgents(key, { stopping: true })
+    await restart({ saved: false })
+    app.takeUpAgents(key)
+    await app.saveAgents(key)
+    listenAs('s1')
+    expect(await listenAs().rows()).toEqual(['ABC-1 needs_you: a question'])
+  })
+
   it('what is heard before the server holds the project waits, and comes after what was saved', async () => {
     await start('s1', 'ABC-1')
     await asks('s1')

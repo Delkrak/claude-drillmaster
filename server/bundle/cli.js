@@ -34,7 +34,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-Z76AJTCC.js";
+} from "./chunk-3MA7Y2JP.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -306,7 +306,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-2OR7AP63.js";
+} from "./chunk-UVTJUGS5.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -11891,7 +11891,11 @@ var Agents = class {
   /** A session not heard for so long is shown no more, and one that left is not kept. */
   forgetOld(project2) {
     const now = Date.now();
-    const kept = Object.entries(project2.sessions).filter(([id, session]) => project2.open.has(id) || now - Date.parse(session.last_heard) < SILENT_WITHOUT_MOD_MS);
+    const mayLive = (id) => {
+      const parting = project2.connected.get(id);
+      return parting === null || parting !== void 0 && parting.until > now;
+    };
+    const kept = Object.entries(project2.sessions).filter(([id, session]) => mayLive(id) || now - Date.parse(session.last_heard) < SILENT_WITHOUT_MOD_MS);
     if (kept.length < Object.keys(project2.sessions).length) project2.sessions = Object.fromEntries(kept);
     for (const [id, parting] of project2.connected) if (!project2.sessions[id] && parting && parting.until < now) project2.connected.delete(id);
   }
@@ -17603,7 +17607,7 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   stopServer = async (ownFileToRemove) => {
     if (stopping) return;
     stopping = true;
-    await app.saveAgents(projectKeyOfServer);
+    if (ownFileToRemove) await app.saveAgents(projectKeyOfServer);
     holdsClaim = false;
     noteForTest("stop");
     stopSyncing();

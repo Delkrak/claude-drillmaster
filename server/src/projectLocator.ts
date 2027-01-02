@@ -34,7 +34,7 @@ export async function readProjectServerInfo(projectKeyOfServer: string, env: Nod
 export { VERSION } from './version.js'
 export { oldPluginRuns } from './oldPlugin.js'
 export { keepHookWaiting, WAITING_PRESENCE_FOLDER } from './adapters/waitingHooks.js'
-export { PRESENCE_HOOK_EVENTS } from './core/presence.js'
+export { PRESENCE_HOOK_EVENTS, presencePayload } from './core/presence.js'
 export { compareVersions } from './core/versions.js'
 export { buildOf, ownBuild } from './builds.js'
 export { localPin } from './localPin.js'

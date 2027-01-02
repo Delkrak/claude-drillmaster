@@ -37,10 +37,6 @@ const postHookEvent = async (serverUrl, hookEvent, body) => {
   return response.json()
 }
 
-/** A batch says which calls are done. What they were given and answered was sent with each call, and can be long. */
-const withoutResults = (hookEvent, payload) =>
-  hookEvent === 'PostToolBatch' ? { session_id: payload.session_id, agent_id: payload.agent_id, cwd: payload.cwd, tool_calls: (payload.tool_calls ?? []).map(({ tool_use_id }) => ({ tool_use_id })) } : payload
-
 class NoServer extends Error {}
 
 /** Whether a hook's request certainly reached no server: none is announced, or its port refused the connection. */
@@ -58,18 +54,20 @@ const inTime = async (work, late) => {
 const forwardHook = async () => {
   const hookEvent = process.argv[2]
   if (!hookEvent) return
-  const payload = withoutResults(hookEvent, readHookPayload())
-  const projectDir = process.env.CLAUDE_PROJECT_DIR ?? payload.cwd ?? process.cwd()
-  const { projectToServe, readProjectServerInfo, oldPluginRuns, keepHookWaiting, WAITING_PRESENCE_FOLDER, PRESENCE_HOOK_EVENTS, compareVersions, drillmasterHome, localPin, buildOf, ownBuild, upgradeEnded, noteOwnerCommand } = await buildModule('projectLocator.js')
+  const heard = readHookPayload()
+  const projectDir = process.env.CLAUDE_PROJECT_DIR ?? heard.cwd ?? process.cwd()
+  const { projectToServe, readProjectServerInfo, oldPluginRuns, keepHookWaiting, WAITING_PRESENCE_FOLDER, PRESENCE_HOOK_EVENTS, presencePayload, compareVersions, drillmasterHome, localPin, buildOf, ownBuild, upgradeEnded, noteOwnerCommand } = await buildModule('projectLocator.js')
   // A folder without .drillmaster isn't traced.
   const project = projectToServe(projectDir)
   if (!project) return
+  const isForPresence = PRESENCE_HOOK_EVENTS.includes(hookEvent)
+  const payload = isForPresence ? presencePayload(heard) : heard
   const body = { project: projectDir, payload }
   // An event that reached no server waits for the next one (round 36, D8). After a timeout it may have been stored.
   const projectsRoot = path.join(drillmasterHome(), 'projects')
   const keepIfNotSent = (error) => {
     if (!reachedNoServer(error)) return
-    if (!PRESENCE_HOOK_EVENTS.includes(hookEvent)) return keepHookWaiting(projectsRoot, project.key, hookEvent, payload)
+    if (!isForPresence) return keepHookWaiting(projectsRoot, project.key, hookEvent, payload)
     // A server older than this plugin would never read these (round 42, 1.11).
     if (!pin || compareVersions(pin, ownBuild().version) >= 0) keepHookWaiting(projectsRoot, project.key, hookEvent, payload, new Date(), WAITING_PRESENCE_FOLDER)
   }
