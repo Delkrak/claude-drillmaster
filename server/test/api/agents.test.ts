@@ -37,6 +37,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers()
   await app.idle()
+  // A save under way ends before its folder is removed.
+  await app.saveAgents(key)
   await root.remove()
 })
 

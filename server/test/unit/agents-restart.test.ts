@@ -1,5 +1,5 @@
 import http from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { foldState } from '../../src/core/state.js'
@@ -13,7 +13,11 @@ import { env, infoDir, key, place, stopRealServer, until, work } from './project
 const start = () => findOrStartProjectServer({ key, place }, env, fromSources)
 const post = (url: string, route: string, body: object) => fetch(`${url}${route}`, { method: 'POST', body: JSON.stringify(body) }).then((answer) => answer.json())
 const hook = (url: string, event: string, payload: object) => post(url, `/hooks/${event}`, { project: work, payload: { session_id: 's1', ...payload } })
-const saved = () => readFileSync(path.join(infoDir(), 'presence.json'), 'utf8')
+/** Empty until the server saved for the first time, at most a second after it heard something. */
+const saved = () => {
+  const file = path.join(infoDir(), 'presence.json')
+  return existsSync(file) ? readFileSync(file, 'utf8') : ''
+}
 
 /** A request whose end is held back until `end` is called: in flight as long as the test wants. */
 function heldRequest(url: string, route: string, body: object) {
