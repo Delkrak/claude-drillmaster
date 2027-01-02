@@ -1,0 +1,30 @@
+{
+  "event": "PostToolBatch",
+  "payload": {
+    "session_id": "bcf1b004-32d2-409e-9b87-56ab6dde99e0",
+    "transcript_path": "/home/user/.claude/projects/project/bcf1b004-32d2-409e-9b87-56ab6dde99e0.jsonl",
+    "cwd": "/home/user/project",
+    "scratchpad_dir": "/tmp/scratchpad",
+    "prompt_id": "945a6d3e-ae9d-4b2a-b1a7-cd9b5fa6559e",
+    "permission_mode": "auto",
+    "effort": {
+      "level": "medium"
+    },
+    "model": "claude-opus-5-6",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "PostToolBatch",
+    "tool_calls": [
+      {
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "echo TRIAL_ASK please-deny-with-comment-after-2-minutes",
+          "description": "TRIAL: wait 2 minutes, then press DENY and write a comment such as \"no\""
+        },
+        "tool_use_id": "toolu_01MwupkNtPR571ERBbdZUobU",
+        "tool_response": "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
+      }
+    ]
+  }
+}
