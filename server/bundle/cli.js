@@ -34,7 +34,7 @@ import {
   repositoryOptionsFromEnv,
   upgradeProject,
   watchClaim
-} from "./chunk-J4MKDGKW.js";
+} from "./chunk-ARZ4KK5E.js";
 import {
   BASELINE_WINDOW,
   BUILT_IN_STEP,
@@ -62,6 +62,7 @@ import {
   OLD_TOOL_NAMES,
   ONE_ITEM_PER_SESSION,
   OWNER_WORDS_REVIEW_KIND,
+  PRESENCE_HOOK_EVENTS,
   PolicyRule,
   READ_ONLY_TOOLS,
   Refused,
@@ -201,6 +202,8 @@ import {
   policiesInOrder,
   positionOfRef,
   preprocess,
+  presenceAfter,
+  presenceAfterRan,
   projectKey,
   projectServerInfoFile,
   projectToServe,
@@ -213,6 +216,7 @@ import {
   readGateAnswer,
   readLabelsAnswer,
   readOwnerWordsAnswer,
+  readProjectServerInfo,
   readSkipAnswer,
   readUndecidedReasons,
   readable,
@@ -258,6 +262,7 @@ import {
   standingRefusal,
   startRecordsOf,
   startWalk,
+  stateNow,
   stepAt,
   stepGuidAt,
   stepGuidOfCall,
@@ -301,7 +306,7 @@ import {
   writeNames,
   writtenBeforeMeasuresWereJudged,
   zeroTokens
-} from "./chunk-V4HGQXUD.js";
+} from "./chunk-PQSMMB5H.js";
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -11674,6 +11679,228 @@ function feedbackOnDrillmaster(events) {
   });
 }
 
+// src/agents.ts
+var AGENTS_FORMAT = 1;
+var SAVE_EVERY_MS = 1e3;
+var RECONNECT_MS = 1e4;
+var RECONNECT_AFTER_START_MS = 6e4;
+var SILENT_WITHOUT_MOD_MS = 12 * 60 * 6e4;
+var LOOK_AGAIN_MS = 3e4;
+var LATE_HOOK_MS = 2e3;
+var Agents = class {
+  constructor(host) {
+    this.host = host;
+  }
+  host;
+  projects = /* @__PURE__ */ new Map();
+  of(key) {
+    let project2 = this.projects.get(key);
+    if (!project2) {
+      project2 = { queue: [], sessions: {}, open: /* @__PURE__ */ new Map(), connected: /* @__PURE__ */ new Map(), applied: /* @__PURE__ */ new Set(), own: /* @__PURE__ */ new Set(), subscribers: /* @__PURE__ */ new Set(), ticking: void 0, saving: Promise.resolve(), saveTimer: void 0, refreshing: false, again: false };
+      this.projects.set(key, project2);
+    }
+    this.start(key, project2);
+    return project2;
+  }
+  /** This server holds the project now: what was saved and heard before is taken in, in order. */
+  open(key) {
+    this.of(key);
+  }
+  start(key, project2) {
+    if (!project2.queue || !this.host.holds()) return;
+    const queue = project2.queue;
+    project2.queue = void 0;
+    const saved = this.host.store?.load(key);
+    if (saved) {
+      project2.sessions = saved.sessions;
+      project2.applied = new Set(saved.applied);
+      for (const session of saved.connected) if (!project2.open.has(session)) this.leaveOutAfter(key, project2, session, RECONNECT_AFTER_START_MS, 0);
+    }
+    this.takeWaiting(key, project2);
+    for (const change of queue) change();
+    this.changed(key, project2);
+  }
+  /** Runs `change` once what was saved is read: at once, or when this server holds the project. */
+  inOrder(key, change) {
+    const project2 = this.of(key);
+    if (project2.queue) {
+      project2.queue.push(() => change(project2));
+      return;
+    }
+    this.takeWaiting(key, project2);
+    change(project2);
+    this.changed(key, project2);
+  }
+  /** A hook event, as it arrives: nothing here waits, so events count in the order they came. */
+  heard(key, hookEvent, payload, at = (/* @__PURE__ */ new Date()).toISOString()) {
+    this.inOrder(key, (project2) => this.take(project2, hookEvent, payload, at));
+  }
+  take(project2, hookEvent, payload, at) {
+    const before = project2.sessions;
+    project2.sessions = presenceAfter(before, hookEvent, payload, at);
+    const session = payload.session_id;
+    if (typeof session !== "string" || project2.sessions === before || project2.open.has(session)) return;
+    const startsAnew = hookEvent === "SessionEnd" || hookEvent === "SessionStart" && payload.source !== "compact";
+    if (startsAnew || Date.parse(at) >= (project2.connected.get(session)?.lives_from ?? Infinity)) project2.connected.delete(session);
+  }
+  /** The mod heard that a call was allowed and runs. */
+  ran(key, sessionId, toolUseId) {
+    this.inOrder(key, (project2) => void (project2.sessions = presenceAfterRan(project2.sessions, sessionId, toolUseId)));
+  }
+  /** Takes in the events that waited for a server, oldest first and each once. */
+  takeWaiting(key, project2) {
+    const files = this.host.waiting?.list(key).waiting ?? [];
+    const own = this.host.waitingPresence?.list(key).waiting ?? [];
+    const names = new Set([...files, ...own].map(({ name }) => name));
+    for (const name of project2.applied) if (!names.has(name)) project2.applied.delete(name);
+    for (const { name } of own) project2.own.add(name);
+    for (const file of [...files, ...own].sort((a, b) => a.name < b.name ? -1 : 1)) this.takeFile(project2, file);
+  }
+  takeFile(project2, { name, hookEvent, payload, at }) {
+    if (project2.applied.has(name)) return;
+    project2.applied.add(name);
+    this.take(project2, hookEvent, payload, at);
+  }
+  /** A waiting event about to be removed by the one who stored it: taken in first, when it is new here. */
+  beforeRemoval(key, file) {
+    if (this.of(key).applied.has(file.name)) return;
+    this.inOrder(key, (project2) => this.takeFile(project2, file));
+  }
+  /** A mod listens for the session: it lives while this is open. Returns how to close it. */
+  connect(key, sessionId, send) {
+    const project2 = this.of(key);
+    const subscriber = { send };
+    project2.subscribers.add(subscriber);
+    project2.open.set(sessionId, (project2.open.get(sessionId) ?? 0) + 1);
+    project2.connected.set(sessionId, null);
+    project2.ticking ??= setInterval(() => this.refresh(key, project2), LOOK_AGAIN_MS).unref();
+    if (!project2.queue) this.takeWaiting(key, project2);
+    this.changed(key, project2);
+    let closed = false;
+    return () => {
+      if (closed) return;
+      closed = true;
+      project2.subscribers.delete(subscriber);
+      const left = project2.open.get(sessionId) - 1;
+      if (left) project2.open.set(sessionId, left);
+      else {
+        project2.open.delete(sessionId);
+        this.leaveOutAfter(key, project2, sessionId, RECONNECT_MS, LATE_HOOK_MS);
+      }
+      if (!project2.subscribers.size) {
+        clearInterval(project2.ticking);
+        project2.ticking = void 0;
+      }
+      this.changed(key, project2);
+    };
+  }
+  leaveOutAfter(key, project2, sessionId, ms, lateHookMs) {
+    const now = Date.now();
+    project2.connected.set(sessionId, { until: now + ms, lives_from: now + lateHookMs });
+    setTimeout(() => this.refresh(key, project2), ms).unref();
+  }
+  lives(project2, sessionId, now) {
+    const session = project2.sessions[sessionId];
+    if (session.gone) return false;
+    const parting = project2.connected.get(sessionId);
+    if (parting === null) return true;
+    return now < (parting ? parting.until : Date.parse(session.last_heard) + SILENT_WITHOUT_MOD_MS);
+  }
+  async listOf(key, project2) {
+    const state = project2.queue ? void 0 : await this.host.state(key);
+    if (!state) return { format: AGENTS_FORMAT, need_you: null, agents: [] };
+    const now = /* @__PURE__ */ new Date();
+    const decisions = /* @__PURE__ */ new Map();
+    for (const question of pendingOwnerQuestions(state)) {
+      if (question.kind === "owner_gate") decisions.set(question.work_item_id, "waits at an Owner gate");
+      if (question.kind === "step_skip") decisions.set(question.work_item_id, "waits for you to decide a skip");
+    }
+    const agents = Object.entries(project2.sessions).flatMap(([sessionId, session]) => {
+      const item = heldItemOf(state, sessionId);
+      if (!item || !this.lives(project2, sessionId, now.getTime())) return [];
+      const step = !item.stage || item.step === null ? null : stepName(workflowOfWorkItem(state, item), item.stage, item.step);
+      return [{ session_id: sessionId, app_session: session.app_session ?? null, key: item.key, title: item.title, step, ...stateNow(session, decisions.get(item.work_item_id) ?? null, now.toISOString()), last_heard: session.last_heard }];
+    });
+    const needsYou = (row) => row.state === "needs_you";
+    agents.sort((a, b) => Number(needsYou(b)) - Number(needsYou(a)) || (a.since < b.since ? -1 : a.since > b.since ? 1 : 0));
+    return { format: AGENTS_FORMAT, need_you: agents.filter(needsYou).length, agents };
+  }
+  /** Something of the project changed that is not presence: an event was stored, or its log loaded. */
+  look(key) {
+    const project2 = this.projects.get(key);
+    if (project2) this.refresh(key, project2);
+  }
+  changed(key, project2) {
+    this.saveSoon(key, project2);
+    this.refresh(key, project2);
+  }
+  /** Makes the list again and sends it to each mod that has another one. One at a time: what changes meanwhile makes it once more. */
+  refresh(key, project2) {
+    if (!project2.subscribers.size) return;
+    if (project2.refreshing) {
+      project2.again = true;
+      return;
+    }
+    project2.refreshing = true;
+    void this.sendLists(key, project2);
+  }
+  async sendLists(key, project2) {
+    try {
+      do {
+        project2.again = false;
+        const list = await this.listOf(key, project2);
+        const text = JSON.stringify({ ...list, agents: list.agents.map(({ last_heard: _, ...row }) => row) });
+        for (const subscriber of project2.subscribers) {
+          if (subscriber.sent === text) continue;
+          subscriber.sent = text;
+          subscriber.send(list);
+        }
+      } while (project2.again);
+    } catch (error) {
+      console.error("Drillmaster could not list the agents:", error);
+    } finally {
+      project2.refreshing = false;
+    }
+  }
+  saveSoon(key, project2) {
+    if (project2.queue) return;
+    project2.saveTimer ??= setTimeout(() => void this.save(key), SAVE_EVERY_MS).unref();
+  }
+  /** Writes what each session does, after any write running. `stopping`: the last one, asked by the server that stops. */
+  save(key, { stopping = false } = {}) {
+    const project2 = this.projects.get(key);
+    if (!project2 || project2.queue) return Promise.resolve();
+    clearTimeout(project2.saveTimer);
+    project2.saveTimer = void 0;
+    project2.saving = project2.saving.then(async () => {
+      if (!stopping && !this.host.holds()) return;
+      this.forgetOld(project2);
+      const own = [...project2.own];
+      const saved = { sessions: project2.sessions, connected: [...project2.connected.keys()], applied: [...project2.applied] };
+      await this.host.store?.save(key, saved);
+      for (const name of own) {
+        try {
+          this.host.waitingPresence?.remove(key, name);
+          project2.own.delete(name);
+        } catch {
+        }
+      }
+    }).catch((error) => console.error("Drillmaster could not save what the agents do:", error));
+    return project2.saving;
+  }
+  /** A session not heard for so long is shown no more, and one that left is not kept. */
+  forgetOld(project2) {
+    const now = Date.now();
+    const mayLive = (id) => {
+      const parting = project2.connected.get(id);
+      return parting === null || parting !== void 0 && parting.until > now;
+    };
+    const kept = Object.entries(project2.sessions).filter(([id, session]) => mayLive(id) || now - Date.parse(session.last_heard) < SILENT_WITHOUT_MOD_MS);
+    if (kept.length < Object.keys(project2.sessions).length) project2.sessions = Object.fromEntries(kept);
+    for (const [id, parting] of project2.connected) if (!project2.sessions[id] && parting && parting.until < now) project2.connected.delete(id);
+  }
+};
+
 // src/core/toolCapture.ts
 var SHELL_TOOLS = /^(Bash|PowerShell)$/;
 var MAX_KEPT_ENTRIES = 50;
@@ -14530,6 +14757,13 @@ var Drillmaster = class {
     this.options = options;
     this.ports = ports;
     this.now = strictlyIncreasing(() => this.ports.clock.now());
+    this.agents = new Agents({
+      state: (projectId) => this.stateIfLoaded(projectId),
+      holds: () => this.options.mayTrim?.() !== false,
+      store: ports.presence,
+      waiting: ports.waitingHooks,
+      waitingPresence: ports.waitingPresence
+    });
   }
   options;
   lockByProject = /* @__PURE__ */ new Map();
@@ -14565,6 +14799,32 @@ var Drillmaster = class {
   /** The Drillmaster tool call running, with the Claude Code session found for it (issue #54); none outside a call. */
   callContext = new AsyncLocalStorage();
   ports;
+  /** What each session does now, and which need Owner (round 42). */
+  agents;
+  /** The state from memory, which waits for no lock; undefined while the log is not loaded: the first ask loads it, and `onStored` tells when it is in. */
+  async stateIfLoaded(projectId) {
+    const log = this.logOf(projectId);
+    if (log.loaded) return log.state();
+    void log.state().catch(() => {
+    });
+    return void 0;
+  }
+  /** This server won the project: what each session did before is read, and what was heard meanwhile added. */
+  takeUpAgents(projectId) {
+    this.agents.open(projectId);
+  }
+  /** Saves what each session does, for the next server. `stopping`: although this one may hold the project no more. */
+  saveAgents(projectId, options = {}) {
+    return this.agents.save(projectId, options);
+  }
+  /** The mod of a session listens to who needs Owner: `send` gets the list now and at each change. Returns how to stop. */
+  watchAgents(projectId, sessionId, send) {
+    return this.agents.connect(projectId, sessionId, send);
+  }
+  /** The mod of a session heard that a call was allowed and runs. */
+  agentCallRan(projectId, sessionId, toolUseId) {
+    this.agents.ran(projectId, sessionId, toolUseId);
+  }
   /** Each project's events and state, kept in memory (issue #59). */
   logs = /* @__PURE__ */ new Map();
   /** Where each project seen is kept, by key: what tells its log where the repository is (issue #68). */
@@ -14700,7 +14960,9 @@ var Drillmaster = class {
         stored.add(name);
       }
     };
-    for (const { name, at, hookEvent, payload } of files.list(project2.key).waiting) {
+    for (const file of files.list(project2.key).waiting) {
+      const { name, at, hookEvent, payload } = file;
+      this.agents.beforeRemoval(project2.key, file);
       if (unreadable.has(name)) continue;
       if (stored.has(name)) {
         remove(name);
@@ -14760,6 +15022,7 @@ var Drillmaster = class {
   }
   tellStored(projectKey2) {
     for (const listener of this.storedListeners) listener(projectKey2);
+    this.agents.look(projectKey2);
   }
   /**
    * Stores an event. `id`: one allocated before, such as for the artifacts saved under it. `at`: when
@@ -15198,11 +15461,19 @@ var Drillmaster = class {
     await this.withProjectLock(projectDir, () => this.appendEvent(project2, { type: "project_initialized", dir: path2.resolve(projectDir), workflow }));
     return { workflow, project: project2 };
   }
-  async hook(projectDir, hookEvent, payload) {
-    if (!HOOK_EVENTS.includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404);
+  /** `appSession`: the session's id in Claude's desktop app, when it runs there. */
+  async hook(projectDir, hookEvent, payload, appSession) {
+    const isForPresence = PRESENCE_HOOK_EVENTS.includes(hookEvent);
+    if (!isForPresence && !HOOK_EVENTS.includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404);
     if (typeof payload !== "object" || payload === null) throw new UserError("The hook payload must be a JSON object");
     const resolved = this.resolve(projectDir);
     if (!resolved) return { stored: 0, output: void 0 };
+    try {
+      this.agents.heard(resolved.key, hookEvent, { ...payload, app_session: appSession });
+    } catch (error) {
+      console.error("Drillmaster could not note what the agent does:", error);
+    }
+    if (isForPresence) return { stored: 0, output: void 0 };
     const sessionId = payload.session_id;
     const notice = hookEvent === "SessionStart" ? await this.pinNoticeOf(resolved, typeof sessionId === "string" ? sessionId : void 0) : void 0;
     const lateNotice = hookEvent === "UserPromptSubmit" && typeof sessionId === "string" ? this.missedPinNoticeOf(resolved, sessionId) : void 0;
@@ -17030,12 +17301,15 @@ async function serveViewer(response, pathname) {
 // src/daemon/http.ts
 var MAX_BODY_BYTES = 5 * 1024 * 1024;
 var MAX_STOP_BODY_BYTES = 1024;
+var MAX_RAN_BODY_BYTES = 1024;
 var HOOK_ROUTE = /^POST \/hooks\/([A-Za-z]+)$/;
 var VIEWER_API_ROUTE = /^GET \/api\/projects\/([\w-]+)(?:\/items\/([\w-]+))?$/;
 var HISTORY_ROUTE = /^GET \/api\/projects\/([\w-]+)\/history\/([\w-]+)$/;
 var WORKFLOW_PAGE_ROUTE = /^GET \/api\/projects\/([\w-]+)\/workflow$/;
 var DRILLMASTER_PAGE_ROUTE = /^GET \/api\/projects\/([\w-]+)\/drillmaster$/;
 var CHANGES_ROUTE = /^GET \/api\/projects\/([\w-]+)\/changes$/;
+var AGENTS_STREAM_ROUTE = /^GET \/api\/projects\/([\w-]+)\/agents\/stream$/;
+var AGENTS_RAN_ROUTE = /^POST \/api\/projects\/([\w-]+)\/agents\/ran$/;
 var STREAM_ROUTE = /^GET \/api\/projects\/([\w-]+)\/stream$/;
 var STREAM_HEARTBEAT_MS = 25e3;
 var STORED_PUSH_EVERY_MS = 500;
@@ -17074,15 +17348,48 @@ function isoTimeOfAtParameter(at) {
   return new Date(time).toISOString();
 }
 var isViewerPath = (pathname) => pathname === "/" || pathname.startsWith("/assets/") || pathname.startsWith("/ui");
-function openStream(app, projectId, request, response, streams) {
+function openEvents(request, response, streams, onClose) {
   response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   response.write(": stream open\n\n");
-  streams.add(response);
+  streams.all.add(response);
   const write = (text) => {
     if (!response.writableEnded && !response.destroyed) response.write(text);
   };
+  const heartbeat = setInterval(() => write(": still here\n\n"), STREAM_HEARTBEAT_MS);
+  heartbeat.unref();
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    streams.all.delete(response);
+    onClose();
+  };
+  request.on("close", close);
+  response.on("close", close);
+  response.on("finish", close);
+  response.on("error", close);
+  if (streams.closing) response.end();
+  return write;
+}
+function openAgentsStream(app, projectId, sessionId, request, response, streams) {
+  let stop = () => {
+  };
+  const write = openEvents(request, response, streams, () => stop());
+  stop = app.watchAgents(projectId, sessionId, (list) => write(`event: agents
+data: ${JSON.stringify(list)}
+
+`));
+}
+function openStream(app, projectId, request, response, streams) {
   let window;
   let storedSince = false;
+  let stopListening = () => {
+  };
+  const write = openEvents(request, response, streams, () => {
+    clearTimeout(window);
+    stopListening();
+  });
   const push = () => {
     storedSince = false;
     write("event: stored\ndata: {}\n\n");
@@ -17092,23 +17399,11 @@ function openStream(app, projectId, request, response, streams) {
     }, STORED_PUSH_EVERY_MS);
     window.unref();
   };
-  const stopListening = app.onStored((storedProject) => {
+  stopListening = app.onStored((storedProject) => {
     if (storedProject !== projectId) return;
     if (window) storedSince = true;
     else push();
   });
-  const heartbeat = setInterval(() => write(": still here\n\n"), STREAM_HEARTBEAT_MS);
-  heartbeat.unref();
-  const close = () => {
-    clearInterval(heartbeat);
-    clearTimeout(window);
-    stopListening();
-    streams.delete(response);
-  };
-  request.on("close", close);
-  response.on("close", close);
-  response.on("finish", close);
-  response.on("error", close);
 }
 var isToken = (given, token) => {
   if (typeof given !== "string") return false;
@@ -17116,7 +17411,7 @@ var isToken = (given, token) => {
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
 };
-function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new Set(), stop) {
+function createRequestHandler(app, servedProject, streams = { all: /* @__PURE__ */ new Set(), closing: false }, stop) {
   const refuseOtherProject = (projectId) => {
     if (servedProject && projectId !== servedProject) throw new UserError(`This server serves project ${servedProject}, not ${projectId}.`, 404);
   };
@@ -17133,7 +17428,7 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
       const hookMatch = HOOK_ROUTE.exec(route);
       if (hookMatch) {
         const body = await readJsonBody(request);
-        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1], body.payload));
+        return sendJson(response, 200, await app.hook(requireServedProjectDir(body.project), hookMatch[1], body.payload, body.app_session));
       }
       const artifactMatch = ARTIFACT_ROUTE.exec(route);
       if (artifactMatch) {
@@ -17156,6 +17451,21 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
       if (drillmasterPageMatch) {
         refuseOtherProject(drillmasterPageMatch[1]);
         return sendJson(response, 200, await app.drillmasterPage(drillmasterPageMatch[1], isoTimeOfAtParameter(url.searchParams.get("at"))));
+      }
+      const agentsStreamMatch = AGENTS_STREAM_ROUTE.exec(route);
+      if (agentsStreamMatch) {
+        refuseOtherProject(agentsStreamMatch[1]);
+        const session = url.searchParams.get("session");
+        if (!session) throw new UserError("`session` (the Claude Code session that listens) is required");
+        return openAgentsStream(app, agentsStreamMatch[1], session, request, response, streams);
+      }
+      const agentsRanMatch = AGENTS_RAN_ROUTE.exec(route);
+      if (agentsRanMatch) {
+        refuseOtherProject(agentsRanMatch[1]);
+        const { session, tool_use_id } = await readJsonBody(request, MAX_RAN_BODY_BYTES);
+        if (typeof session !== "string" || typeof tool_use_id !== "string") throw new UserError("`session` and `tool_use_id` are required");
+        app.agentCallRan(agentsRanMatch[1], session, tool_use_id);
+        return sendJson(response, 200, { ok: true });
       }
       const streamMatch = STREAM_ROUTE.exec(route);
       if (streamMatch) {
@@ -17228,7 +17538,7 @@ function createRequestHandler(app, servedProject, streams = /* @__PURE__ */ new 
   };
 }
 async function listen(app, port = 0, servedProject, stop) {
-  const streams = /* @__PURE__ */ new Set();
+  const streams = { all: /* @__PURE__ */ new Set(), closing: false };
   const handle = createRequestHandler(app, servedProject, streams, stop);
   const unanswered = /* @__PURE__ */ new Set();
   let closing = false;
@@ -17247,7 +17557,8 @@ async function listen(app, port = 0, servedProject, stop) {
     port: boundPort,
     url: `http://127.0.0.1:${boundPort}`,
     close: () => new Promise((resolve) => {
-      for (const stream of streams) stream.end();
+      streams.closing = true;
+      for (const stream of streams.all) stream.end();
       closing = true;
       for (const response of unanswered) if (!response.headersSent) response.setHeader("connection", "close");
       server.close(() => resolve());
@@ -17284,6 +17595,7 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
     return;
   }
   holdsClaim = true;
+  app.takeUpAgents(projectKeyOfServer);
   if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)));
   const syncLog = env.DRILLMASTER_TEST_SYNC_LOG;
   const noteForTest = (what) => syncLog && appendFileSync(syncLog, `${what}
@@ -17296,11 +17608,13 @@ async function runDaemon(projectKeyOfServer, env = process.env) {
   stopServer = async (ownFileToRemove) => {
     if (stopping) return;
     stopping = true;
+    if (ownFileToRemove) await app.saveAgents(projectKeyOfServer);
     holdsClaim = false;
     noteForTest("stop");
     stopSyncing();
     stopWatching();
     await server.close();
+    if ((await readProjectServerInfo(projectKeyOfServer, env))?.pid === process.pid) await app.saveAgents(projectKeyOfServer, { stopping: true });
     await app.idle();
     if (ownFileToRemove) await removeInfoFileOf(infoFile, process.pid, ports, process.pid).catch(() => {
     });

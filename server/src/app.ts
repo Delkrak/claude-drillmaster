@@ -14,6 +14,8 @@ import { findWorkflowParts, findWorkItems, ITEM_STATES, MAX_LIMIT, WAITING_FOR }
 import { ANSWER_LIMIT, COUNT_BY, DECIDERS, MAX_LIMIT as MAX_QUERY_LIMIT, OWNER_WORD_ROLES, queryLog, QueryRefused, type LogQuery } from './core/logQuery.js'
 import { COUNT_BY_KINDS, FILTER_KINDS, NAMED_ONLY_KINDS, RECORD_GROUPS, RECORD_KINDS, SUM_KINDS } from './core/records.js'
 import { FEEDBACK_REFS_HELP, FeedbackInput, resolveFeedback } from './core/feedback.js'
+import { Agents, type AgentList } from './agents.js'
+import { PRESENCE_HOOK_EVENTS } from './core/presence.js'
 import { handleHook, HOOK_EVENTS, TRANSCRIPT_READ_HOOKS, upgradeLineVersion, withUpgradeLine, type HookPayload } from './core/hooks.js'
 import { needsUpgradeNotice, NotToldOfUpgrade, refuseUntilTold, renderUpgradeNotice, updateToldEvent, upgradeNoticeOf, type RefusedBeforeTold } from './core/upgradeNotice.js'
 import { nodeTranscriptFiles } from './adapters/transcriptFiles.js'
@@ -953,6 +955,44 @@ export class Drillmaster {
   ) {
     this.ports = ports
     this.now = strictlyIncreasing(() => this.ports.clock.now())
+    this.agents = new Agents({
+      state: (projectId) => this.stateIfLoaded(projectId),
+      holds: () => this.options.mayTrim?.() !== false,
+      store: ports.presence,
+      waiting: ports.waitingHooks,
+      waitingPresence: ports.waitingPresence,
+    })
+  }
+
+  /** What each session does now, and which need Owner (round 42). */
+  private readonly agents: Agents
+
+  /** The state from memory, which waits for no lock; undefined while the log is not loaded: the first ask loads it, and `onStored` tells when it is in. */
+  private async stateIfLoaded(projectId: string) {
+    const log = this.logOf(projectId)
+    if (log.loaded) return log.state()
+    void log.state().catch(() => {})
+    return undefined
+  }
+
+  /** This server won the project: what each session did before is read, and what was heard meanwhile added. */
+  takeUpAgents(projectId: string) {
+    this.agents.open(projectId)
+  }
+
+  /** Saves what each session does, for the next server. `stopping`: although this one may hold the project no more. */
+  saveAgents(projectId: string, options: { stopping?: boolean } = {}) {
+    return this.agents.save(projectId, options)
+  }
+
+  /** The mod of a session listens to who needs Owner: `send` gets the list now and at each change. Returns how to stop. */
+  watchAgents(projectId: string, sessionId: string, send: (list: AgentList) => void) {
+    return this.agents.connect(projectId, sessionId, send)
+  }
+
+  /** The mod of a session heard that a call was allowed and runs. */
+  agentCallRan(projectId: string, sessionId: string, toolUseId: string) {
+    this.agents.ran(projectId, sessionId, toolUseId)
   }
 
   /** Each project's events and state, kept in memory (issue #59). */
@@ -1109,7 +1149,10 @@ export class Drillmaster {
         stored.add(name)
       }
     }
-    for (const { name, at, hookEvent, payload } of files.list(project.key).waiting) {
+    for (const file of files.list(project.key).waiting) {
+      const { name, at, hookEvent, payload } = file
+      // Presence takes it in before it can be removed: this may be a new server's first turn (round 42, 1.10).
+      this.agents.beforeRemoval(project.key, file)
       if (unreadable.has(name)) continue
       if (stored.has(name)) {
         remove(name)
@@ -1177,6 +1220,7 @@ export class Drillmaster {
 
   private tellStored(projectKey: string) {
     for (const listener of this.storedListeners) listener(projectKey)
+    this.agents.look(projectKey)
   }
 
   /**
@@ -1660,12 +1704,21 @@ export class Drillmaster {
     return { workflow, project }
   }
 
-  async hook(projectDir: string, hookEvent: string, payload: unknown) {
-    if (!(HOOK_EVENTS as readonly string[]).includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404)
+  /** `appSession`: the session's id in Claude's desktop app, when it runs there. */
+  async hook(projectDir: string, hookEvent: string, payload: unknown, appSession?: unknown) {
+    const isForPresence = (PRESENCE_HOOK_EVENTS as readonly string[]).includes(hookEvent)
+    if (!isForPresence && !(HOOK_EVENTS as readonly string[]).includes(hookEvent)) throw new UserError(`Unknown hook event: ${hookEvent}`, 404)
     if (typeof payload !== 'object' || payload === null) throw new UserError('The hook payload must be a JSON object')
     // A folder without .drillmaster isn't traced.
     const resolved = this.resolve(projectDir)
     if (!resolved) return { stored: 0, output: undefined }
+    // Before the first wait, so events count in the order they came (round 42, 1.9). It never changes the hook's answer.
+    try {
+      this.agents.heard(resolved.key, hookEvent, { ...payload, app_session: appSession })
+    } catch (error) {
+      console.error('Drillmaster could not note what the agent does:', error)
+    }
+    if (isForPresence) return { stored: 0, output: undefined }
     const sessionId = (payload as HookPayload).session_id
     const notice = hookEvent === 'SessionStart' ? await this.pinNoticeOf(resolved, typeof sessionId === 'string' ? sessionId : undefined) : undefined
     const lateNotice = hookEvent === 'UserPromptSubmit' && typeof sessionId === 'string' ? this.missedPinNoticeOf(resolved, sessionId) : undefined

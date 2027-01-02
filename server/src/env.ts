@@ -6,7 +6,8 @@ import { ClaudeReviewer } from './adapters/claudeReviewer.js'
 import { randomIds, steppingClock, systemClock } from './adapters/clocks.js'
 import { ScriptedReviewer, UnavailableReviewer } from './adapters/reviewers.js'
 import { FileArtifactStore } from './adapters/artifacts.js'
-import { NodeWaitingHooks } from './adapters/waitingHooks.js'
+import { FilePresenceStore } from './adapters/presenceStore.js'
+import { NodeWaitingHooks, WAITING_PRESENCE_FOLDER } from './adapters/waitingHooks.js'
 import { DotDrillmasterResolver } from './adapters/projects.js'
 import { drillmasterHome } from './projectLocator.js'
 import { JsonlStore } from './adapters/stores.js'
@@ -62,5 +63,7 @@ export function portsFromEnv(env: NodeJS.ProcessEnv = process.env): Ports {
         : new UnavailableReviewer(),
     projects: new DotDrillmasterResolver(),
     waitingHooks: new NodeWaitingHooks(path.join(drillmasterHome(env), 'projects')),
+    waitingPresence: new NodeWaitingHooks(path.join(drillmasterHome(env), 'projects'), WAITING_PRESENCE_FOLDER),
+    presence: new FilePresenceStore(path.join(drillmasterHome(env), 'projects')),
   }
 }

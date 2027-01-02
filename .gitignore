@@ -1,1 +1,4 @@
 *.stackdump
+# Claude Code writes these for editors into a plugin it loads from a folder, as the sandbox does.
+/tsconfig.json
+/.claude-plugin/types/

@@ -1,0 +1,19 @@
+{
+  "event": "StopFailure",
+  "payload": {
+    "session_id": "0cd73b6c-b043-4368-a4d0-07a49d790140",
+    "transcript_path": "/home/user/.claude/projects/project/0cd73b6c-b043-4368-a4d0-07a49d790140.jsonl",
+    "cwd": "/home/user/project",
+    "prompt_id": "ffe01f05-6f96-4bda-b840-9ad320d12fe8",
+    "effort": {
+      "level": "high"
+    },
+    "model": "claude-opus-5",
+    "context_window": {
+      "context_window_size": 1000000
+    },
+    "hook_event_name": "StopFailure",
+    "error": "unknown",
+    "last_assistant_message": "API Error: 400 trial"
+  }
+}

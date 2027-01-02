@@ -12,6 +12,7 @@ import {
   UPGRADE_SKILL,
   UPGRADE_WAIT_MS,
   VERSION,
+  WAITING_PRESENCE_FOLDER,
   addBuckets,
   buildOf,
   compareVersions,
@@ -42,13 +43,13 @@ import {
   wayForward,
   workflowOfWorkItem,
   writtenBeforeMeasuresWereJudged
-} from "./chunk-V4HGQXUD.js";
+} from "./chunk-PQSMMB5H.js";
 
 // src/projectServer.ts
 import { spawn as spawn3 } from "node:child_process";
 import { createRequire } from "node:module";
 import os3 from "node:os";
-import path8 from "node:path";
+import path9 from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // src/adapters/repositoryPublisher.ts
@@ -1918,8 +1919,8 @@ function claudeProgram(env) {
 
 // src/env.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
-import path6 from "node:path";
+import { mkdirSync, readFileSync as readFileSync3, writeFileSync } from "node:fs";
+import path7 from "node:path";
 
 // src/adapters/claudeReviewer.ts
 import { spawn as spawn2 } from "node:child_process";
@@ -2171,10 +2172,29 @@ var FileArtifactStore = class {
   }
 };
 
+// src/adapters/presenceStore.ts
+import { readFileSync as readFileSync2 } from "node:fs";
+import { mkdir as mkdir4, writeFile as writeFile5 } from "node:fs/promises";
+import path6 from "node:path";
+
 // src/adapters/stores.ts
 import { appendFile, mkdir as mkdir3, open as open2, readdir as readdir3, readFile as readFile3, rename as rename3, rm as rm3, stat as stat2, writeFile as writeFile4 } from "node:fs/promises";
 import path5 from "node:path";
 var inTimeOrder = (events) => events.sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+async function renameWithRetry(from, to, renameFile = rename3) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await renameFile(from, to);
+    } catch (error) {
+      const code = error.code;
+      if (attempt >= RENAME_ATTEMPTS || code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
+        await rm3(from, { force: true });
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * attempt));
+    }
+  }
+}
 var RENAME_ATTEMPTS = 5;
 var RENAME_PAUSE_MS = 50;
 var idOfLine = (line) => {
@@ -2305,36 +2325,52 @@ var JsonlStore = class {
         await appendFile(aside, await this.bytesOf(file, copied, latest.size));
         copied = latest.size;
       }
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await this.renameFile(aside, file);
-          return;
-        } catch (error) {
-          const code = error.code;
-          if (attempt >= RENAME_ATTEMPTS || code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") {
-            await rm3(aside, { force: true });
-            throw error;
-          }
-          await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * attempt));
-        }
-      }
+      await renameWithRetry(aside, file, this.renameFile);
     });
+  }
+};
+
+// src/adapters/presenceStore.ts
+var PRESENCE_FORMAT = 1;
+var FilePresenceStore = class {
+  constructor(projectsRoot) {
+    this.projectsRoot = projectsRoot;
+  }
+  projectsRoot;
+  fileOf(projectKey) {
+    return path6.join(this.projectsRoot, projectKey, "presence.json");
+  }
+  load(projectKey) {
+    try {
+      const { format, sessions, connected, applied } = JSON.parse(readFileSync2(this.fileOf(projectKey), "utf8"));
+      if (format !== PRESENCE_FORMAT || typeof sessions !== "object" || sessions === null || !Array.isArray(connected) || !Array.isArray(applied)) return void 0;
+      return { sessions, connected, applied };
+    } catch {
+      return void 0;
+    }
+  }
+  async save(projectKey, saved) {
+    const file = this.fileOf(projectKey);
+    const unfinished = `${file}.${process.pid}.tmp`;
+    await mkdir4(path6.dirname(file), { recursive: true });
+    await writeFile5(unfinished, JSON.stringify({ format: PRESENCE_FORMAT, ...saved }), { mode: 384 });
+    await renameWithRetry(unfinished, file);
   }
 };
 
 // src/env.ts
 function repositoryOptionsFromEnv(env = process.env) {
   const home = drillmasterHome(env);
-  const writerFile = path6.join(home, "writer.json");
+  const writerFile = path7.join(home, "writer.json");
   let writer;
   try {
-    writer = JSON.parse(readFileSync2(writerFile, "utf8")).writer;
+    writer = JSON.parse(readFileSync3(writerFile, "utf8")).writer;
   } catch {
     writer = `w_${randomUUID2().slice(0, 8)}`;
     mkdirSync(home, { recursive: true });
     writeFileSync(writerFile, JSON.stringify({ writer }) + "\n");
   }
-  return { writer, projectsRoot: path6.join(home, "projects") };
+  return { writer, projectsRoot: path7.join(home, "projects") };
 }
 var DEFAULT_TOOL_CALL_CHARACTERS = 200;
 var MOST_TOOL_CALL_CHARACTERS = 2e3;
@@ -2348,8 +2384,8 @@ function portsFromEnv(env = process.env) {
   const clockSetting = env.DRILLMASTER_CLOCK ?? "system";
   const reviewerSetting = env.DRILLMASTER_REVIEWER ?? "claude";
   return {
-    store: new JsonlStore(path6.join(drillmasterHome(env), "projects")),
-    artifacts: new FileArtifactStore(path6.join(drillmasterHome(env), "projects")),
+    store: new JsonlStore(path7.join(drillmasterHome(env), "projects")),
+    artifacts: new FileArtifactStore(path7.join(drillmasterHome(env), "projects")),
     clock: clockSetting.startsWith("fixed:") ? steppingClock(clockSetting.slice("fixed:".length)) : systemClock,
     ids: randomIds,
     reviewer: reviewerSetting.startsWith("scripted:") ? ScriptedReviewer.fromFile(reviewerSetting.slice("scripted:".length)) : reviewerSetting === "claude" ? new ClaudeReviewer({
@@ -2359,14 +2395,16 @@ function portsFromEnv(env = process.env) {
       attempts: env.DRILLMASTER_REVIEW_ATTEMPTS ? Number(env.DRILLMASTER_REVIEW_ATTEMPTS) : void 0
     }) : new UnavailableReviewer(),
     projects: new DotDrillmasterResolver(),
-    waitingHooks: new NodeWaitingHooks(path6.join(drillmasterHome(env), "projects"))
+    waitingHooks: new NodeWaitingHooks(path7.join(drillmasterHome(env), "projects")),
+    waitingPresence: new NodeWaitingHooks(path7.join(drillmasterHome(env), "projects"), WAITING_PRESENCE_FOLDER),
+    presence: new FilePresenceStore(path7.join(drillmasterHome(env), "projects"))
   };
 }
 
 // src/sessionBuild.ts
-import path7 from "node:path";
+import path8 from "node:path";
 var PIN_READ_MS = 1e4;
-var projectsRootOf = (env = process.env) => path7.join(drillmasterHome(env), "projects");
+var projectsRootOf = (env = process.env) => path8.join(drillmasterHome(env), "projects");
 async function buildForSession(project, env = process.env, { first = false } = {}) {
   const own = ownBuild();
   if (!project) return own;
@@ -2405,7 +2443,7 @@ var majorOf = (version) => version.split(".")[0];
 var ownBuildServes = (pinnedVersion2) => SEMVER.test(pinnedVersion2) && majorOf(pinnedVersion2) === majorOf(VERSION) && compareVersions(pinnedVersion2, VERSION) <= 0;
 function ownCliCommand() {
   const thisModule = fileURLToPath(import.meta.url);
-  return path8.join(path8.dirname(thisModule), `cli${path8.extname(thisModule)}`);
+  return path9.join(path9.dirname(thisModule), `cli${path9.extname(thisModule)}`);
 }
 function cannotServeReason(version) {
   if (!SEMVER.test(version)) return `The pinned Drillmaster version "${version}" is not a version (major.minor.patch).`;
@@ -2432,12 +2470,12 @@ async function pinnedVersion(key, place, env, { strict = false } = {}) {
   if (pin) keepLocalPin(projectsRoot, key, pin);
   return pin ?? VERSION;
 }
-var isPathLike = (value) => value.startsWith(".") || path8.isAbsolute(value);
+var isPathLike = (value) => value.startsWith(".") || path9.isAbsolute(value);
 var URL_FLAGS = /* @__PURE__ */ new Set(["--import", "--loader", "--experimental-loader"]);
 var PATH_FLAGS = /* @__PURE__ */ new Set(["--require", "-r", "--env-file"]);
 function nodeArgsFrom(args, from) {
-  const asUrl = (value) => isPathLike(value) ? pathToFileURL(path8.resolve(from, value)).href : /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : import.meta.resolve(value);
-  const asPath = (flag, value) => flag === "--env-file" || isPathLike(value) ? path8.resolve(from, value) : createRequire(path8.join(from, "noop.js")).resolve(value);
+  const asUrl = (value) => isPathLike(value) ? pathToFileURL(path9.resolve(from, value)).href : /^[a-z][a-z0-9+.-]*:/i.test(value) ? value : import.meta.resolve(value);
+  const asPath = (flag, value) => flag === "--env-file" || isPathLike(value) ? path9.resolve(from, value) : createRequire(path9.join(from, "noop.js")).resolve(value);
   const resolved = [];
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -2452,7 +2490,7 @@ function nodeArgsFrom(args, from) {
   return resolved;
 }
 async function findOrStartProjectServer(project, env = process.env, startCommand = serverCommandFor) {
-  await upgradeEnded(path8.join(drillmasterHome(env), "projects"), project.key);
+  await upgradeEnded(path9.join(drillmasterHome(env), "projects"), project.key);
   const running = await runningProjectServerOf(project.key, env);
   if (running?.version === VERSION) return running.url;
   const version = await pinnedVersion(project.key, project.place, env);

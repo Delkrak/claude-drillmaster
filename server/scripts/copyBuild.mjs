@@ -4,7 +4,7 @@ import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const REPO = path.resolve(import.meta.dirname, '../..')
-const PARTS = ['.claude-plugin', 'hooks', 'scripts', 'skills', 'server/bundle']
+const PARTS = ['.claude-plugin', 'hooks', 'scripts', 'skills', 'types', 'server/bundle']
 const VERSION = JSON.parse(readFileSync(path.join(REPO, '.claude-plugin', 'plugin.json'), 'utf8')).version
 
 /** A version after this one, of the same major version, that no release has. */

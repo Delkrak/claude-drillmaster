@@ -54,17 +54,24 @@ const inTime = async (work, late) => {
 const forwardHook = async () => {
   const hookEvent = process.argv[2]
   if (!hookEvent) return
-  const payload = readHookPayload()
-  const projectDir = process.env.CLAUDE_PROJECT_DIR ?? payload.cwd ?? process.cwd()
-  const { projectToServe, readProjectServerInfo, oldPluginRuns, keepHookWaiting, drillmasterHome, localPin, buildOf, ownBuild, upgradeEnded, noteOwnerCommand } = await buildModule('projectLocator.js')
+  const heard = readHookPayload()
+  const projectDir = process.env.CLAUDE_PROJECT_DIR ?? heard.cwd ?? process.cwd()
+  const { projectToServe, readProjectServerInfo, oldPluginRuns, keepHookWaiting, WAITING_PRESENCE_FOLDER, PRESENCE_HOOK_EVENTS, presencePayload, compareVersions, drillmasterHome, localPin, buildOf, ownBuild, upgradeEnded, noteOwnerCommand } = await buildModule('projectLocator.js')
   // A folder without .drillmaster isn't traced.
   const project = projectToServe(projectDir)
   if (!project) return
-  const body = { project: projectDir, payload }
+  const isForPresence = PRESENCE_HOOK_EVENTS.includes(hookEvent)
+  const payload = isForPresence ? presencePayload(heard) : heard
+  // Which session of the desktop app this is, so that Owner can open it from another one (round 42, 4.4).
+  const appSession = process.env.CLAUDE_CODE_ENTRYPOINT === 'claude-desktop' ? process.env.CLAUDE_CODE_HOST_SESSION_ID : undefined
+  const body = { project: projectDir, payload, ...(appSession ? { app_session: appSession } : {}) }
   // An event that reached no server waits for the next one (round 36, D8). After a timeout it may have been stored.
   const projectsRoot = path.join(drillmasterHome(), 'projects')
   const keepIfNotSent = (error) => {
-    if (reachedNoServer(error)) keepHookWaiting(projectsRoot, project.key, hookEvent, payload)
+    if (!reachedNoServer(error)) return
+    if (!isForPresence) return keepHookWaiting(projectsRoot, project.key, hookEvent, payload)
+    // A server older than this plugin would never read these (round 42, 1.11).
+    if (!pin || compareVersions(pin, ownBuild().version) >= 0) keepHookWaiting(projectsRoot, project.key, hookEvent, payload, new Date(), WAITING_PRESENCE_FOLDER)
   }
   // Owner's upgrade command is noted without a server (round 36, D5). A note that can't be written costs Owner a second try, never the event.
   try {

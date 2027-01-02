@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { Drillmaster } from '../app.js'
 import { measureToolCharactersFromEnv, portsFromEnv, repositoryOptionsFromEnv } from '../env.js'
-import { projectServerInfoFile, runningProjectServer, type DaemonInfo } from '../projectLocator.js'
+import { projectServerInfoFile, readProjectServerInfo, runningProjectServer, type DaemonInfo } from '../projectLocator.js'
 import { claimInfoFile, removeInfoFileOf, watchClaim } from './claim.js'
 import { nodeClaimPorts, nodeWatchPorts } from './claimPorts.js'
 import { VERSION } from '../version.js'
@@ -48,6 +48,7 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
     return
   }
   holdsClaim = true
+  app.takeUpAgents(projectKeyOfServer)
   // Test-only: holds the server between its claim and its stop being set up, where a stop is kept.
   if (env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS) await new Promise((resolve) => setTimeout(resolve, Number(env.DRILLMASTER_TEST_HOLD_AFTER_CLAIM_MS)))
   // Only the server that won syncs the project's clone. The interval is shorter in tests only, and
@@ -66,11 +67,15 @@ export async function runDaemon(projectKeyOfServer: string, env: NodeJS.ProcessE
   stopServer = async (ownFileToRemove: boolean) => {
     if (stopping) return
     stopping = true
+    // What each session does is saved before the next server can read it, and again once the last request is
+    // answered. When another server holds the project already, what is saved is that one's.
+    if (ownFileToRemove) await app.saveAgents(projectKeyOfServer)
     holdsClaim = false
     noteForTest('stop')
     stopSyncing()
     stopWatching()
     await server.close()
+    if ((await readProjectServerInfo(projectKeyOfServer, env))?.pid === process.pid) await app.saveAgents(projectKeyOfServer, { stopping: true })
     await app.idle()
     if (ownFileToRemove) await removeInfoFileOf(infoFile, process.pid, ports, process.pid).catch(() => {})
     process.exit(0)
