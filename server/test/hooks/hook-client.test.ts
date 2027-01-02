@@ -1,11 +1,14 @@
 import { spawn } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { projectKey } from '../../src/adapters/projects.js'
 import { Drillmaster } from '../../src/app.js'
+import { PRESENCE_HOOK_EVENTS } from '../../src/core/presence.js'
 import { listen, type RunningServer } from '../../src/daemon/http.js'
+import { keepLocalPin } from '../../src/localPin.js'
 import { VERSION } from '../../src/version.js'
 import { OBJECTIVE, TEST_REPOSITORY, tempDir, testPorts, withoutClaudeConfig } from '../helpers.js'
 
@@ -58,12 +61,14 @@ describe('hook.mjs', () => {
     expect(JSON.parse(stdout).hookSpecificOutput.additionalContext).toMatch(/Drillmaster runs this project/)
   })
 
-  it.each(readdirSync(FIXTURES).filter((f) => f.endsWith('.json')))('stores the recorded payload %s', async (file) => {
+  it.each(readdirSync(FIXTURES).filter((f) => f.endsWith('.json')))('sends the recorded payload %s, which is stored unless only presence hears it', async (file) => {
     const { event, payload } = JSON.parse(readFileSync(path.join(FIXTURES, file), 'utf8')) as { event: string; payload: { session_id: string } }
     const before = await count()
-    const { code } = await runHook(event, payload)
+    const { code, stdout } = await runHook(event, payload)
     expect(code).toBe(0)
-    expect(await count()).toBeGreaterThan(before)
+    if (!(PRESENCE_HOOK_EVENTS as readonly string[]).includes(event)) return expect(await count()).toBeGreaterThan(before)
+    expect(stdout).toBe('')
+    expect(await count()).toBe(before)
   })
 
   it('stays silent and quick when no server answers', async () => {
@@ -86,6 +91,48 @@ describe('hook.mjs', () => {
     const { code, stdout } = await runHook('UserPromptSubmit', { session_id: 'h1', prompt: 'refused' }, { DRILLMASTER_HOME: gone })
     expect({ code, stdout }).toEqual({ code: 0, stdout: '' })
     expect(waiting().map(({ format, hook_event, payload }) => [format, hook_event, payload.prompt])).toEqual([[1, 'UserPromptSubmit', 'none announced'], [1, 'UserPromptSubmit', 'refused']])
+  })
+
+  it('sends of a batch of calls their ids alone, and does no harm to a server that does not know it', async () => {
+    const posted: { url: string; body: { payload: unknown } }[] = []
+    const old = createServer((request, response) => {
+      let body = ''
+      request.on('data', (chunk) => (body += chunk))
+      request.on('end', () => {
+        posted.push({ url: request.url!, body: JSON.parse(body) as { payload: unknown } })
+        response.writeHead(404).end('{}')
+      })
+    })
+    await new Promise<void>((resolve) => old.listen(0, '127.0.0.1', resolve))
+    const oldHome = path.join(home.dir, 'old')
+    const folder = path.join(oldHome, 'projects', projectKey({ url: TEST_REPOSITORY, folder: 'hooks' }))
+    await mkdir(folder, { recursive: true })
+    await writeFile(path.join(folder, 'daemon.json'), JSON.stringify({ url: `http://127.0.0.1:${(old.address() as { port: number }).port}`, pid: process.pid, version: '0.37.0' }))
+    const { payload } = JSON.parse(readFileSync(path.join(FIXTURES, 'recorded-posttoolbatch-refused.json'), 'utf8')) as { payload: { session_id: string; cwd: string; tool_calls: { tool_use_id: string }[] } }
+    expect(await runHook('PostToolBatch', payload, { DRILLMASTER_HOME: oldHome })).toMatchObject({ code: 0, stdout: '' })
+    await new Promise((resolve) => old.close(resolve))
+    expect(posted).toHaveLength(1)
+    expect(posted[0]!.url).toBe('/hooks/PostToolBatch')
+    expect(posted[0]!.body.payload).toEqual({ session_id: payload.session_id, cwd: payload.cwd, tool_calls: [{ tool_use_id: payload.tool_calls[0]!.tool_use_id }] })
+    expect(readdirSync(folder)).toEqual(['daemon.json'])
+  })
+
+  it('keeps what only presence hears apart, and not for a build that would never read it', async () => {
+    const place = { url: TEST_REPOSITORY, folder: 'hooks' }
+    const major = Number(VERSION.split('.')[0])
+    const kept = async (pin?: string) => {
+      const oldHome = path.join(home.dir, `pin-${pin ?? 'none'}`)
+      const folder = path.join(oldHome, 'projects', projectKey(place))
+      await mkdir(folder, { recursive: true })
+      if (pin) keepLocalPin(path.join(oldHome, 'projects'), projectKey(place), pin)
+      expect(await runHook('Interrupt', { session_id: 'h1', reason: 'stop' }, { DRILLMASTER_HOME: oldHome })).toMatchObject({ code: 0, stdout: '' })
+      expect(readdirSync(folder)).not.toContain('waiting-hooks')
+      return readdirSync(folder).includes('waiting-presence')
+    }
+    expect(await kept()).toBe(true)
+    expect(await kept(VERSION)).toBe(true)
+    expect(await kept(`${major}.99.0`)).toBe(true)
+    expect(await kept('0.37.0')).toBe(false)
   })
 
   it('traces nothing in a folder without .drillmaster', async () => {

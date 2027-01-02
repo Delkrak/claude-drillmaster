@@ -128,7 +128,7 @@ async function requestJson(url2, method, route, body) {
 }
 
 // src/version.ts
-var VERSION = "0.37.0";
+var VERSION = "0.38.0";
 
 // src/oldPlugin.ts
 import { execFileSync as execFileSync2 } from "node:child_process";
@@ -256,9 +256,10 @@ function redactTokens(value) {
 // src/adapters/waitingHooks.ts
 var WAITING_HOOK_FORMAT = 1;
 var FOLDER = "waiting-hooks";
-var waitingHooksFolder = (projectsRoot, projectKey2) => path3.join(projectsRoot, projectKey2, FOLDER);
-function keepHookWaiting(projectsRoot, projectKey2, hookEvent, payload, at = /* @__PURE__ */ new Date()) {
-  const folder = waitingHooksFolder(projectsRoot, projectKey2);
+var WAITING_PRESENCE_FOLDER = "waiting-presence";
+var waitingHooksFolder = (projectsRoot, projectKey2, folder = FOLDER) => path3.join(projectsRoot, projectKey2, folder);
+function keepHookWaiting(projectsRoot, projectKey2, hookEvent, payload, at = /* @__PURE__ */ new Date(), folderName = FOLDER) {
+  const folder = waitingHooksFolder(projectsRoot, projectKey2, folderName);
   mkdirSync(folder, { recursive: true });
   const name = `${String(at.getTime()).padStart(15, "0")}-${process.pid}-${randomBytes(4).toString("hex")}`;
   const unfinished = path3.join(folder, `${name}.tmp`);
@@ -266,12 +267,14 @@ function keepHookWaiting(projectsRoot, projectKey2, hookEvent, payload, at = /* 
   renameSync(unfinished, path3.join(folder, `${name}.json`));
 }
 var NodeWaitingHooks = class {
-  constructor(projectsRoot) {
+  constructor(projectsRoot, folder = FOLDER) {
     this.projectsRoot = projectsRoot;
+    this.folder = folder;
   }
   projectsRoot;
+  folder;
   list(projectKey2) {
-    const folder = waitingHooksFolder(this.projectsRoot, projectKey2);
+    const folder = waitingHooksFolder(this.projectsRoot, projectKey2, this.folder);
     let names;
     try {
       names = readdirSync(folder).filter((name) => name.endsWith(".json")).sort();
@@ -288,7 +291,7 @@ var NodeWaitingHooks = class {
     return { waiting, unknown: unknown2 };
   }
   remove(projectKey2, name) {
-    rmSync(path3.join(waitingHooksFolder(this.projectsRoot, projectKey2), `${name}.json`), { force: true });
+    rmSync(path3.join(waitingHooksFolder(this.projectsRoot, projectKey2, this.folder), `${name}.json`), { force: true });
   }
 };
 function readWaitingHook(file2) {
@@ -299,6 +302,162 @@ function readWaitingHook(file2) {
   } catch {
     return void 0;
   }
+}
+
+// src/core/presence.ts
+import { createHash as createHash2 } from "node:crypto";
+var PRESENCE_HOOK_EVENTS = ["PermissionRequest", "PostToolBatch", "StopFailure", "Interrupt"];
+var UNKNOWN_AFTER_MS = 10 * 6e4;
+var QUESTION_TOOLS = { AskUserQuestion: "question", ExitPlanMode: "plan" };
+var AGENT_TOOLS = /* @__PURE__ */ new Set(["Agent", "Task"]);
+var REVIVING = /* @__PURE__ */ new Set(["SessionStart", "UserPromptSubmit", "PreToolUse"]);
+var textOf = (value) => typeof value === "string" && value ? value : void 0;
+var listOf = (value) => Array.isArray(value) ? value : [];
+var idOf = (value, field) => value && typeof value === "object" ? textOf(value[field]) : void 0;
+var inputHash = (input2) => {
+  const ordered = JSON.stringify(
+    input2 ?? null,
+    (_key, value) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value
+  );
+  return createHash2("sha256").update(ordered).digest("hex").slice(0, 16);
+};
+var newSession = (at) => ({ turn: "ended", turn_since: at, last_heard: at, calls: [], agents: {}, background: [] });
+function presenceAfter(presence, hookEvent, payload, at) {
+  const sessionId = textOf(payload.session_id);
+  if (!sessionId) return presence;
+  const known = presence[sessionId];
+  if (known?.gone && !REVIVING.has(hookEvent)) return presence;
+  if (!known && hookEvent === "SessionEnd") return presence;
+  const session = structuredClone(known && !known.gone ? known : newSession(at));
+  if (at > session.last_heard) session.last_heard = at;
+  const agent = textOf(payload.agent_id) ?? null;
+  if (agent && !session.agents[agent]) {
+    session.agents[agent] = { agent_calls: session.calls.filter((call) => call.agent === null && AGENT_TOOLS.has(call.tool)).map((call) => call.id) };
+  }
+  change(session, hookEvent, payload, agent, at);
+  return { ...presence, [sessionId]: session };
+}
+function change(session, hookEvent, payload, agent, at) {
+  const turnIs = (turn) => {
+    if (agent || at < session.turn_since || session.turn === turn && turn === "working") return;
+    session.turn = turn;
+    session.turn_since = at;
+  };
+  const closeCalls = (isClosed) => void (session.calls = session.calls.filter((call) => !isClosed(call)));
+  switch (hookEvent) {
+    case "SessionStart":
+      if (payload.source === "compact") return;
+      session.calls = [];
+      session.agents = {};
+      session.background = [];
+      return turnIs("ended");
+    case "SessionEnd":
+      session.calls = [];
+      session.agents = {};
+      session.background = [];
+      session.gone = true;
+      return;
+    case "UserPromptSubmit":
+      if (!agent) closeCalls((call) => call.agent === null);
+      return turnIs("working");
+    case "PreToolUse": {
+      const [id, tool] = [textOf(payload.tool_use_id), textOf(payload.tool_name)];
+      if (id && tool) {
+        const waits = QUESTION_TOOLS[tool];
+        closeCalls((call) => call.id === id);
+        session.calls.push({ id, agent, tool, input: inputHash(payload.tool_input), waits: waits ? { for: waits, since: at } : null });
+      }
+      return turnIs("working");
+    }
+    case "PostToolUse":
+    case "PostToolUseFailure":
+      return closeCalls((call) => call.id === payload.tool_use_id);
+    case "PostToolBatch": {
+      const done = new Set(listOf(payload.tool_calls).map((call) => idOf(call, "tool_use_id")));
+      return closeCalls((call) => done.has(call.id));
+    }
+    case "PermissionRequest": {
+      const call = askedCall(session, agent, textOf(payload.tool_name), inputHash(payload.tool_input));
+      if (call && !call.waits) call.waits = { for: "permission", since: at };
+      return;
+    }
+    case "SubagentStop":
+      if (!agent) return;
+      delete session.agents[agent];
+      session.background = session.background.filter((id) => id !== agent);
+      return closeCalls((call) => call.agent === agent);
+    case "Stop": {
+      if (agent) return;
+      const tasks = Array.isArray(payload.background_tasks) ? payload.background_tasks.map((task) => idOf(task, "id")).filter((id) => id !== void 0) : void 0;
+      const isOver = (id) => tasks !== void 0 && !tasks.includes(id);
+      closeCalls((call) => call.agent === null || isOver(call.agent));
+      for (const id of Object.keys(session.agents)) if (isOver(id)) delete session.agents[id];
+      session.background = tasks ?? [];
+      return turnIs("ended");
+    }
+    case "StopFailure":
+    case "Interrupt": {
+      if (agent) return;
+      const open2 = new Set(session.calls.map((call) => call.id));
+      const ended = new Set(Object.entries(session.agents).filter(([, { agent_calls }]) => agent_calls.some((id) => open2.has(id))).map(([id]) => id));
+      closeCalls((call) => call.agent === null || ended.has(call.agent));
+      for (const id of ended) delete session.agents[id];
+      return turnIs("ended");
+    }
+  }
+}
+function askedCall(session, agent, tool, input2) {
+  const ofTool = session.calls.filter((call) => call.agent === agent && call.tool === tool);
+  const same = ofTool.filter((call) => call.input === input2);
+  return same.length ? same.find((call) => !call.ran && !call.waits) ?? same.find((call) => !call.ran) : ofTool.findLast((call) => !call.ran);
+}
+function presenceAfterRan(presence, sessionId, toolUseId) {
+  const session = presence[sessionId];
+  const call = session?.calls.find((call2) => call2.id === toolUseId);
+  if (!session || !call || call.ran) return presence;
+  const calls = session.calls.map((one) => one === call ? { ...one, ran: true, waits: one.waits?.for === "permission" ? null : one.waits } : one);
+  return { ...presence, [sessionId]: { ...session, calls } };
+}
+var WAITS_FOR = {
+  question: () => "a question",
+  plan: () => "a plan to approve",
+  permission: (tool) => `a permission for ${readableTool(tool)}`
+};
+var readableTool = (tool) => {
+  const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+  return server && name ? `${name} (${server})` : tool;
+};
+function stateNow(session, decision, now) {
+  const [waiting] = session.calls.filter((call) => call.waits).sort((a, b) => a.waits.since < b.waits.since ? -1 : 1);
+  if (waiting) return { state: "needs_you", why: WAITS_FOR[waiting.waits.for](waiting.tool), since: waiting.waits.since };
+  if (session.turn === "ended") {
+    if (decision) return { state: "needs_you", why: decision, since: session.turn_since };
+    return { state: session.background.length ? "background" : "ended", why: null, since: session.turn_since };
+  }
+  if (Date.parse(now) - Date.parse(session.last_heard) >= UNKNOWN_AFTER_MS) return { state: "unknown", why: null, since: session.last_heard };
+  return { state: "working", why: null, since: session.turn_since };
+}
+
+// src/core/versions.ts
+var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
+function bumpVersion(version2, level) {
+  const [major, minor, patch] = version2.split(".").map(Number);
+  if (level === "major") return `${major + 1}.0.0`;
+  if (level === "minor") return `${major}.${minor + 1}.0`;
+  return `${major}.${minor}.${patch + 1}`;
+}
+function compareVersions(a, b) {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let part = 0; part < 3; part++) {
+    const difference = (left[part] ?? 0) - (right[part] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+function refusesPinMove(from, to) {
+  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
+  return void 0;
 }
 
 // src/builds.ts
@@ -20481,7 +20640,7 @@ function costOf(buckets) {
 import { isDeepStrictEqual } from "node:util";
 
 // src/core/refs.ts
-import { createHash as createHash2, randomUUID } from "node:crypto";
+import { createHash as createHash3, randomUUID } from "node:crypto";
 
 // src/core/toolNames.ts
 var OLD_TOOL_NAMES = {
@@ -20797,7 +20956,7 @@ function stageNameOf(versions, at) {
 var versionsIn = (events) => events.flatMap((event) => (event.type === "project_initialized" || event.type === "workflow_changed") && event.workflow ? [event.workflow] : []).reverse();
 var newGuid = () => randomUUID();
 function guidFromSeed(seed) {
-  const hex3 = createHash2("sha256").update(seed).digest("hex");
+  const hex3 = createHash3("sha256").update(seed).digest("hex");
   return `${hex3.slice(0, 8)}-${hex3.slice(8, 12)}-5${hex3.slice(13, 16)}-${(parseInt(hex3.slice(16, 17), 16) & 3 | 8).toString(16)}${hex3.slice(17, 20)}-${hex3.slice(20, 32)}`;
 }
 
@@ -21229,13 +21388,13 @@ function foldEvent(state, event) {
       state.ownerAsked[event.tool_use_id] = event.questions;
       break;
     case "session_registered": {
-      const session = state.sessions[event.session_id] ??= newSession(event.session_id);
+      const session = state.sessions[event.session_id] ??= newSession2(event.session_id);
       session.registered_at ??= event.at;
       break;
     }
     case "session_transcript":
       ;
-      (state.sessions[event.session_id] ??= newSession(event.session_id)).transcript_path = event.path;
+      (state.sessions[event.session_id] ??= newSession2(event.session_id)).transcript_path = event.path;
       break;
     case "tokens_used":
       state.transcriptMarks[transcriptKey(event.session_id, event.transcript)] = { ...markOf(event.read), at: event.at };
@@ -21535,7 +21694,7 @@ function foldEvent(state, event) {
       const item = state.workItems[event.work_item_id];
       if (item?.taken_up_in_call) break;
       if (item) takeUp(state, item, event.session_id, event.at, false);
-      else setSessionItem(state.sessions[event.session_id] ??= newSession(event.session_id), event.work_item_id, event.at);
+      else setSessionItem(state.sessions[event.session_id] ??= newSession2(event.session_id), event.work_item_id, event.at);
       break;
     }
     case "work_trace":
@@ -21620,8 +21779,8 @@ function foldStaging(state, event) {
     if (!staged) return;
     staged.base_version = event.version;
     for (const rewritten of event.ops ?? []) {
-      const change = staged.changes[rewritten.n - 1];
-      if (change) change.ops = rewritten.ops;
+      const change2 = staged.changes[rewritten.n - 1];
+      if (change2) change2.ops = rewritten.ops;
     }
     staged.last_edit = { event: event.id, at: event.at };
     staged.hand_in = null;
@@ -21654,13 +21813,13 @@ function foldStaging(state, event) {
   state.latestStagingEvent = event.id;
 }
 function changeNumberAt(state, events, n, line) {
-  const change = state.staged?.changes[n - 1];
+  const change2 = state.staged?.changes[n - 1];
   const placeOf = new Map(events.map((event, index) => [event.id, index]));
   const said = placeOf.get(line);
-  if (!change || said === void 0 || (placeOf.get(change.added_by) ?? Infinity) > said) return null;
+  if (!change2 || said === void 0 || (placeOf.get(change2.added_by) ?? Infinity) > said) return null;
   return [...state.staged.removed ?? []].reverse().reduce((number4, removed) => (placeOf.get(removed.event) ?? -1) > said && removed.n <= number4 ? number4 + 1 : number4, n);
 }
-function useStagingWords(state, event, change) {
+function useStagingWords(state, event, change2) {
   state.stagingWordsSince = event.id;
   if (!event.owner_words) {
     state.stagingWordsUsed = {};
@@ -21668,7 +21827,7 @@ function useStagingWords(state, event, change) {
   }
   const used = {};
   for (const line of /* @__PURE__ */ new Set([...event.words_used ?? [], event.owner_words])) used[line] = [...state.stagingWordsUsed[line] ?? []];
-  used[event.owner_words].push({ change, quote: event.quote ?? "", at: event.quote_at ?? -1, ...event.quote_number !== void 0 ? { number: event.quote_number } : {} });
+  used[event.owner_words].push({ change: change2, quote: event.quote ?? "", at: event.quote_at ?? -1, ...event.quote_number !== void 0 ? { number: event.quote_number } : {} });
   state.stagingWordsUsed = used;
 }
 function moveTo(state, item, at, position) {
@@ -21829,7 +21988,7 @@ function foldUpdate(state, item, event) {
   setHead(state, item, event.id, event.at);
   moveTo(state, item, event.at, { stage: placed.stage, step: placed.step, ...placed.step_guid ? { step_guid: placed.step_guid } : {} });
 }
-var newSession = (sessionId) => ({ session_id: sessionId, work_item_id: null, left: null, registered_at: null, history: [], transcript_path: null });
+var newSession2 = (sessionId) => ({ session_id: sessionId, work_item_id: null, left: null, registered_at: null, history: [], transcript_path: null });
 var transcriptKey = (sessionId, transcript) => `${sessionId}|${transcript}`;
 var markOf = ({ from: _from, ...mark }) => mark;
 function setSessionItem(session, workItemId, at) {
@@ -21841,7 +22000,7 @@ function sessionItemAt(state, sessionId, at) {
   return history.findLast((entry) => entry.at <= at)?.work_item_id ?? null;
 }
 function takeUp(state, item, sessionId, at, inCall) {
-  const session = state.sessions[sessionId] ??= newSession(sessionId);
+  const session = state.sessions[sessionId] ??= newSession2(sessionId);
   item.taken_up_in_call = inCall;
   if (item.held_by && item.held_by !== sessionId) moveOff(state, item, item.held_by, "taken_over", at);
   for (const other of Object.values(state.workItems)) if (other !== item && other.held_by === sessionId) other.held_by = null;
@@ -23220,28 +23379,6 @@ function tokensByItem(events) {
   return byItem;
 }
 
-// src/core/versions.ts
-var toSemver = (version2) => typeof version2 === "number" ? `${version2}.0.0` : String(version2);
-function bumpVersion(version2, level) {
-  const [major, minor, patch] = version2.split(".").map(Number);
-  if (level === "major") return `${major + 1}.0.0`;
-  if (level === "minor") return `${major}.${minor + 1}.0`;
-  return `${major}.${minor}.${patch + 1}`;
-}
-function compareVersions(a, b) {
-  const left = a.split(".").map(Number);
-  const right = b.split(".").map(Number);
-  for (let part = 0; part < 3; part++) {
-    const difference = (left[part] ?? 0) - (right[part] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-function refusesPinMove(from, to) {
-  if (from && /^\d+\.\d+\.\d+$/.test(from) && compareVersions(to, from) < 0) return `The project is pinned to Drillmaster ${from}; a pin never moves back, so not to ${to}.`;
-  return void 0;
-}
-
 // src/core/measures.ts
 var COUNTED_MEASURES = {
   gate_rejections_per_item: "Work gate rejections per work item",
@@ -24176,11 +24313,16 @@ export {
   refusalUnderPin,
   pinNotice,
   isUpgradeCommand,
+  PRESENCE_HOOK_EVENTS,
+  presenceAfter,
+  presenceAfterRan,
+  stateNow,
   redactSecretText,
   redactTokens,
   ownersWordsIn,
   localPin,
   keepLocalPin,
+  WAITING_PRESENCE_FOLDER,
   keepHookWaiting,
   NodeWaitingHooks,
   oldPluginRuns,

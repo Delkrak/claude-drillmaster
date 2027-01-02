@@ -7,12 +7,15 @@ import { serveViewer } from './static.js'
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024
 const MAX_STOP_BODY_BYTES = 1024
+const MAX_RAN_BODY_BYTES = 1024
 const HOOK_ROUTE = /^POST \/hooks\/([A-Za-z]+)$/
 const VIEWER_API_ROUTE = /^GET \/api\/projects\/([\w-]+)(?:\/items\/([\w-]+))?$/
 const HISTORY_ROUTE = /^GET \/api\/projects\/([\w-]+)\/history\/([\w-]+)$/
 const WORKFLOW_PAGE_ROUTE = /^GET \/api\/projects\/([\w-]+)\/workflow$/
 const DRILLMASTER_PAGE_ROUTE = /^GET \/api\/projects\/([\w-]+)\/drillmaster$/
 const CHANGES_ROUTE = /^GET \/api\/projects\/([\w-]+)\/changes$/
+const AGENTS_STREAM_ROUTE = /^GET \/api\/projects\/([\w-]+)\/agents\/stream$/
+const AGENTS_RAN_ROUTE = /^POST \/api\/projects\/([\w-]+)\/agents\/ran$/
 const STREAM_ROUTE = /^GET \/api\/projects\/([\w-]+)\/stream$/
 /** A comment line now and then keeps a quiet stream open through proxies and idle timeouts. */
 const STREAM_HEARTBEAT_MS = 25_000
@@ -59,23 +62,60 @@ function isoTimeOfAtParameter(at: string | null) {
 
 const isViewerPath = (pathname: string) => pathname === '/' || pathname.startsWith('/assets/') || pathname.startsWith('/ui')
 
-/** `servedProject`: the key of the one project this server serves, whose viewer it shows; any, in tests. */
+/** The streams open now; stopping the server ends each, and one that opens after that at once. */
+export interface OpenStreams {
+  all: Set<http.ServerResponse>
+  closing: boolean
+}
+
+/** Opens a stream of server-sent events. Returns how to write to it; `onClose` runs once, when it ends, whoever ends it. */
+function openEvents(request: http.IncomingMessage, response: http.ServerResponse, streams: OpenStreams, onClose: () => void) {
+  response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+  response.write(': stream open\n\n')
+  streams.all.add(response)
+  // Stopping the server ends the stream before it closes: nothing is written once it has ended.
+  const write = (text: string) => {
+    if (!response.writableEnded && !response.destroyed) response.write(text)
+  }
+  const heartbeat = setInterval(() => write(': still here\n\n'), STREAM_HEARTBEAT_MS)
+  heartbeat.unref()
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    clearInterval(heartbeat)
+    streams.all.delete(response)
+    onClose()
+  }
+  request.on('close', close)
+  response.on('close', close)
+  response.on('finish', close)
+  response.on('error', close)
+  if (streams.closing) response.end()
+  return write
+}
+
+/** Which agents need Owner (round 42), for the mod of one session: the list now, and again at each change. */
+function openAgentsStream(app: Drillmaster, projectId: string, sessionId: string, request: http.IncomingMessage, response: http.ServerResponse, streams: OpenStreams) {
+  let stop = () => {}
+  const write = openEvents(request, response, streams, () => stop())
+  stop = app.watchAgents(projectId, sessionId, (list) => write(`event: agents\ndata: ${JSON.stringify(list)}\n\n`))
+}
+
 /**
  * Server-sent events for the viewer: a `stored` event when an event of the project is stored here or
  * imported from another machine, so its pages reload at once instead of on their timer. At most one
  * per STORED_PUSH_EVERY_MS: the first at once, one more at its end for what came meanwhile.
  */
-function openStream(app: Drillmaster, projectId: string, request: http.IncomingMessage, response: http.ServerResponse, streams: Set<http.ServerResponse>) {
-  response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
-  response.write(': stream open\n\n')
-  streams.add(response)
-  // Stopping the server ends the stream before it closes: nothing is written once it has ended.
-  const write = (text: string) => {
-    if (!response.writableEnded && !response.destroyed) response.write(text)
-  }
+function openStream(app: Drillmaster, projectId: string, request: http.IncomingMessage, response: http.ServerResponse, streams: OpenStreams) {
   // The first stored event is pushed at once; any more within STORED_PUSH_EVERY_MS make one push at its end.
   let window: NodeJS.Timeout | undefined
   let storedSince = false
+  let stopListening = () => {}
+  const write = openEvents(request, response, streams, () => {
+    clearTimeout(window)
+    stopListening()
+  })
   const push = () => {
     storedSince = false
     write('event: stored\ndata: {}\n\n')
@@ -85,23 +125,11 @@ function openStream(app: Drillmaster, projectId: string, request: http.IncomingM
     }, STORED_PUSH_EVERY_MS)
     window.unref()
   }
-  const stopListening = app.onStored((storedProject) => {
+  stopListening = app.onStored((storedProject) => {
     if (storedProject !== projectId) return
     if (window) storedSince = true
     else push()
   })
-  const heartbeat = setInterval(() => write(': still here\n\n'), STREAM_HEARTBEAT_MS)
-  heartbeat.unref()
-  const close = () => {
-    clearInterval(heartbeat)
-    clearTimeout(window)
-    stopListening()
-    streams.delete(response)
-  }
-  request.on('close', close)
-  response.on('close', close)
-  response.on('finish', close)
-  response.on('error', close)
 }
 
 /** The server's own stop: `POST /stop` with this token runs `request`, once it has answered. */
@@ -118,7 +146,8 @@ const isToken = (given: unknown, token: string) => {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-export function createRequestHandler(app: Drillmaster, servedProject?: string, streams = new Set<http.ServerResponse>(), stop?: StopRoute) {
+/** `servedProject`: the key of the one project this server serves, whose viewer it shows; any, in tests. */
+export function createRequestHandler(app: Drillmaster, servedProject?: string, streams: OpenStreams = { all: new Set(), closing: false }, stop?: StopRoute) {
   const refuseOtherProject = (projectId: string) => {
     if (servedProject && projectId !== servedProject) throw new UserError(`This server serves project ${servedProject}, not ${projectId}.`, 404)
   }
@@ -159,6 +188,21 @@ export function createRequestHandler(app: Drillmaster, servedProject?: string, s
       if (drillmasterPageMatch) {
         refuseOtherProject(drillmasterPageMatch[1]!)
         return sendJson(response, 200, await app.drillmasterPage(drillmasterPageMatch[1]!, isoTimeOfAtParameter(url.searchParams.get('at'))))
+      }
+      const agentsStreamMatch = AGENTS_STREAM_ROUTE.exec(route)
+      if (agentsStreamMatch) {
+        refuseOtherProject(agentsStreamMatch[1]!)
+        const session = url.searchParams.get('session')
+        if (!session) throw new UserError('`session` (the Claude Code session that listens) is required')
+        return openAgentsStream(app, agentsStreamMatch[1]!, session, request, response, streams)
+      }
+      const agentsRanMatch = AGENTS_RAN_ROUTE.exec(route)
+      if (agentsRanMatch) {
+        refuseOtherProject(agentsRanMatch[1]!)
+        const { session, tool_use_id } = await readJsonBody(request, MAX_RAN_BODY_BYTES)
+        if (typeof session !== 'string' || typeof tool_use_id !== 'string') throw new UserError('`session` and `tool_use_id` are required')
+        app.agentCallRan(agentsRanMatch[1]!, session, tool_use_id)
+        return sendJson(response, 200, { ok: true })
       }
       const streamMatch = STREAM_ROUTE.exec(route)
       if (streamMatch) {
@@ -238,7 +282,7 @@ export interface RunningServer {
 }
 
 export async function listen(app: Drillmaster, port = 0, servedProject?: string, stop?: StopRoute): Promise<RunningServer> {
-  const streams = new Set<http.ServerResponse>()
+  const streams: OpenStreams = { all: new Set(), closing: false }
   const handle = createRequestHandler(app, servedProject, streams, stop)
   const unanswered = new Set<http.ServerResponse>()
   let closing = false
@@ -259,7 +303,8 @@ export async function listen(app: Drillmaster, port = 0, servedProject?: string,
     close: () =>
       new Promise((resolve) => {
         // Open streams would keep the server from closing: stopping the server ends them.
-        for (const stream of streams) stream.end()
+        streams.closing = true
+        for (const stream of streams.all) stream.end()
         // And so would a session that calls without a pause: its connection ends with the answer it waits for.
         closing = true
         for (const response of unanswered) if (!response.headersSent) response.setHeader('connection', 'close')

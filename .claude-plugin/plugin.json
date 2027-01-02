@@ -1,11 +1,12 @@
 {
   "name": "drillmaster",
   "description": "A drill sergeant trained in agile, who runs your agentic development workflow like a bootcamp.",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "author": {
     "name": "delkrak"
   },
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "mcpServers": {
     "drillmaster": {
       "command": "node",

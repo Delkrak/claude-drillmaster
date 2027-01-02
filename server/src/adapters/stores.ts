@@ -46,6 +46,22 @@ export class MemoryStore implements EventStore {
   }
 }
 
+/** Windows refuses a rename for a moment while another program (an antivirus, the indexer) holds the file. */
+export async function renameWithRetry(from: string, to: string, renameFile: (from: string, to: string) => Promise<void> = rename) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await renameFile(from, to)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      if (attempt >= RENAME_ATTEMPTS || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
+        await rm(from, { force: true })
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * attempt))
+    }
+  }
+}
+
 const RENAME_ATTEMPTS = 5
 const RENAME_PAUSE_MS = 50
 
@@ -193,19 +209,7 @@ export class JsonlStore implements EventStore {
         await appendFile(aside, await this.bytesOf(file, copied, latest.size))
         copied = latest.size
       }
-      for (let attempt = 1; ; attempt++) {
-        try {
-          await this.renameFile(aside, file)
-          return
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code
-          if (attempt >= RENAME_ATTEMPTS || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
-            await rm(aside, { force: true })
-            throw error
-          }
-          await new Promise((resolve) => setTimeout(resolve, RENAME_PAUSE_MS * attempt))
-        }
-      }
+      await renameWithRetry(aside, file, this.renameFile)
     })
   }
 }

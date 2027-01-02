@@ -10,7 +10,8 @@
     "resolveJsonModule": true,
     "types": ["node"],
     "outDir": "dist",
-    "rootDir": "."
+    "rootDir": ".."
   },
-  "include": ["src", "test"]
+  "include": ["src", "test"],
+  "exclude": ["test/plugin/mod"]
 }
